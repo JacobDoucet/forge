@@ -61,5 +61,5 @@ func LookupUnique(ctx context.Context, collection *mongo.Collection, schema muta
 	filter=append(filter,bson.E{Key:"$expr",Value:and(guards...)})
 	primary,err:=collection.Clone(options.Collection().SetReadPreference(readpref.Primary()).SetReadConcern(readconcern.Majority()))
 	if err!=nil{return err}
-	return primary.FindOne(ctx,filter,options.FindOne().SetProjection(projection)).Decode(result)
+	return primary.FindOne(ctx,filter,options.FindOne().SetProjection(projection).SetCollation(&options.Collation{Locale:"simple"})).Decode(result)
 }
