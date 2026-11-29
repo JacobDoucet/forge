@@ -165,4 +165,28 @@ func TestMutationMongoCompiler(t *testing.T) {
 		if r:=run(nil,taskfields.Field_DueDate().Max(newer.Add(time.Hour)));r.ModifiedCount!=1{t.Fatal("later timestamp did not update")}
 	})
 
+	t.Run("projected reservation replacement copies exact original",func(t *testing.T){
+		old:=bson.D{{Key:"authorId",Value:"old"},{Key:"text",Value:"failed"},{Key:"unknown",Value:"retain"}}
+		insert(bson.M{"latestComment":old,"comments":bson.A{}})
+		next:=task_comment.Model{AuthorId:"new",Text:"executing"}
+		op:=taskfields.SetProjected_LatestComment(next,task_comment.Projection{AuthorId:true,Text:true})
+		if r:=run(mutation.Where(taskfields.Field_LatestComment_AuthorId().Eq("old")),taskfields.Field_Comments().AppendOriginal(taskfields.Field_LatestComment()),op);r.ModifiedCount!=1{t.Fatalf("projected CAS failed %+v",r)}
+		doc:=read()
+		replacement:=doc.Lookup("latestComment").Document()
+		if replacement.Lookup("createdAt").Type!=0||replacement.Lookup("unknown").Type!=0{t.Fatal("projection did not produce sparse replacement")}
+		history,err:=doc.Lookup("comments").Array().Values();if err!=nil||len(history)!=1{t.Fatal("history missing")}
+		want,err:=bson.Marshal(old);if err!=nil||string(history[0].Document())!=string(want){t.Fatal("original history changed")}
+	})
+	t.Run("preserve singular original ledger marker atomically",func(t *testing.T){
+		for _,doc:=range []bson.M{{"title":"old","tags":bson.A{"keep"}},{"title":"old"},{"title":"old","tags":nil}}{
+			insert(doc)
+			ops:=mutation.New(taskfields.Field_Tags().AddToSetWithOriginal(taskfields.Field_Title(),"new"),taskfields.Field_Title().Set("new"))
+			if r:=run(nil,ops...);r.ModifiedCount!=1{t.Fatal("ledger transition failed")}
+			values,err:=read().Lookup("tags").Array().Values();if err!=nil||len(values)<2||values[len(values)-2].StringValue()!="old"||values[len(values)-1].StringValue()!="new"{t.Fatal("previous ledger marker lost")}
+			if r:=run(nil,ops...);r.ModifiedCount!=0{t.Fatal("ledger transition replay changed record")}
+		}
+		insert(bson.M{"title":42,"tags":bson.A{"keep"}})
+		if r:=run(nil,taskfields.Field_Tags().AddToSetWithOriginal(taskfields.Field_Title(),"new"));r.MatchedCount!=0{t.Fatal("malformed original accepted")}
+	})
+
 }
