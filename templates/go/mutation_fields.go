@@ -16,18 +16,27 @@ import (
 // A fresh schema is returned on each call; descriptors are accessor functions.
 func genMutationFields(root types.Object, registry types.Registry) ([]byte,error) {
 	g:=mutationFieldGenerator{registry:registry,root:root,imports:map[string]string{},objects:map[string]types.Object{},names:map[string]bool{}}
-	g.imports["mutation"]=registry.GetGoPkgRoot()+"mutation"
+	g.imports["mutation"]=registry.GetGoPkgRoot()+"mutation/core"
+	g.imports["typed"]=registry.GetGoPkgRoot()+"mutation"
+	modelType:=g.modelAlias(root)+".Model"
 	g.imports["fmt"]="fmt"
 	if err:=g.walk(root,"","",false,map[string]bool{});err!=nil{return nil,err}
 	var body bytes.Buffer
 	fmt.Fprintln(&body,"func Schema() mutation.Schema { return mutation.Schema{")
 	for _,f:=range g.fields {fmt.Fprintf(&body,"%q: spec%s(),\n",f.name,f.accessor)}
 	fmt.Fprintln(&body,"} }")
+	protected:=map[string]bool{}
+	for _,p:=range mutationPolicyFields(root,registry,"",nil,nil,false,map[string]bool{}){protected[p.name]=p.protected}
 	for _,f:=range g.fields {
-		if f.projectionType!=""{
-			fmt.Fprintf(&body,"func SetProjected_%s(v %s,p %s) mutation.Operation {return mutation.ProjectedSet(%s(),v,p)}\n",strings.TrimPrefix(f.accessor,"Field_"),f.goType,f.projectionType,f.accessor)
+		// Whole-object replacement cannot delete immutable descendants.
+		readOnly:=f.protected||protected[f.name]
+		descriptor:=mutationCapability(f,readOnly)
+		args:=modelType+","+f.goType
+		if f.object&&!f.array&&!readOnly {args+=","+f.projectionType}
+		if f.projectionType!=""&&!readOnly{
+			fmt.Fprintf(&body,"func SetProjected_%s(v %s,p %s) typed.Operation[%s] {return %s().SetProjected(v,p)}\n",strings.TrimPrefix(f.accessor,"Field_"),f.goType,f.projectionType,modelType,f.accessor)
 		}
-		fmt.Fprintf(&body,"func %s() mutation.%s[%s] { return mutation.New%s[%s](spec%s()) }\n",f.accessor,f.descriptor,f.goType,f.descriptor,f.goType,f.accessor)
+		fmt.Fprintf(&body,"func %s() typed.%s[%s] { return typed.New%s[%s](spec%s()) }\n",f.accessor,descriptor,args,descriptor,args,f.accessor)
 		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,ElementShape:%s,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s,EncodeProjected:%s} }\n",
 			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.shape,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate,f.projected)
 	}
@@ -261,4 +270,21 @@ func mutationShapeLiteral(f types.Field, registry types.Registry, stack map[stri
 	}
 	// Fail closed for unsupported recursive or unknown persisted types.
 	return "mutation.Shape{Type:\"unsupported\"}"
+}
+
+func mutationCapability(f mutationGeneratedField, readOnly bool) string {
+	if readOnly {
+		switch {case f.array:return "ReadArrayField";case f.object:return "ReadObjectField";case f.ordered:return "ReadOrderedField";default:return "ReadScalarField"}
+	}
+	name:="ScalarField"
+	switch {
+	case f.array&&f.object:name="ObjectArrayField"
+	case f.array&&f.bsonType=="string":name="StringArrayField"
+	case f.array:name="ArrayField"
+	case f.object:name="ObjectField"
+	case f.numeric:name="NumericField"
+	case f.ordered:name="OrderedField"
+	}
+	if !f.required{name="Optional"+name}
+	return name
 }
