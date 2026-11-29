@@ -20,6 +20,10 @@ objects:
         type: TaskPriority
       - name: dueDate
         type: timestamp
+      - name: counter32
+        type: int32
+      - name: counter64
+        type: int64
       - name: tags
         type: List<string>
       - name: assigneeId
