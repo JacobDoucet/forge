@@ -14,6 +14,8 @@ const (
 	Unset Kind = "unset"
 	AddToSet Kind = "add_to_set"
 	Remove Kind = "remove"
+	Append Kind = "append"
+	AppendOriginal Kind = "append_original"
 	Max Kind = "max"
 	Min Kind = "min"
 	Increment Kind = "increment"
@@ -32,6 +34,11 @@ const (
 	IsArray Kind = "is_array"
 	Contains Kind = "contains"
 	LengthEq Kind = "length_eq"
+	LengthLt Kind = "length_lt"
+	LengthLte Kind = "length_lte"
+	LengthGt Kind = "length_gt"
+	LengthGte Kind = "length_gte"
+	IsEmptyObject Kind = "empty_object"
 	AndKind Kind = "and"
 	OrKind Kind = "or"
 	NotKind Kind = "not"
@@ -41,9 +48,16 @@ const (
 // against its own canonical schema, never trust caller-supplied metadata.
 type FieldSpec struct {
 	Model, Name, Path string
-	Array, Writable, Required bool
+	Array, Object, Writable, Required bool
+	// Protected prohibits writes to this path and every ancestor/descendant.
+	Protected bool
+	// TypeKey identifies the canonical schema type, including object/ref identity.
+	TypeKey string
 	Ordered, Numeric bool
 	Encode func(any) (any,error)
+	// ValidateWrite is separate from encoding: comparison with a persisted zero
+	// object must not be rejected by required-field validation.
+	ValidateWrite func(any) error
 }
 
 type Field[T any] struct { spec FieldSpec }
@@ -65,6 +79,7 @@ type Operation struct {
 	model, field string
 	value any
 	condition Predicate
+	sourceModel, sourceField string
 }
 func (p Predicate) Kind() Kind { return p.kind }
 func (p Predicate) Model() string { return p.model }
@@ -76,6 +91,7 @@ func (o Operation) Model() string { return o.model }
 func (o Operation) Field() string { return o.field }
 func (o Operation) Value() any { return o.value }
 func (o Operation) Condition() Predicate { return o.condition }
+func (o Operation) Source() (model, field string) { return o.sourceModel,o.sourceField }
 
 func pred(s FieldSpec,k Kind,v ...any) Predicate { return Predicate{kind:k,model:s.Model,field:s.Name,values:append([]any(nil),v...)} }
 func op(s FieldSpec,k Kind,v any,p Predicate) Operation { return Operation{kind:k,model:s.Model,field:s.Name,value:v,condition:p} }
@@ -92,6 +108,7 @@ func (f Field[T]) NotIn(v ...T) Predicate {return pred(f.spec,NotIn,vals(v)...)}
 func (f Field[T]) Exists() Predicate {return pred(f.spec,Exists)}
 func (f Field[T]) IsMissing() Predicate {return pred(f.spec,IsMissing)}
 func (f Field[T]) IsNull() Predicate {return pred(f.spec,IsNull)}
+func (f Field[T]) IsEmptyObject() Predicate {return pred(f.spec,IsEmptyObject)}
 func (f Field[T]) Set(v T) Operation {return op(f.spec,Set,v,Predicate{})}
 func (f Field[T]) SetIf(p Predicate,v T) Operation {return op(f.spec,SetIf,v,p)}
 func (f Field[T]) Unset() Operation {return op(f.spec,Unset,nil,Predicate{})}
@@ -105,6 +122,17 @@ func (f ArrayField[T]) IsNull() Predicate {return pred(f.spec,IsNull)}
 func (f ArrayField[T]) IsArray() Predicate {return pred(f.spec,IsArray)}
 func (f ArrayField[T]) Contains(v T) Predicate {return pred(f.spec,Contains,v)}
 func (f ArrayField[T]) LengthEq(n int) Predicate {return pred(f.spec,LengthEq,n)}
+func (f ArrayField[T]) LengthLt(n int) Predicate {return pred(f.spec,LengthLt,n)}
+func (f ArrayField[T]) LengthLte(n int) Predicate {return pred(f.spec,LengthLte,n)}
+func (f ArrayField[T]) LengthGt(n int) Predicate {return pred(f.spec,LengthGt,n)}
+func (f ArrayField[T]) LengthGte(n int) Predicate {return pred(f.spec,LengthGte,n)}
+// Append is non-idempotent. Use an atomic Where guard for retryable workflows.
+func (f ArrayField[T]) Append(v T) Operation {return op(f.spec,Append,v,Predicate{})}
+// AppendOriginal refers to the original persisted value, not a caller snapshot.
+// It is only valid for compatible structured object fields.
+func (f ArrayField[T]) AppendOriginal(source Field[T]) Operation {
+	o:=op(f.spec,AppendOriginal,nil,Predicate{});o.sourceModel=source.spec.Model;o.sourceField=source.spec.Name;return o
+}
 func (f ArrayField[T]) AddToSet(v T) Operation {return op(f.spec,AddToSet,v,Predicate{})}
 func (f ArrayField[T]) Remove(v T) Operation {return op(f.spec,Remove,v,Predicate{})}
 func (f ArrayField[T]) Unset() Operation {return op(f.spec,Unset,nil,Predicate{})}
@@ -124,10 +152,25 @@ func Where(p Predicate) *Predicate {return &p}
 type Schema map[string]FieldSpec
 
 func invalid(s string) error {return fmt.Errorf("%w: %s",ErrInvalid,s)}
+func validPath(path string) bool {
+	if path=="" || strings.ContainsAny(path,"$\x00") {return false}
+	for _,segment:=range strings.Split(path,".") {if segment==""{return false}}
+	return true
+}
+func overlaps(a,b string) bool {return a==b || strings.HasPrefix(a,b+".") || strings.HasPrefix(b,a+".")}
 func (s Schema) resolve(model,name string) (FieldSpec,error) {
 	f,ok:=s[name]
-	if !ok || f.Model!=model || f.Name!=name || f.Path=="" || strings.ContainsAny(f.Path,".$\x00") {
+	if !ok || model=="" || f.Model!=model || f.Name!=name || !validPath(f.Path) {
 		return FieldSpec{},invalid("unknown field or model")
+	}
+	// Only explicit, persisted object ancestors may be traversed.
+	for parent:=f.Path; strings.Contains(parent,"."); {
+		parent=parent[:strings.LastIndex(parent,".")]
+		found:=false
+		for _,candidate:=range s {
+			if candidate.Model==model && candidate.Path==parent && candidate.Object && !candidate.Array {found=true;break}
+		}
+		if !found{return FieldSpec{},invalid("invalid object ancestor: "+parent)}
 	}
 	return f,nil
 }
@@ -139,25 +182,37 @@ func (s Schema) Validate(r Request) error {
 	seen:=map[string]bool{}
 	for _,o:=range r.Operations {
 		f,err:=s.resolve(o.model,o.field);if err!=nil{return err}
-		if !f.Writable || seen[f.Path] {return invalid("immutable or repeated target: "+f.Name)}
+		if !f.Writable || f.Protected {return invalid("immutable target: "+f.Name)}
+		for path:=range seen {if overlaps(path,f.Path){return invalid("overlapping target: "+f.Name)}}
+		for _,other:=range s {
+			if other.Model==f.Model && other.Protected && overlaps(other.Path,f.Path){return invalid("protected path: "+f.Name)}
+		}
 		seen[f.Path]=true
 		switch o.kind {
 		case Unset:
 			if f.Required{return invalid("required field cannot be unset")}
 			continue
-		case AddToSet,Remove:
+		case AppendOriginal:
+			if !f.Array || !f.Object || f.TypeKey=="" {return invalid("original append requires structured array")}
+			src,err:=s.resolve(o.sourceModel,o.sourceField);if err!=nil{return err}
+			if src.Model!=f.Model || src.Array || !src.Object || src.TypeKey!=f.TypeKey || overlaps(src.Path,f.Path) {return invalid("incompatible original field")}
+			continue
+		case AddToSet,Remove,Append:
 			if !f.Array{return invalid("array operation on scalar")}
 		case Set,SetIf:
 			if f.Array{return invalid("scalar assignment on array")}
 			if o.kind==SetIf {if err:=s.validatePredicate(o.condition,0,&budget);err!=nil{return err}}
 		case Max,Min:
-			if f.Array || !f.Ordered{return invalid("unordered target")}
+			if f.Array || f.Object || !f.Ordered{return invalid("unordered target")}
 		case Increment:
-			if f.Array || !f.Numeric{return invalid("nonnumeric target")}
+			if f.Array || f.Object || !f.Numeric{return invalid("nonnumeric target")}
 		default:return invalid("unsupported operation")
 		}
 		if f.Encode==nil{return invalid("missing field encoder")}
 		if _,err=f.Encode(o.value);err!=nil{return invalid(f.Name+": "+err.Error())}
+		if f.ValidateWrite!=nil && o.kind!=Remove {
+			if err=f.ValidateWrite(o.value);err!=nil{return invalid(f.Name+": "+err.Error())}
+		}
 	}
 	return nil
 }
@@ -175,17 +230,19 @@ func (s Schema) validatePredicate(p Predicate,depth int,budget *int) error {
 	case Exists,IsMissing,IsNull:return nil
 	case IsArray:
 		if f.Array{return nil}
-	case LengthEq:
+	case IsEmptyObject:
+		if f.Object && !f.Array{return nil}
+	case LengthEq,LengthLt,LengthLte,LengthGt,LengthGte:
 		if f.Array && len(p.values)==1 {if n,ok:=p.values[0].(int);ok && n>=0{return nil}}
 	case Contains:
 		if !f.Array{return invalid("contains requires array")}
 	case Eq,Ne,In,NotIn:
 		if f.Array{return invalid("scalar predicate on array")}
 	case Gt,Gte,Lt,Lte:
-		if f.Array || !f.Ordered{return invalid("unordered predicate")}
+		if f.Array || f.Object || !f.Ordered{return invalid("unordered predicate")}
 	default:return invalid("unknown predicate")
 	}
-	if p.kind==IsArray || p.kind==LengthEq{return invalid("invalid array predicate")}
+	switch p.kind {case IsArray,IsEmptyObject,LengthEq,LengthLt,LengthLte,LengthGt,LengthGte:return invalid("invalid shape predicate")}
 	if len(p.values)==0 || len(p.values)>256 || (p.kind!=In && p.kind!=NotIn && len(p.values)!=1){return invalid("invalid operand count")}
 	if f.Encode==nil{return invalid("missing encoder")}
 	for _,v:=range p.values {if _,err:=f.Encode(v);err!=nil{return invalid(f.Name+": "+err.Error())}}
