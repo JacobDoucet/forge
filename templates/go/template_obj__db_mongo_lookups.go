@@ -200,7 +200,18 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 			},
 			"GetIndexOptions": func(obj types.Object, idx types.Index) string {
 				var opts []string
-				if idx.Unique && !idx.IncludeNull {
+				if idx.Unique && idx.HasNestedFields() {
+					opts = append(opts, "SetUnique(true)")
+					if !idx.IncludeNull {
+						var terms []string
+						for _, f := range idx.Fields {
+							path := f.Name
+							if path == "id" { path = "_id" }
+							terms = append(terms, "{Key: \""+path+"\", Value: bson.D{{Key: \"$exists\", Value: true}}}")
+						}
+						opts = append(opts, "SetPartialFilterExpression(bson.D{"+strings.Join(terms,",")+"})")
+					}
+				} else if idx.Unique && !idx.IncludeNull {
 					opts = append(opts, "SetUnique(true)")
 					if len(idx.Fields) == 1 {
 						if field, ok := obj.GetField(idx.Fields[0].Name); ok {
