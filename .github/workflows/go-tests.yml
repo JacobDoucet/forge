@@ -1,0 +1,65 @@
+name: Go Tests
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generator:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: go test -count=1 ./...
+      - run: go build ./...
+
+  example:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FORGE_TEST_MONGO_URI: mongodb://localhost:27017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: example/apps/backend/go.mod
+          cache-dependency-path: |
+            go.sum
+            example/go.sum
+            example/apps/backend/go.sum
+      - name: Build generator
+        run: go build -o "$RUNNER_TEMP/forge" .
+      - name: Regenerate example
+        working-directory: example
+        run: '"$RUNNER_TEMP/forge" build'
+      - name: Test example module
+        working-directory: example
+        run: go test -count=1 ./...
+      - name: Test generated backend and compatibility fixtures
+        working-directory: example/apps/backend
+        run: go test -count=1 -timeout=10m ./...
