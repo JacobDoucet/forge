@@ -70,6 +70,14 @@ func TestGeneratedMutationConcurrency(t *testing.T){
 		if string(history[0].Document())!=string(want){t.Fatal("archived BSON differs")}
 		if doc.Lookup("latestComment","text").StringValue()!="executing"{t.Fatal("reservation not replaced")}
 	})
+	t.Run("required array survives competing removals",func(t *testing.T){
+		reset(bson.M{"requiredTags":bson.A{"a","b"}})
+		counts:=race(2,func(i int)task_api.MutationRequest{
+			return task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(fields.Field_RequiredTags().Remove([]string{"a","b"}[i]))}
+		})
+		if counts[mutation.OutcomeModified]!=1||counts[mutation.OutcomeNotMatched]!=1{t.Fatalf("required array guard failed %v",counts)}
+		values,err:=read().Lookup("requiredTags").Array().Values();if err!=nil||len(values)!=1{t.Fatalf("required array was emptied %v %v",values,err)}
+	})
 	t.Run("concurrent append and remove preserve unrelated values",func(t *testing.T){
 		reset(bson.M{"tags":bson.A{"old","keep","old"}})
 		counts:=race(2,func(i int)task_api.MutationRequest{

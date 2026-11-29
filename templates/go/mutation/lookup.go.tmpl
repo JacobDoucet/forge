@@ -21,6 +21,7 @@ type LookupKey struct {
 // fixed index keys and projection; callers cannot supply arbitrary BSON.
 func LookupUnique(ctx context.Context, collection *mongo.Collection, schema mutation.Schema, policy Policy, identity Identity, keys []LookupKey, projection bson.M, result any) error {
 	if ctx==nil||collection==nil||len(keys)==0||len(projection)==0{return mutation.ErrInvalid}
+	if mongo.SessionFromContext(ctx)!=nil{return mutation.ErrUnsupported}
 	if identity.Type=="" || (identity.ID=="" && !(identity.Type=="Super" && identity.hasRole("Super"))){return denied()}
 	read,err:=permissionExpression(schema,policy,identity,policy.Read)
 	if err!=nil{return err}

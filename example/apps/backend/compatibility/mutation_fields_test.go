@@ -12,6 +12,7 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	taskfields "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_reservation"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -33,6 +34,18 @@ func TestGeneratedMutationFields(t *testing.T) {
 		taskfields.Field_Title().Set(""),
 	}{
 		if err:=schema.Validate((task_api.MutationRequest{ID:request.ID,Operations:mutation.New(op)}).Lower());!errors.Is(err,mutation.ErrInvalid){t.Fatalf("expected invalid %v: %v",op.Kind(),err)}
+	}
+	// Sparse replacements validate only included fields, while required
+	// children of an included object must still be present and valid.
+	reservation:=task_reservation.Model{AttemptId:"attempt"}
+	for _,tc:=range []struct{p task_reservation.Projection; valid bool}{
+		{task_reservation.Projection{AttemptId:true},true},
+		{task_reservation.Projection{},false},
+		{task_reservation.Projection{AttemptId:true,Detail:true,DetailFields:task_comment.NewProjection(true)},false},
+	}{
+		op:=taskfields.SetProjected_Reservation(reservation,tc.p)
+		err:=schema.Validate((task_api.MutationRequest{ID:request.ID,Operations:mutation.New(op)}).Lower())
+		if (err==nil)!=tc.valid{t.Fatalf("projection validation: want valid=%v got %v",tc.valid,err)}
 	}
 	// Exercise forged descriptor inputs at the trusted core boundary too.
 	for _,op:=range []core.Operation{

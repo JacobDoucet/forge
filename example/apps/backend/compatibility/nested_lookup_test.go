@@ -62,6 +62,9 @@ func TestNestedTraceIndexAndLookup(t *testing.T){
 	projection:=task.NewProjection(false);projection.Title=true
 	record,err=lookup.SelectByCreatorTitle(ctx,guest,query,projection)
 	if err!=nil||record.Title!="first"||record.RestrictedNote!=""{t.Fatalf("authorized projected lookup failed %+v %v",record,err)}
+	session,err:=mc.StartSession();if err!=nil{t.Fatal(err)}
+	defer session.EndSession(ctx)
+	if _,err:=lookup.SelectByCreatorTitle(mongo.NewSessionContext(ctx,session),guest,query,projection);!errors.Is(err,mutation.ErrUnsupported){t.Fatalf("explicit session accepted: %v",err)}
 	query.CreatedActorId="missing"
 	if _,err:=lookup.SelectByCreatorTitle(ctx,guest,query,projection);!errors.Is(err,mongo.ErrNoDocuments){t.Fatalf("missing lookup result %v",err)}
 	// Existing typed nested filtering preserves both bounds on the same leaf.

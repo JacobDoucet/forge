@@ -204,7 +204,12 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 		return cond(binary("$in",x,arrayOrEmpty(v)),keep(v),expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{x}})),shape,nil
 	case mutation.Remove:
 		filter:=expr("$filter",bson.D{{Key:"input",Value:v},{Key:"as",Value:"element"},{Key:"cond",Value:binary("$ne","$$element",x)}})
-		return cond(absent(v),keep(v),filter),shape,nil
+		guard:=shape
+		if f.Required{
+			// A required array must remain nonempty, including under competing removals.
+			guard=and(shape,cond(isType(v,"array"),binary("$gt",expr("$size",filter),literal(0)),literal(false)))
+		}
+		return cond(absent(v),keep(v),filter),guard,nil
 	case mutation.Max,mutation.Min:
 		cmp:="$gt";if o.Kind()==mutation.Min{cmp="$lt"}
 		return cond(absent(v),x,cond(binary(cmp,x,v),x,keep(v))),shape,nil

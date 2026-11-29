@@ -26,6 +26,11 @@ objects:
         type: int64
       - name: tags
         type: List<string>
+      - name: requiredTags
+        type: List<string>
+        required: true
+      - name: reservation
+        type: TaskReservation
       - name: assigneeId
         type: string
       - name: comments

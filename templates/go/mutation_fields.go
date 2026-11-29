@@ -160,7 +160,7 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 			embedded,_:=g.registry.Get(f.Type)
 			alias:=g.modelAlias(embedded)
 			d.projectionType=alias+".Projection"
-			d.projected=fmt.Sprintf(`func(v,p any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf("expected structured model")};projection,ok:=p.(%s);if !ok{return nil,fmt.Errorf("expected structured projection")};if err:=validate_%s(x);err!=nil{return nil,err};record,err:=x.ToMongoRecord(projection);if err!=nil{return nil,err};if err=mutation.ValidateProjectedRecord(record,%s);err!=nil{return nil,err};return record,nil}`,d.goType,d.projectionType,alias,d.shape)
+			d.projected=fmt.Sprintf(`func(v,p any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf("expected structured model")};projection,ok:=p.(%s);if !ok{return nil,fmt.Errorf("expected structured projection")};record,err:=x.ToMongoRecord(projection);if err!=nil{return nil,err};if err=mutation.ValidateProjectedRecord(record,%s);err!=nil{return nil,err};return record,nil}`,d.goType,d.projectionType,d.shape)
 		}
 		g.fields=append(g.fields,d)
 		if d.object && !array {
