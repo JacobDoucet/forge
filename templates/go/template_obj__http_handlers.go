@@ -40,9 +40,10 @@ func NewObjHTTPHandlersGoGenerator(registry types.Registry) (templates.GoGenerat
 						imports = append(imports, packageIo)
 					}
 
-					enums := listUniqueIndexEnumFields(registry, obj)
-					for _, enum := range enums {
-						imports = append(imports, registry.GetGoPkgRoot()+templates.GetEnumPackageName(enum))
+					if obj.HasHTTPMethod(types.HttpGET) {
+						for _, enum := range listUniqueIndexEnumFields(registry, obj) {
+							imports = append(imports, registry.GetGoPkgRoot()+templates.GetEnumPackageName(enum))
+						}
 					}
 
 					// Add ref model packages for aggregation
@@ -140,7 +141,8 @@ func NewObjHTTPHandlersGoGenerator(registry types.Registry) (templates.GoGenerat
 func listUniqueIndexEnumFields(registry types.Registry, obj types.Object) []types.Enum {
 	enums := []types.Enum{}
 	foundTypes := map[string]bool{}
-	for _, index := range obj.Indexes {
+	// Use the same index set as the HTTP handler and route templates.
+	for _, index := range templates.ListIndexes(obj) {
 		if !index.Unique {
 			continue
 		}
