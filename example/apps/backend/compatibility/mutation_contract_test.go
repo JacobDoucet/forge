@@ -75,3 +75,62 @@ func TestMutationTimestampNormalization(t *testing.T){
 	got,err:=mutation.EncodeScalar[time.Time](input)
 	if err!=nil || got!=input.UTC().Truncate(time.Millisecond){t.Fatalf("unexpected encoded timestamp %v, %v",got,err)}
 }
+
+func TestStructuredMutationContract(t *testing.T) {
+	type reservation struct { AttemptID string }
+	encode := mutation.EncodeScalar[reservation]
+	res := mutation.FieldSpec{Model:"Action",Name:"reservation",Path:"executionReservation",Object:true,Writable:true,TypeKey:"Reservation",Encode:encode,ValidateWrite:func(v any)error{
+		if v.(reservation).AttemptID=="" {return errors.New("missing attempt ID")}
+		return nil
+	}}
+	history := mutation.FieldSpec{Model:"Action",Name:"history",Path:"executionHistory",Array:true,Object:true,Writable:true,TypeKey:"Reservation",Encode:encode}
+	attempt := mutation.FieldSpec{Model:"Action",Name:"attempt",Path:"executionReservation.attemptId",Writable:true,Encode:mutation.EncodeScalar[string]}
+	created := mutation.FieldSpec{Model:"Action",Name:"created",Path:"created",Object:true,Protected:true,TypeKey:"Trace"}
+	actor := mutation.FieldSpec{Model:"Action",Name:"actor",Path:"created.actorId",Writable:true,Encode:mutation.EncodeScalar[string]}
+	foreign := res
+	foreign.Model="Other"
+	wrong := res
+	wrong.Name="other"
+	wrong.Path="other"
+	wrong.TypeKey="OtherReservation"
+	orphan := attempt
+	orphan.Name="orphan"
+	orphan.Path="unknown.attemptId"
+	schema := mutation.Schema{"reservation":res,"history":history,"attempt":attempt,"created":created,"actor":actor,"other":wrong,"orphan":orphan}
+	r:=mutation.NewField[reservation](res)
+	h:=mutation.NewArrayField[reservation](history)
+	a:=mutation.NewField[string](attempt)
+	traceActor:=mutation.NewField[string](actor)
+	other:=mutation.NewField[reservation](wrong)
+	next:=reservation{AttemptID:"new"}
+	guard:=mutation.And(a.Eq("old"),mutation.Or(h.IsMissing(),h.IsNull(),h.LengthLt(100)),traceActor.Eq("actor"))
+	cases:=[]struct{name string;ops []mutation.Operation;where *mutation.Predicate;valid bool}{
+		{"retry with original reservation",mutation.New(h.AppendOriginal(r),r.Set(next)),mutation.Where(guard),true},
+		{"structured append",mutation.New(h.Append(next)),nil,true},
+		{"nested assignment",mutation.New(a.Set("new")),nil,true},
+		{"uninitialized reservation",mutation.New(r.Set(next)),mutation.Where(mutation.Or(r.IsMissing(),r.IsNull(),r.IsEmptyObject(),r.Eq(reservation{}))),true},
+		{"conditional structured assignment",mutation.New(r.SetIf(r.IsEmptyObject(),next)),nil,true},
+		{"invalid required value",mutation.New(r.Set(reservation{})),nil,false},
+		{"overlapping targets",mutation.New(r.Set(next),a.Set("different")),nil,false},
+		{"overlapping targets reverse",mutation.New(a.Set("different"),r.Set(next)),nil,false},
+		{"protected descendant",mutation.New(traceActor.Set("spoof")),nil,false},
+		{"incompatible original type",mutation.New(h.AppendOriginal(other)),nil,false},
+		{"foreign original source",mutation.New(h.AppendOriginal(mutation.NewField[reservation](foreign))),nil,false},
+		{"unknown ancestor",mutation.New(mutation.NewField[string](orphan).Set("x")),nil,false},
+		{"empty scalar predicate",mutation.New(a.Set("new")),mutation.Where(a.IsEmptyObject()),false},
+		{"negative array bound",mutation.New(h.AppendOriginal(r)),mutation.Where(h.LengthLt(-1)),false},
+	}
+	for _,c:=range cases{t.Run(c.name,func(t *testing.T){
+		err:=schema.Validate(mutation.Request{ID:"action",Operations:c.ops,Where:c.where})
+		if c.valid && err!=nil{t.Fatal(err)}
+		if !c.valid && !errors.Is(err,mutation.ErrInvalid){t.Fatalf("expected ErrInvalid, got %v",err)}
+	})}
+	original:=h.AppendOriginal(r)
+	model,field:=original.Source()
+	if original.Kind()!=mutation.AppendOriginal || model!="Action" || field!="reservation" || original.Value()!=nil{t.Fatal("original reference contains wrong identity or a caller snapshot")}
+	// An immutable leaf also protects whole-object replacement.
+	protected:=attempt
+	protected.Protected=true
+	schema["attempt"]=protected
+	if err:=schema.Validate(mutation.Request{ID:"action",Operations:mutation.New(r.Set(next))});!errors.Is(err,mutation.ErrInvalid){t.Fatalf("protected leaf replacement accepted: %v",err)}
+}
