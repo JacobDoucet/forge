@@ -35,3 +35,47 @@ New mutation clients require root read and write authorization and the correspon
 ## Beta validation
 
 Run generator tests and fresh example generation, then independently regenerate the downstream application's existing schema and run its ordinary CI without handwritten changes. Separately test adoption of mutation operations and authorized recovery against real application workflows. The beta is not a claim that all downstream behavior is already validated. Pin the published beta explicitly; use a stable release only after these gates pass.
+
+## Classification-style migration (illustrative generated schema)
+
+For a model with integer category IDs, string action markers, a status enum, an effective timestamp, and error fields, the previous read/replace or custom pipeline becomes a single typed request. The field accessor names below assume that illustrative schema; use the actual generated names and status enum values in your application. The caller must still validate the action, category and allowed provenance before submission.
+
+```go
+unclassified := mutation.And(
+    mutation.Or(
+        fields.Field_Categories().IsMissing(),
+        fields.Field_Categories().IsNull(),
+        fields.Field_Categories().LengthEq(0),
+    ),
+    mutation.Or(
+        fields.Field_ClassificationStatus().IsMissing(),
+        fields.Field_ClassificationStatus().IsNull(),
+        fields.Field_ClassificationStatus().In("", status.Pending, status.ClassificationError),
+    ),
+)
+req := domain_api.MutationRequest{
+    ID: domainID,
+    Where: mutation.Where(mutation.Not(
+        fields.Field_AppendedActionIds().Contains(actionID),
+    )),
+    Operations: mutation.New(
+        fields.Field_Categories().AddToSet(categoryID),
+        fields.Field_AppendedActionIds().AddToSet(actionID),
+        fields.Field_ClassificationUpdatedAt().Max(effectiveAt),
+        fields.Field_ClassificationStatus().SetIf(unclassified, nextStatus),
+        fields.Field_ClassificationErrorReason().SetIf(unclassified, ""),
+        fields.Field_HasError().SetIf(unclassified, false),
+    ),
+}
+result, err := client.Mutate(ctx, actor, req)
+```
+
+Both status changes and error clearing inspect the same original state, not the new categories. Distinct actions adding the same category still record distinct action IDs. A stale effective timestamp cannot reduce the stored timestamp. The exact application eligibility/provenance policy must be preserved; this is an illustrative translation, not a drop-in application patch. Existing malformed non-null data fails closed; existing unrelated duplicate entries are preserved rather than silently deduplicated.
+
+On Unknown or NotMatched, inspect the action's own marker through an authorized authoritative primary/majority read, not category membership or a shared timestamp. If present, reconcile that action as applied even if a later action removed the category. If absent, decide whether guarded replay is permitted by current business state; do not infer absence or conflict merely from zero matched documents. A lookup after the write is a new observation, not proof of what happened at the original write. A generated authoritative ID lookup and separately authorized diagnostic capability are tracked in https://github.com/JacobDoucet/forge/issues/18; until available, application-owned authorized recovery reads remain necessary. This is a deliberate limitation of the beta.
+
+For a full-classification replacement, use Replace on categories with an appropriate original-state CAS and AddToSetWithOriginal on the ledger to preserve a previous singular action marker when assigning the new one. Do not replace a ledger from a stale snapshot.
+
+## Validation refinements
+
+Required arrays cannot be emptied by Remove: the resulting length is checked atomically, including during concurrent removals. A sparse projected replacement validates the encoded included values and required children of each included object, while allowing omitted optional objects. Nested unique lookups reject explicit Mongo sessions, as mutations do, rather than silently accepting a potentially transaction-local read.
