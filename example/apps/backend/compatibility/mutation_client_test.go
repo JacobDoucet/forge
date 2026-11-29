@@ -55,6 +55,9 @@ func TestGeneratedMutationClient(t *testing.T){
 	r,err:=client.Mutate(ctx,actor,req(taskfields.Field_Title().Set("new")));if err!=nil||r.Outcome!=mutation.OutcomeModified{t.Fatalf("mutation failed %+v %v",r,err)}
 	raw:=read()
 	if raw.Lookup("updated","actorId").StringValue()!=actor.Id||raw.Lookup("updatedByUser","actorId").StringValue()!=actor.Id||raw.Lookup("created","actorId").StringValue()!="original"{t.Fatal("incorrect trace attribution")}
+	stamp,ok:=raw.Lookup("updated","at").DateTimeOK()
+	if !ok||stamp<time.Now().Add(-time.Minute).UnixMilli()||stamp>time.Now().Add(time.Minute).UnixMilli(){t.Fatalf("updated.at must be a current server date: %v",raw.Lookup("updated","at"))}
+	if raw.Lookup("updatedByUser","at").DateTime()!=stamp{t.Fatal("actor trace timestamps diverge")}
 	before:=append([]byte(nil),raw...)
 	time.Sleep(5*time.Millisecond)
 	r,err=client.Mutate(ctx,actor,req(taskfields.Field_Title().Set("new")));if err!=nil||r.Outcome!=mutation.OutcomeUnchanged{t.Fatalf("no-op failed %+v %v",r,err)}
@@ -119,6 +122,17 @@ func TestMutationABACGrantConjunction(t *testing.T){
 	var stored bson.M
 	if err:=col.FindOne(ctx,bson.M{"_id":id}).Decode(&stored);err!=nil||stored["description"]!="unchanged"{t.Fatalf("unauthorized modification %+v %v",stored,err)}
 
+	// Collection default collation must not widen authorization or ledger identity.
+	if err:=db.CreateCollection(ctx,"case_insensitive",options.CreateCollection().SetCollation(&options.Collation{Locale:"en",Strength:2}));err!=nil{t.Fatal(err)}
+	ci:=db.Collection("case_insensitive")
+	if _,err:=ci.InsertOne(ctx,bson.M{"_id":id,"assigneeId":"A","title":"y","description":"unchanged"});err!=nil{t.Fatal(err)}
+	got,err=mongocompiler.Execute(ctx,ci,plan,filter)
+	if err!=nil||got.Outcome!=mutation.OutcomeNotMatched{t.Fatalf("case-insensitive collation widened ownership %+v %v",got,err)}
+	if _,err:=ci.UpdateOne(ctx,bson.M{"_id":id},bson.M{"$set":bson.M{"assigneeId":"a","title":"y","tags":bson.A{"Action"}}});err!=nil{t.Fatal(err)}
+	ledgerPlan,err:=mongocompiler.Compile(schema,(task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Tags().AddToSet("action"))}).Lower())
+	if err!=nil{t.Fatal(err)}
+	got,err=mongocompiler.Execute(ctx,ci,ledgerPlan,filter)
+	if err!=nil||got.Outcome!=mutation.OutcomeModified{t.Fatalf("distinct action ID incorrectly collapsed %+v %v",got,err)}
 	i.Roles=nil
 	if _,err=mongocompiler.Authorize(schema,policy,i,r.Lower());!errors.Is(err,mutation.ErrUnauthorized){t.Fatalf("empty role grants accepted %v",err)}
 }
