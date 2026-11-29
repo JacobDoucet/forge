@@ -98,6 +98,7 @@ func (c *compiler) predicate(p mutation.Predicate)(any,error){
 	if f.BSONType==""{return nil,bad("missing persisted type for "+f.Name)}
 	c.guardAncestors(f.Path,false)
 	v:="$"+f.Path
+	c.guards=append(c.guards,fieldShape(v,f))
 	switch p.Kind(){
 	case mutation.Exists:return not(isType(v,"missing")),nil
 	case mutation.IsMissing:return isType(v,"missing"),nil
@@ -123,22 +124,50 @@ func (c *compiler) predicate(p mutation.Predicate)(any,error){
 	}
 }
 
-func arrayShape(v any,elementType string) any {
-	// $map only evaluates on arrays; $and does not guarantee short circuit.
-	elements:=expr("$map",bson.D{{Key:"input",Value:v},{Key:"as",Value:"element"},{Key:"in",Value:compatible("$$element",elementType)}})
-	return cond(isType(v,"array"),expr("$allElementsTrue",bson.A{elements}),absent(v))
+// shapeMatches validates known children, while preserving unknown BSON fields.
+// Every type-sensitive operator is behind a conditional type check.
+func shapeMatches(v any,s mutation.Shape) any {
+	switch s.Type {
+	case "object":
+		var children []any
+		for _,child:=range s.Children{
+			value:=expr("$getField",bson.D{{Key:"field",Value:literal(child.Name)},{Key:"input",Value:v}})
+			children=append(children,or(absent(value),shapeMatches(value,child.Shape)))
+		}
+		return cond(isType(v,"object"),and(children...),literal(false))
+	case "array","map":
+		if s.Element==nil{return literal(false)}
+		input:=v
+		item:="$$shapeItem"
+		var element any=item
+		t:="array"
+		if s.Type=="map"{t="object";input=expr("$objectToArray",v);element=item+".v"}
+		elements:=expr("$map",bson.D{{Key:"input",Value:input},{Key:"as",Value:"shapeItem"},{Key:"in",Value:shapeMatches(element,*s.Element)}})
+		return cond(isType(v,t),expr("$allElementsTrue",bson.A{elements}),literal(false))
+	case "unsupported","":return literal(false)
+	default:return compatible(v,s.Type)
+	}
+}
+
+func elementShape(f mutation.FieldSpec) mutation.Shape {
+	if f.ElementShape.Type==""{return mutation.Shape{Type:f.BSONType}}
+	return f.ElementShape
+}
+func fieldShape(v any,f mutation.FieldSpec) any {
+	s:=elementShape(f)
+	if f.Array{s=mutation.Shape{Type:"array",Element:&s}}
+	return or(absent(v),shapeMatches(v,s))
 }
 
 func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any,guard any,err error){
 	v:="$"+f.Path
-	shape:=or(absent(v),compatible(v,f.BSONType))
-	if f.Array{shape=arrayShape(v,f.BSONType)}
+	shape:=fieldShape(v,f)
 	if o.Kind()==mutation.Unset{return "$$REMOVE",shape,nil}
 	if o.Kind()==mutation.AppendOriginal{
 		model,name:=o.Source();source,err:=c.schema.Resolve(model,name);if err!=nil{return nil,nil,err}
 		c.guardAncestors(source.Path,true)
 		sourceValue:="$"+source.Path
-		return expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{sourceValue}}),and(shape,isType(sourceValue,"object")),nil
+		return expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{sourceValue}}),and(shape,shapeMatches(sourceValue,elementShape(source))),nil
 	}
 	value,err:=f.Encode(o.Value());if err!=nil{return nil,nil,err}
 	x:=literal(value)
