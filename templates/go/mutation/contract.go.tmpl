@@ -46,6 +46,18 @@ const (
 
 // FieldSpec is generated metadata. The executor must resolve every node
 // against its own canonical schema, never trust caller-supplied metadata.
+// Shape describes known persisted children. Unknown fields are preserved by
+// original-value copies; their presence is not a reason to reject a record.
+type Shape struct {
+	Type string
+	Children []ShapeChild
+	Element *Shape
+}
+type ShapeChild struct {
+	Name string
+	Shape Shape
+}
+
 type FieldSpec struct {
 	Model, Name, Path string
 	Array, Object, Writable, Required bool
@@ -55,6 +67,8 @@ type FieldSpec struct {
 	TypeKey string
 	// BSONType describes the scalar or array element's persisted type.
 	BSONType string
+	// ElementShape describes the scalar or array element, including nested fields.
+	ElementShape Shape
 	Ordered, Numeric bool
 	Encode func(any) (any,error)
 	// ValidateWrite is separate from encoding: comparison with a persisted zero
