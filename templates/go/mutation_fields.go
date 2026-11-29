@@ -25,8 +25,8 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 	fmt.Fprintln(&body,"} }")
 	for _,f:=range g.fields {
 		fmt.Fprintf(&body,"func %s() mutation.%s[%s] { return mutation.New%s[%s](spec%s()) }\n",f.accessor,f.descriptor,f.goType,f.descriptor,f.goType,f.accessor)
-		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s} }\n",
-			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate)
+		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,ElementShape:%s,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s} }\n",
+			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.shape,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate)
 	}
 	// Emit validators for structured values, discovering nested types as needed.
 	done:=map[string]bool{}
@@ -52,7 +52,7 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 }
 
 type mutationGeneratedField struct {
-	name,path,accessor,goType,typeKey,bsonType,descriptor,encode,validate string
+	name,path,accessor,goType,typeKey,bsonType,descriptor,encode,validate,shape string
 	array,object,protected,required,numeric,ordered bool
 }
 
@@ -142,6 +142,7 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 				g.objects[embedded.Name]=embedded
 			}else{continue}
 		}
+		d.shape=mutationShapeLiteral(f,g.registry,map[string]bool{})
 		g.fields=append(g.fields,d)
 		if d.object && !array {
 			embedded,_:=g.registry.Get(f.Type)
@@ -204,4 +205,36 @@ func (g *mutationFieldGenerator) writeValueValidation(b *bytes.Buffer,f types.Fi
 func mutationEnumZero(e types.Enum) string {
 	if e.Type==types.FieldTypeString{return "\"\""}
 	return "0"
+}
+
+func mutationShapeLiteral(f types.Field, registry types.Registry, stack map[string]bool) string {
+	if elem,ok:=f.ParseList();ok {
+		return "mutation.Shape{Type:\"array\",Element:&"+mutationShapeLiteral(types.Field{Type:elem},registry,stack)+"}"
+	}
+	if elem,ok:=f.ParseKeyVal();ok {
+		return "mutation.Shape{Type:\"map\",Element:&"+mutationShapeLiteral(types.Field{Type:elem},registry,stack)+"}"
+	}
+	if f.IsRef(){return "mutation.Shape{Type:\"objectId\"}"}
+	t:=types.FieldType(f.Type)
+	if e,ok:=registry.GetEnum(f.Type);ok{t=e.Type}
+	switch t{
+	case types.FieldTypeString:return "mutation.Shape{Type:\"string\"}"
+	case types.FieldTypeBool:return "mutation.Shape{Type:\"bool\"}"
+	case types.FieldTypeTimestamp:return "mutation.Shape{Type:\"date\"}"
+	case types.FieldTypeInt32:return "mutation.Shape{Type:\"int\"}"
+	case types.FieldTypeInt,types.FieldTypeInt64:return "mutation.Shape{Type:\"integer\"}"
+	}
+	if o,ok:=registry.Get(f.Type);ok && !stack[o.Name]{
+		stack[o.Name]=true
+		defer delete(stack,o.Name)
+		var b strings.Builder
+		b.WriteString("mutation.Shape{Type:\"object\",Children:[]mutation.ShapeChild{")
+		for _,child:=range o.ListFields(){
+			fmt.Fprintf(&b,"{Name:%q,Shape:%s},",getBsonFieldTag(child),mutationShapeLiteral(child,registry,stack))
+		}
+		b.WriteString("}}")
+		return b.String()
+	}
+	// Fail closed for unsupported recursive or unknown persisted types.
+	return "mutation.Shape{Type:\"unsupported\"}"
 }
