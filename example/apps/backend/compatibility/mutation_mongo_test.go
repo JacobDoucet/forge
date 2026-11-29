@@ -126,4 +126,43 @@ func TestMutationMongoCompiler(t *testing.T) {
 		}
 	})
 
+	t.Run("integer overflow and type boundaries reject atomically",func(t *testing.T){
+		insert(bson.M{"counter32":int32(2147483647),"counter64":int64(9223372036854775807),"title":"old"})
+		for _,op:=range []mutation.Operation{taskfields.Field_Counter32().Increment(1),taskfields.Field_Counter64().Increment(1)}{
+			r:=run(nil,op,taskfields.Field_Title().Set("new"))
+			if r.MatchedCount!=0||read().Lookup("title").StringValue()!="old"{t.Fatal("overflow was not rejected atomically")}
+		}
+		insert(bson.M{"counter32":int32(-2147483648),"counter64":int64(-9223372036854775808),"title":"old"})
+		for _,op:=range []mutation.Operation{taskfields.Field_Counter32().Increment(-1),taskfields.Field_Counter64().Increment(-1)}{
+			if r:=run(nil,op,taskfields.Field_Title().Set("new"));r.MatchedCount!=0{t.Fatal("underflow matched")}
+		}
+		insert(bson.M{"counter32":int32(4),"counter64":int64(2147483647)})
+		if r:=run(nil,taskfields.Field_Counter32().Increment(2),taskfields.Field_Counter64().Increment(1));r.ModifiedCount!=1{t.Fatalf("valid increment failed %+v",r)}
+		doc:=read()
+		if doc.Lookup("counter32").Int32()!=6||doc.Lookup("counter64").Int64()!=2147483648{t.Fatal("wrong persisted integer type or value")}
+	})
+	t.Run("typed array replacement with original-state CAS",func(t *testing.T){
+		insert(bson.M{"tags":bson.A{},"title":"old"})
+		guard:=mutation.Where(taskfields.Field_Tags().LengthEq(0))
+		ops:=mutation.New(taskfields.Field_Tags().Replace("a","$b"),taskfields.Field_Title().Set("new"))
+		if r:=run(guard,ops...);r.ModifiedCount!=1{t.Fatalf("replacement failed %+v",r)}
+		if r:=run(guard,ops...);r.MatchedCount!=0{t.Fatal("stale replacement matched")}
+		values,err:=read().Lookup("tags").Array().Values();if err!=nil||len(values)!=2||values[1].StringValue()!="$b"{t.Fatal("literal replacement values corrupted")}
+		if r:=run(nil,taskfields.Field_Tags().Replace());r.ModifiedCount!=1{t.Fatal("explicit empty replacement failed")}
+		if r:=run(nil,taskfields.Field_Tags().Replace());r.ModifiedCount!=0{t.Fatal("empty replacement not idempotent")}
+	})
+	t.Run("enum membership and legacy zero predicate",func(t *testing.T){
+		insert(bson.M{"status":"invalid_persisted_enum","title":"old"})
+		if r:=run(mutation.Where(taskfields.Field_Status().Ne(enum_task_status.Completed)),taskfields.Field_Title().Set("new"));r.MatchedCount!=0{t.Fatal("unknown stored enum passed negative guard")}
+		insert(bson.M{"priority":"","title":"old"})
+		if r:=run(mutation.Where(taskfields.Field_Priority().Eq("")),taskfields.Field_Title().Set("new"));r.ModifiedCount!=1{t.Fatal("optional zero enum predicate failed")}
+	})
+	t.Run("monotonic business timestamps",func(t *testing.T){
+		newer:=time.Date(2026,1,2,0,0,0,0,time.UTC)
+		older:=newer.Add(-time.Hour)
+		insert(bson.M{"dueDate":newer})
+		if r:=run(nil,taskfields.Field_DueDate().Max(older));r.ModifiedCount!=0{t.Fatal("older timestamp overwrote newer")}
+		if r:=run(nil,taskfields.Field_DueDate().Max(newer.Add(time.Hour)));r.ModifiedCount!=1{t.Fatal("later timestamp did not update")}
+	})
+
 }
