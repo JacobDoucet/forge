@@ -48,9 +48,12 @@ jobs:
             }
 
             const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
+            const isReleaseBranch = ref => /^release\/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(ref);
+            const allowedBase = ref => ref === 'main' || isReleaseBranch(ref);
+            const protectedHead = ref => ref === 'main' || ref.startsWith('release/');
             if (pr.state !== 'open' || pr.head.repo?.full_name !== process.env.GITHUB_REPOSITORY ||
-                !['main', 'release/v2.0.0'].includes(pr.base.ref) || ['main', 'release/v2.0.0'].includes(pr.head.ref)) {
-              throw new Error('Only open same-repository PRs into main or release/v2.0.0 are supported');
+                !allowedBase(pr.base.ref) || protectedHead(pr.head.ref)) {
+              throw new Error('Only open same-repository feature PRs into main or versioned release branches are supported');
             }
             core.setOutput('base_sha', pr.base.sha);
             core.setOutput('sha', pr.head.sha);
