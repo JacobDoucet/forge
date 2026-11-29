@@ -25,8 +25,8 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 	fmt.Fprintln(&body,"} }")
 	for _,f:=range g.fields {
 		fmt.Fprintf(&body,"func %s() mutation.%s[%s] { return mutation.New%s[%s](spec%s()) }\n",f.accessor,f.descriptor,f.goType,f.descriptor,f.goType,f.accessor)
-		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s} }\n",
-			f.accessor,root.Name,f.name,f.path,f.typeKey,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate)
+		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s} }\n",
+			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate)
 	}
 	// Emit validators for structured values, discovering nested types as needed.
 	done:=map[string]bool{}
@@ -52,7 +52,7 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 }
 
 type mutationGeneratedField struct {
-	name,path,accessor,goType,typeKey,descriptor,encode,validate string
+	name,path,accessor,goType,typeKey,bsonType,descriptor,encode,validate string
 	array,object,protected,required,numeric,ordered bool
 }
 
@@ -110,13 +110,17 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 		case f.IsRef():
 			g.imports["primitive"]="go.mongodb.org/mongo-driver/bson/primitive"
 			d.goType="string"
+			d.bsonType="objectId"
 			d.encode=`func(v any)(any,error){x,ok:=v.(string);if !ok{return nil,fmt.Errorf("expected reference string")};return primitive.ObjectIDFromHex(x)}`
 		case f.IsPrimitive():
 			d.goType=getGoModelType(f,g.registry)
 			if f.Type==string(types.FieldTypeTimestamp){g.imports["time"]="time"}
 			switch types.FieldType(f.Type){
-			case types.FieldTypeInt,types.FieldTypeInt32,types.FieldTypeInt64:d.numeric=true;d.ordered=true
-			case types.FieldTypeTimestamp:d.ordered=true
+			case types.FieldTypeInt,types.FieldTypeInt64:d.numeric=true;d.ordered=true;d.bsonType="integer"
+			case types.FieldTypeInt32:d.numeric=true;d.ordered=true;d.bsonType="int"
+			case types.FieldTypeTimestamp:d.ordered=true;d.bsonType="date"
+			case types.FieldTypeString:d.bsonType="string"
+			case types.FieldTypeBool:d.bsonType="bool"
 			}
 			d.encode="mutation.EncodeScalar["+d.goType+"]"
 			if field.Required && f.Type==string(types.FieldTypeString){
@@ -126,9 +130,11 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 			if e,ok:=g.registry.GetEnum(f.Type);ok{
 				alias:=g.enumAlias(e)
 				d.goType=alias+".Value"
+				switch e.Type {case types.FieldTypeString:d.bsonType="string";case types.FieldTypeInt32:d.bsonType="int";default:d.bsonType="integer"}
 				d.encode=fmt.Sprintf("func(v any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf(\"expected enum\")};if err:=%s.Validate(x);err!=nil{return nil,err};return x,nil}",d.goType,alias)
 			}else if embedded,ok:=g.registry.Get(f.Type);ok{
 				d.object=true
+				d.bsonType="object"
 				alias:=g.modelAlias(embedded)
 				d.goType=alias+".Model"
 				d.encode=fmt.Sprintf("func(v any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf(\"expected structured model\")};return x.ToMongoRecord(%s.NewProjection(true))}",d.goType,alias)
