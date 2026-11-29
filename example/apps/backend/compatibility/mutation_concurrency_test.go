@@ -37,7 +37,7 @@ func TestGeneratedMutationConcurrency(t *testing.T){
 	read:=func()bson.Raw{
 		t.Helper();var raw bson.Raw;if err:=col.FindOne(ctx,bson.M{"_id":id}).Decode(&raw);err!=nil{t.Fatal(err)};return raw
 	}
-	race:=func(n int,request func(int)mutation.Request)map[mutation.Outcome]int{
+	race:=func(n int,request func(int)task_api.MutationRequest)map[mutation.Outcome]int{
 		t.Helper()
 		type response struct{r mutation.Result;err error}
 		results:=make(chan response,n);start:=make(chan struct{})
@@ -50,7 +50,7 @@ func TestGeneratedMutationConcurrency(t *testing.T){
 	}
 	t.Run("concurrent distinct and identical additions",func(t *testing.T){
 		reset(bson.M{"tags":bson.A{"existing"}})
-		counts:=race(32,func(i int)mutation.Request{return mutation.Request{ID:id.Hex(),Operations:mutation.New(fields.Field_Tags().AddToSet(fmt.Sprintf("tag-%d",i%16)))}})
+		counts:=race(32,func(i int)task_api.MutationRequest{return task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(fields.Field_Tags().AddToSet(fmt.Sprintf("tag-%d",i%16)))}})
 		if counts[mutation.OutcomeModified]!=16||counts[mutation.OutcomeUnchanged]!=16{t.Fatalf("unexpected outcomes %v",counts)}
 		values,err:=read().Lookup("tags").Array().Values();if err!=nil||len(values)!=17||values[0].StringValue()!="existing"{t.Fatalf("lost or duplicate values %v %v",values,err)}
 		seen:=map[string]bool{}
@@ -60,8 +60,8 @@ func TestGeneratedMutationConcurrency(t *testing.T){
 		at:=time.Date(2026,1,1,0,0,0,0,time.UTC)
 		old:=bson.D{{Key:"authorId",Value:"attempt-0"},{Key:"text",Value:"failed"},{Key:"createdAt",Value:at},{Key:"unknown",Value:"preserve"}}
 		reset(bson.M{"latestComment":old,"comments":bson.A{}})
-		counts:=race(24,func(i int)mutation.Request{
-			return mutation.Request{ID:id.Hex(),Where:mutation.Where(mutation.And(fields.Field_LatestComment_AuthorId().Eq("attempt-0"),fields.Field_LatestComment_Text().Eq("failed"),fields.Field_Comments().LengthLt(1))),Operations:mutation.New(fields.Field_Comments().AppendOriginal(fields.Field_LatestComment()),fields.Field_LatestComment().Set(task_comment.Model{AuthorId:fmt.Sprintf("attempt-%d",i+1),Text:"executing",CreatedAt:at.Add(time.Hour)}))}
+		counts:=race(24,func(i int)task_api.MutationRequest{
+			return task_api.MutationRequest{ID:id.Hex(),Where:mutation.Where(mutation.And(fields.Field_LatestComment_AuthorId().Eq("attempt-0"),fields.Field_LatestComment_Text().Eq("failed"),fields.Field_Comments().LengthLt(1))),Operations:mutation.New(fields.Field_Comments().AppendOriginal(fields.Field_LatestComment()),fields.Field_LatestComment().Set(task_comment.Model{AuthorId:fmt.Sprintf("attempt-%d",i+1),Text:"executing",CreatedAt:at.Add(time.Hour)}))}
 		})
 		if counts[mutation.OutcomeModified]!=1||counts[mutation.OutcomeNotMatched]!=23{t.Fatalf("multiple retry winners %v",counts)}
 		doc:=read()
@@ -72,9 +72,9 @@ func TestGeneratedMutationConcurrency(t *testing.T){
 	})
 	t.Run("concurrent append and remove preserve unrelated values",func(t *testing.T){
 		reset(bson.M{"tags":bson.A{"old","keep","old"}})
-		counts:=race(2,func(i int)mutation.Request{
+		counts:=race(2,func(i int)task_api.MutationRequest{
 			op:=fields.Field_Tags().Remove("old");if i==1{op=fields.Field_Tags().AddToSet("new")}
-			return mutation.Request{ID:id.Hex(),Operations:mutation.New(op)}
+			return task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(op)}
 		})
 		if counts[mutation.OutcomeModified]!=2{t.Fatalf("unexpected results %v",counts)}
 		values,err:=read().Lookup("tags").Array().Values();if err!=nil||len(values)!=2||values[0].StringValue()!="keep"||values[1].StringValue()!="new"{t.Fatalf("unexpected final array %v %v",values,err)}
