@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/core"
 )
 
 func TestMutationContract(t *testing.T) {
