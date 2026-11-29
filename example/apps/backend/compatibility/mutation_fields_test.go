@@ -8,6 +8,8 @@ import (
 
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_status"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
+	core "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/core"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	taskfields "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
 	"go.mongodb.org/mongo-driver/bson"
@@ -17,23 +19,28 @@ import (
 func TestGeneratedMutationFields(t *testing.T) {
 	schema:=taskfields.Schema()
 	comment:=task_comment.Model{Text:"new",AuthorId:"actor",CreatedAt:time.Now().UTC()}
-	request:=mutation.Request{ID:primitive.NewObjectID().Hex(),Where:mutation.Where(mutation.And(
+	request:=task_api.MutationRequest{ID:primitive.NewObjectID().Hex(),Where:mutation.Where(mutation.And(
 		taskfields.Field_LatestComment_AuthorId().Eq("old"),
 		taskfields.Field_Comments().LengthLt(100),
 		taskfields.Field_Created_ActorId().Eq("actor"),
 	)),Operations:mutation.New(taskfields.Field_Comments().AppendOriginal(taskfields.Field_LatestComment()),taskfields.Field_LatestComment().Set(comment))}
-	if err:=schema.Validate(request);err!=nil{t.Fatal(err)}
-	for _,op:=range []mutation.Operation{
-		taskfields.Field_Created_ActorId().Set("spoof"),
-		taskfields.Field_Id().Set(request.ID),
+	if err:=schema.Validate(request.Lower());err!=nil{t.Fatal(err)}
+	for _,op:=range []task_api.MutationOperation{
 		taskfields.Field_LatestComment().Set(task_comment.Model{}),
 		taskfields.Field_Comments().Append(task_comment.Model{}),
 		taskfields.SetProjected_LatestComment(comment,task_comment.Projection{Text:true}),
-		mutation.ProjectedSet(taskfields.Field_LatestComment(),comment,struct{}{}),
 		taskfields.Field_Status().Set(enum_task_status.Value("invalid")),
 		taskfields.Field_Title().Set(""),
 	}{
-		if err:=schema.Validate(mutation.Request{ID:request.ID,Operations:mutation.New(op)});!errors.Is(err,mutation.ErrInvalid){t.Fatalf("expected invalid %v: %v",op.Kind(),err)}
+		if err:=schema.Validate((task_api.MutationRequest{ID:request.ID,Operations:mutation.New(op)}).Lower());!errors.Is(err,mutation.ErrInvalid){t.Fatalf("expected invalid %v: %v",op.Kind(),err)}
+	}
+	// Exercise forged descriptor inputs at the trusted core boundary too.
+	for _,op:=range []core.Operation{
+		core.NewField[string](schema["created.actorId"]).Set("spoof"),
+		core.NewField[string](schema["id"]).Set(request.ID),
+		core.ProjectedSet(core.NewField[task_comment.Model](schema["latestComment"]),comment,struct{}{}),
+	}{
+		if err:=schema.Validate(core.Request{ID:request.ID,Operations:core.New(op)});!errors.Is(err,mutation.ErrInvalid){t.Fatalf("forged operation accepted: %v",err)}
 	}
 	nested,err:=schema.Resolve("Task","created.actorId")
 	if err!=nil || nested.Path!="created.actorId" || nested.Writable{t.Fatalf("bad trace descriptor: %+v %v",nested,err)}
