@@ -10,6 +10,8 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_role"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_trace"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_role"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_status"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_http"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
@@ -44,7 +46,7 @@ func TestNestedTraceIndexAndLookup(t *testing.T){
 	if !found{t.Fatal("nested index missing")}
 	at:=time.Date(2026,1,1,0,0,0,0,time.UTC)
 	insert:=func(actorID,actorType,title string,stamp time.Time)error{
-		_,err:=col.InsertOne(ctx,bson.M{"title":title,"created":bson.M{"actorId":actorID,"actorType":actorType,"at":stamp},"restrictedNote":"secret"})
+		_,err:=col.InsertOne(ctx,bson.M{"title":title,"status":"pending","created":bson.M{"actorId":actorID,"actorType":actorType,"at":stamp},"restrictedNote":"secret"})
 		return err
 	}
 	if err:=insert("a","User","first",at.Add(time.Hour));err!=nil{t.Fatal(err)}
@@ -57,6 +59,8 @@ func TestNestedTraceIndexAndLookup(t *testing.T){
 	super:=permissions.NewSuperActor()
 	record,err:=lookup.SelectByCreatorTitle(ctx,super,query,task.NewProjection(true))
 	if err!=nil||record.Created.ActorId!="a"||record.Created.ActorType!="User"||record.Title!="first"{t.Fatalf("lookup mismatch %+v %v",record,err)}
+	mixed,err:=lookup.SelectByCreatorTitleStatus(ctx,super,task_api.SelectByCreatorTitleStatusQuery{CreatedActorId:"a",CreatedActorType:"User",Title:"first",Status:enum_task_status.Pending},task.NewProjection(true))
+	if err!=nil||mixed.Title!="first"||mixed.Status!=enum_task_status.Pending{t.Fatalf("mixed nested enum lookup mismatch %+v %v",mixed,err)}
 	guest:=&user.Model{Id:primitive.NewObjectID().Hex(),ActorRoles:[]actor_role.Model{{Role:enum_role.Guest}}}
 	if _,err:=lookup.SelectByCreatorTitle(ctx,guest,query,task.NewProjection(true));!errors.Is(err,mutation.ErrUnauthorized){t.Fatalf("restricted projection accepted %v",err)}
 	projection:=task.NewProjection(false);projection.Title=true
@@ -77,4 +81,12 @@ func TestNestedTraceIndexAndLookup(t *testing.T){
 	// Sort by the nonprojected creation timestamp.
 	result,_,err=legacy.Search(ctx,super,task.WhereClause{Created:&actor_trace.WhereClause{ActorIdEq:&actorID}},task_api.QueryOptions{Projection:&p,Sort:task.SortParams{CreatedAt:-1},Limit:10})
 	if err!=nil||len(result.Data)!=3||result.Data[0].Title!="second"{t.Fatalf("nested sort failed %+v %v",result,err)}
+}
+
+// Compiling this package verifies that the mixed unique index does not leak
+// an unused enum import into the legacy generated HTTP handler package.
+func TestMixedNestedIndexHTTPHandlersCompile(t *testing.T) {
+	if _, err := task_http.RegisterRoutes(task_http.HandlerProps{}); err == nil {
+		t.Fatal("expected missing client validation error")
+	}
 }
