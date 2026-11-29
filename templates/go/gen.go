@@ -91,6 +91,12 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			} else {
 				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + templates.GetGoPackageDirname(o) + "_api/mutation.go", Data: mutationClient})
 			}
+			nestedLookup, lookupErr := genNestedLookup(o, params.Registry)
+			if lookupErr != nil {
+				err = errors.Join(err, fmt.Errorf("nested lookup for %s: %w", o.Name, lookupErr))
+			} else if nestedLookup != nil {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + templates.GetGoPackageDirname(o) + "_api/nested_lookup.go", Data: nestedLookup})
+			}
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/collection.go", NewObjDBMongoCollectionGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/model.go", NewObjMongoModelGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/lookup.go", NewObjMongoLookupGoGenerator, objCtx)
@@ -148,7 +154,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/" + name + ".go", Data: formatted})
 	}
 
-	for _, name := range []string{"compiler", "execute", "authorize"} {
+	for _, name := range []string{"compiler", "execute", "authorize", "lookup"} {
 		source, sourceErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if sourceErr == nil {
 			source, sourceErr = format.Source([]byte(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
