@@ -51,6 +51,13 @@ func ResolveIndexField(registry Registry, obj Object, path string) (Field, error
 	return Field{}, fmt.Errorf("empty index path")
 }
 
+// MongoPath uses the same persisted ID field spelling as generated records.
+func (f IndexField) MongoPath() string {
+	parts := strings.Split(f.Name, ".")
+	for i, part := range parts { if part == "id" { parts[i] = "_id" } }
+	return strings.Join(parts, ".")
+}
+
 func (f *IndexField) FormatSortParam() string {
 	return utils.UCC(strings.ReplaceAll(f.Name, ".", "_"))
 }
@@ -70,8 +77,7 @@ func (i *Index) Validate(registry Registry, obj *Object) error {
 			}
 			if seen[field.FormatSortParam()] { return fmt.Errorf("duplicate or colliding nested index key: %s", field.Name) }
 			seen[field.FormatSortParam()] = true
-		}
-		if err := validateIndexField(strings.Split(field.Name, "."), registry, *obj); err != nil {
+		} else if err := validateIndexField(strings.Split(field.Name, "."), registry, *obj); err != nil {
 			return fmt.Errorf("index field %s is invalid: %w", field.Name, err)
 		}
 		if field.Order < 0 {
