@@ -36,17 +36,17 @@ func TestGeneratedMutationClient(t *testing.T){
 	if _,err=col.InsertOne(ctx,bson.M{"_id":id,"title":"old","restrictedNote":"secret","created":created});err!=nil{t.Fatal(err)}
 	actor:=&user.Model{Id:primitive.NewObjectID().Hex(),FirstName:"Test",ActorRoles:[]actor_role.Model{{Role:enum_role.User}}}
 	guest:=&user.Model{Id:primitive.NewObjectID().Hex(),ActorRoles:[]actor_role.Model{{Role:enum_role.Guest}}}
-	req:=func(ops ...mutation.Operation)mutation.Request{return mutation.Request{ID:id.Hex(),Operations:ops}}
+	req:=func(ops ...task_api.MutationOperation)task_api.MutationRequest{return task_api.MutationRequest{ID:id.Hex(),Operations:ops}}
 	read:=func()bson.Raw{t.Helper();var raw bson.Raw;if err:=col.FindOne(ctx,bson.M{"_id":id}).Decode(&raw);err!=nil{t.Fatal(err)};return raw}
 	if _,err:=task_api.AsMutationClient(task_api.NewMongoBackedClient(db));!errors.Is(err,mutation.ErrUnsupported){t.Fatalf("legacy client changed capability: %v",err)}
 	legacy:=task_api.Hooks{OnUpdate:func(context.Context,permissions.Actor,task.Model,task.Projection,error)error{return nil}}
 	if _,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{},legacy);!errors.Is(err,mutation.ErrUnsupported){t.Fatalf("legacy hook accepted implicitly: %v",err)}
 	client,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{});if err!=nil{t.Fatal(err)}
 	if _,err=task_api.AsMutationClient(client);err!=nil{t.Fatal(err)}
-	for _,item:=range []struct{actor permissions.Actor;r mutation.Request}{
+	for _,item:=range []struct{actor permissions.Actor;r task_api.MutationRequest}{
 		{guest,req(taskfields.Field_Title().Set("denied"))},
 		{actor,req(taskfields.Field_RestrictedNote().Set("denied"),taskfields.Field_Title().Set("denied"))},
-		{actor,mutation.Request{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Title().Set("denied")),Where:mutation.Where(taskfields.Field_RestrictedNote().Eq("secret"))}},
+		{actor,task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Title().Set("denied")),Where:mutation.Where(taskfields.Field_RestrictedNote().Eq("secret"))}},
 		{actor,req(taskfields.Field_Title().SetIf(taskfields.Field_RestrictedNote().Eq("secret"),"denied"))},
 	}{
 		r,err:=client.Mutate(ctx,item.actor,item.r);if r.Outcome!=mutation.OutcomeRejected||!errors.Is(err,mutation.ErrUnauthorized){t.Fatalf("unexpected access result %+v %v",r,err)}
@@ -68,7 +68,7 @@ func TestGeneratedMutationClient(t *testing.T){
 	if raw.Lookup("updated","at").DateTime()!=future.UnixMilli()||raw.Lookup("updatedByUser","at").DateTime()!=future.UnixMilli(){t.Fatal("audit timestamp moved backwards or diverged")}
 
 	hookErr:=errors.New("after hook failed")
-	hooked,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{After:func(_ context.Context,_ permissions.Actor,_ mutation.Request,r mutation.Result,err error)error{
+	hooked,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{After:func(_ context.Context,_ permissions.Actor,_ task_api.MutationRequest,r mutation.Result,err error)error{
 		if r.Outcome!=mutation.OutcomeModified||err!=nil{t.Fatalf("unexpected hook outcome %+v %v",r,err)}
 		return hookErr
 	}})
@@ -77,7 +77,7 @@ func TestGeneratedMutationClient(t *testing.T){
 	var post *mutation.PostCommitError
 	if !r.CountsKnown||r.Outcome!=mutation.OutcomeModified||!errors.As(err,&post)||!errors.Is(err,hookErr){t.Fatalf("lost acknowledged result %+v %v",r,err)}
 	if read().Lookup("title").StringValue()!="committed"{t.Fatal("post-hook error lost committed write")}
-	rewrite,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{Before:func(_ context.Context,_ permissions.Actor,r mutation.Request)(mutation.Request,error){
+	rewrite,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{Before:func(_ context.Context,_ permissions.Actor,r task_api.MutationRequest)(task_api.MutationRequest,error){
 		r.Operations=mutation.New(taskfields.Field_RestrictedNote().Set("denied"));return r,nil
 	}})
 	if err!=nil{t.Fatal(err)}
@@ -102,13 +102,13 @@ func TestMutationABACGrantConjunction(t *testing.T){
 		{Role:"User",Attributes:map[string]string{"Owner":"b","Scope":"y"}},
 	}}
 	schema:=taskfields.Schema()
-	r:=mutation.Request{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Description().Set("new"))}
-	filter,err:=mongocompiler.Authorize(schema,policy,i,r);if err!=nil{t.Fatal(err)}
-	plan,err:=mongocompiler.Compile(schema,r);if err!=nil{t.Fatal(err)}
+	r:=task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Description().Set("new"))}
+	filter,err:=mongocompiler.Authorize(schema,policy,i,r.Lower());if err!=nil{t.Fatal(err)}
+	plan,err:=mongocompiler.Compile(schema,r.Lower());if err!=nil{t.Fatal(err)}
 	got,err:=mongocompiler.Execute(ctx,col,plan,filter)
 	if err!=nil||got.Outcome!=mutation.OutcomeNotMatched{t.Fatalf("mixed role grants matched %+v %v",got,err)}
 	i.Roles=append(i.Roles,mongocompiler.RoleGrant{Role:"User",Attributes:map[string]string{"Owner":"a","Scope":"y"}})
-	filter,err=mongocompiler.Authorize(schema,policy,i,r);if err!=nil{t.Fatal(err)}
+	filter,err=mongocompiler.Authorize(schema,policy,i,r.Lower());if err!=nil{t.Fatal(err)}
 	got,err=mongocompiler.Execute(ctx,col,plan,filter)
 	if err!=nil||got.Outcome!=mutation.OutcomeModified{t.Fatalf("complete grant failed %+v %v",got,err)}
 	// Authorization was compiled while the old owner was valid. A competing
@@ -120,5 +120,5 @@ func TestMutationABACGrantConjunction(t *testing.T){
 	if err:=col.FindOne(ctx,bson.M{"_id":id}).Decode(&stored);err!=nil||stored["description"]!="unchanged"{t.Fatalf("unauthorized modification %+v %v",stored,err)}
 
 	i.Roles=nil
-	if _,err=mongocompiler.Authorize(schema,policy,i,r);!errors.Is(err,mutation.ErrUnauthorized){t.Fatalf("empty role grants accepted %v",err)}
+	if _,err=mongocompiler.Authorize(schema,policy,i,r.Lower());!errors.Is(err,mutation.ErrUnauthorized){t.Fatalf("empty role grants accepted %v",err)}
 }
