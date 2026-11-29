@@ -85,6 +85,12 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			} else {
 				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/fields/" + templates.GetGoPackageDirname(o) + "/permissions.go", Data: policy})
 			}
+			mutationClient, clientErr := genMutationClient(o, params.Registry)
+			if clientErr != nil {
+				err = errors.Join(err, fmt.Errorf("mutation client for %s: %w", o.Name, clientErr))
+			} else {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + templates.GetGoPackageDirname(o) + "_api/mutation.go", Data: mutationClient})
+			}
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/collection.go", NewObjDBMongoCollectionGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/model.go", NewObjMongoModelGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/lookup.go", NewObjMongoLookupGoGenerator, objCtx)
