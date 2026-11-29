@@ -63,3 +63,8 @@ Suggested files: templates/go/mutation/*, mutation_mongo/compiler.go.tmpl, obj__
 ## Release criteria
 
 Minor/additive release only after source and behavior compatibility verified. No mandatory YAML or database migration, unchanged existing interfaces and hooks, explicit opt-in, real Mongo concurrency and security tests passing. Open decisions to validate during stage 1: supported Go/Mongo minimum versions, exact existing permission semantics, generated naming collisions and downstream custom hook usage. 
+
+
+### Mutation client implementation decisions
+
+`NewMongoMutationClient(db, MutationHooks, ...Hooks)` is the explicit opt-in constructor; legacy constructors do not advertise the optional capability. `AsMutationClient` accepts the new wrapper or an independently implemented public capability. Legacy update hooks require explicit migration acknowledgement. The new wrapper snapshots the authenticated actor and role grants, validates and authorizes before and after a before-hook, and rejects identity changes. It requires both object read and write grants and read permission on mutation targets because counts and guards can reveal stored values. ABAC alternatives preserve each grant's complete conjunction; unsupported rule forms fail closed. Field and embedded-object scoped rules without an atomic interpretation are denied for ordinary actors; the existing Super field override remains, but protected paths cannot be written even by Super. Whole-value accesses include all descendant restrictions, including array/map descendants. Auditing uses the same atomic stage, preserving creation and unchanged document traces. After hooks do not erase acknowledged outcomes or storage errors.
