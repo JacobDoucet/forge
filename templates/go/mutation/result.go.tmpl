@@ -23,6 +23,7 @@ type Result struct {
 
 var (
 	ErrUnsupported = errors.New("atomic mutation unsupported")
+	ErrUnauthorized = errors.New("atomic mutation unauthorized")
 	ErrInvalid = errors.New("invalid atomic mutation")
 	ErrUnknownOutcome = errors.New("atomic mutation outcome unknown")
 )
