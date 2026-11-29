@@ -151,13 +151,13 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		if readErr != nil { err = errors.Join(err, readErr); continue }
 		formatted, formatErr := format.Source(source)
 		if formatErr != nil { err = errors.Join(err, fmt.Errorf("mutation/%s: %w", name, formatErr)); continue }
-		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/" + name + ".go", Data: formatted})
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/core/" + name + ".go", Data: formatted})
 	}
 
 	for _, name := range []string{"compiler", "execute", "authorize", "lookup"} {
 		source, sourceErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if sourceErr == nil {
-			source, sourceErr = format.Source([]byte(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+			source, sourceErr = format.Source([]byte(strings.ReplaceAll(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/mutation\"", "FORGE_PKG_ROOT/mutation/core\""), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
 		}
 		if sourceErr != nil {
 			err = errors.Join(err, fmt.Errorf("mutation compiler/%s: %w", name, sourceErr))
@@ -166,5 +166,14 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		}
 	}
 
+	typedSource, typedErr := mutationSources.ReadFile("mutation/typed.go.tmpl")
+	if typedErr == nil {
+		typedSource, typedErr = format.Source([]byte(strings.ReplaceAll(string(typedSource), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+	}
+	if typedErr != nil {
+		err = errors.Join(err, fmt.Errorf("typed mutation API: %w", typedErr))
+	} else {
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/typed.go", Data: typedSource})
+	}
 	return outFiles, err
 }
