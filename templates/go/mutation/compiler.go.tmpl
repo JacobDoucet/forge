@@ -240,8 +240,8 @@ func WithAudit(plan Plan,trace any,actorSpecificPath string)(Plan,error){
 	}
 	// Use one server-evaluated timestamp for all audit traces, without moving
 	// an existing timestamp backwards even if clocks drift or writes race.
-	times:=bson.A{"$NOW"}
-	for _,path:=range paths{v:="$"+path+".at";times=append(times,cond(isType(v,"date"),v,"$NOW"))}
+	times:=bson.A{"$$NOW"}
+	for _,path:=range paths{v:="$"+path+".at";times=append(times,cond(isType(v,"date"),v,"$$NOW"))}
 	auditTrace:=expr("$mergeObjects",bson.A{literal(trace),bson.D{{Key:"at",Value:expr("$max",times)}}})
 	for _,path:=range paths{
 		for _,set:=range sets{if set.Key==path||strings.HasPrefix(set.Key,path+"."){return Plan{},bad("audit path conflict")}}
