@@ -146,7 +146,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("event/interface.go", NewEventInterfaceGoGenerator, templates.GoTemplateContext{})
 
-	for _, name := range []string{"contract", "result", "access"} {
+	for _, name := range []string{"contract", "result", "access", "projected"} {
 		source, readErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if readErr != nil { err = errors.Join(err, readErr); continue }
 		formatted, formatErr := format.Source(source)
