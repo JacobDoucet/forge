@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	taskfields "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/mongocompiler"
 	"go.mongodb.org/mongo-driver/bson"
@@ -36,7 +37,7 @@ func TestMutationExecution(t *testing.T) {
 	if _,err=col.Indexes().CreateOne(ctx,mongo.IndexModel{Keys:bson.D{{Key:"title",Value:1}},Options:options.Index().SetUnique(true)});err!=nil{t.Fatal(err)}
 	plan:=func(title string)mongocompiler.Plan{
 		t.Helper()
-		p,err:=mongocompiler.Compile(taskfields.Schema(),mutation.Request{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Title().Set(title))})
+		p,err:=mongocompiler.Compile(taskfields.Schema(),(task_api.MutationRequest{ID:id.Hex(),Operations:mutation.New(taskfields.Field_Title().Set(title))}).Lower())
 		if err!=nil{t.Fatal(err)};return p
 	}
 	auth:=bson.D{{Key:"assigneeId",Value:"owner"}}
