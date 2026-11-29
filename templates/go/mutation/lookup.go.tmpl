@@ -27,7 +27,9 @@ func LookupUnique(ctx context.Context, collection *mongo.Collection, schema muta
 	// policy. The nearest ancestor policy includes all descendants.
 	for path,value:=range projection{
 		if value!=1{return mutation.ErrInvalid}
-		name:=strings.ReplaceAll(path,"_id","id")
+		parts:=strings.Split(path,".")
+		for i,part:=range parts{if part=="_id"{parts[i]="id"}}
+		name:=strings.Join(parts,".")
 		for {
 			if p,ok:=policy.Fields[name];ok{
 				if !identity.allows(p.Read){return denied()}
