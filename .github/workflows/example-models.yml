@@ -1,0 +1,125 @@
+name: Example Model Verification
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: example-models-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.body == '/build-example')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - name: Resolve and authorize test target
+        id: target
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (context.eventName !== 'issue_comment') {
+              core.setOutput('sha', context.sha);
+              return;
+            }
+            const {data: access} = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...context.repo, username: context.actor
+            });
+            if (!['admin', 'maintain', 'write'].includes(access.permission)) {
+              throw new Error('Only repository writers can request example model verification');
+            }
+            const {data: pr} = await github.rest.pulls.get({
+              ...context.repo, pull_number: context.issue.number
+            });
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== process.env.GITHUB_REPOSITORY ||
+                !['main', 'release/v2.0.0'].includes(pr.base.ref) ||
+                ['main', 'release/v2.0.0'].includes(pr.head.ref)) {
+              throw new Error('Only open same-repository PRs into main or release/v2.0.0 are supported');
+            }
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha: pr.head.sha, state: 'pending',
+              context: 'Example Models (on demand)', description: 'Generating example models',
+              target_url: runUrl
+            });
+            core.setOutput('sha', pr.head.sha);
+
+  verify:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: example/apps/backend/go.mod
+          cache-dependency-path: |
+            go.sum
+            example/apps/backend/go.sum
+      - name: Build Forge from the selected commit
+        run: go build -o "$RUNNER_TEMP/forge" .
+      - name: Generate all example models from scratch
+        working-directory: example
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf apps/backend/generated apps/frontend/src/generated apps/kotlin/generated
+          printf 'y\n' | "$RUNNER_TEMP/forge" build
+          test -s apps/backend/generated/task/model.go
+          test -s apps/frontend/src/generated/model/task-model.ts
+          test -n "$(find apps/kotlin/generated -type f -name '*.kt' -print -quit)"
+      - name: Compile generated Go packages
+        working-directory: example/apps/backend
+        run: go build ./generated/...
+      - name: Upload generated example models
+        uses: actions/upload-artifact@v4
+        with:
+          name: example-models
+          path: |
+            example/apps/backend/generated
+            example/apps/frontend/src/generated
+            example/apps/kotlin/generated
+          if-no-files-found: error
+
+  report:
+    needs: [resolve, verify]
+    if: ${{ always() && github.event_name == 'issue_comment' && needs.resolve.result == 'success' && needs.resolve.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          PR_HEAD_SHA: ${{ needs.resolve.outputs.sha }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        with:
+          script: |
+            const ok = process.env.VERIFY_RESULT === 'success';
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha: process.env.PR_HEAD_SHA,
+              state: ok ? 'success' : 'failure', context: 'Example Models (on demand)',
+              description: ok ? 'Example models generated and Go packages compiled' : 'Example model verification failed',
+              target_url: runUrl
+            });
