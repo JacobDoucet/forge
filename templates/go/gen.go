@@ -136,14 +136,16 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/" + name + ".go", Data: formatted})
 	}
 
-	compilerSource, compilerErr := mutationSources.ReadFile("mutation/compiler.go.tmpl")
-	if compilerErr == nil {
-		compilerSource, compilerErr = format.Source([]byte(strings.ReplaceAll(string(compilerSource), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
-	}
-	if compilerErr != nil {
-		err = errors.Join(err, fmt.Errorf("mutation compiler: %w", compilerErr))
-	} else {
-		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/mongocompiler/compiler.go", Data: compilerSource})
+	for _, name := range []string{"compiler", "execute"} {
+		source, sourceErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
+		if sourceErr == nil {
+			source, sourceErr = format.Source([]byte(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+		}
+		if sourceErr != nil {
+			err = errors.Join(err, fmt.Errorf("mutation compiler/%s: %w", name, sourceErr))
+		} else {
+			outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/mongocompiler/" + name + ".go", Data: source})
+		}
 	}
 
 	return outFiles, err
