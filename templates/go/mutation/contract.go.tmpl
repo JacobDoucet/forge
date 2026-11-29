@@ -15,6 +15,7 @@ const (
 	AddToSet Kind = "add_to_set"
 	Remove Kind = "remove"
 	Append Kind = "append"
+	ReplaceArray Kind = "replace_array"
 	AppendOriginal Kind = "append_original"
 	Max Kind = "max"
 	Min Kind = "min"
@@ -50,6 +51,8 @@ const (
 // original-value copies; their presence is not a reason to reject a record.
 type Shape struct {
 	Type string
+	// EnumValues includes canonical persisted values and optional legacy zero.
+	EnumValues []any
 	Children []ShapeChild
 	Element *Shape
 }
@@ -143,6 +146,9 @@ func (f ArrayField[T]) LengthLte(n int) Predicate {return pred(f.spec,LengthLte,
 func (f ArrayField[T]) LengthGt(n int) Predicate {return pred(f.spec,LengthGt,n)}
 func (f ArrayField[T]) LengthGte(n int) Predicate {return pred(f.spec,LengthGte,n)}
 // Append is non-idempotent. Use an atomic Where guard for retryable workflows.
+// Replace explicitly replaces the array; callers must provide a CAS predicate
+// when replacement depends on existing state.
+func (f ArrayField[T]) Replace(v ...T) Operation {return op(f.spec,ReplaceArray,vals(v),Predicate{})}
 func (f ArrayField[T]) Append(v T) Operation {return op(f.spec,Append,v,Predicate{})}
 // AppendOriginal refers to the original persisted value, not a caller snapshot.
 // It is only valid for compatible structured object fields.
@@ -212,6 +218,12 @@ func (s Schema) Validate(r Request) error {
 			if !f.Array || !f.Object || f.TypeKey=="" {return invalid("original append requires structured array")}
 			src,err:=s.resolve(o.sourceModel,o.sourceField);if err!=nil{return err}
 			if src.Model!=f.Model || src.Array || !src.Object || src.TypeKey!=f.TypeKey || overlaps(src.Path,f.Path) {return invalid("incompatible original field")}
+			continue
+		case ReplaceArray:
+			if !f.Array{return invalid("array replacement on scalar")}
+			values,ok:=o.value.([]any);if !ok||len(values)>10000|| (f.Required&&len(values)==0){return invalid("invalid array replacement")}
+			if f.Encode==nil{return invalid("missing field encoder")}
+			for _,v:=range values{if _,err=f.Encode(v);err!=nil{return invalid(f.Name+": "+err.Error())};if f.ValidateWrite!=nil{if err=f.ValidateWrite(v);err!=nil{return invalid(f.Name+": "+err.Error())}}}
 			continue
 		case AddToSet,Remove,Append:
 			if !f.Array{return invalid("array operation on scalar")}
