@@ -24,9 +24,12 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 	for _,f:=range g.fields {fmt.Fprintf(&body,"%q: spec%s(),\n",f.name,f.accessor)}
 	fmt.Fprintln(&body,"} }")
 	for _,f:=range g.fields {
+		if f.projectionType!=""{
+			fmt.Fprintf(&body,"func SetProjected_%s(v %s,p %s) mutation.Operation {return mutation.ProjectedSet(%s(),v,p)}\n",strings.TrimPrefix(f.accessor,"Field_"),f.goType,f.projectionType,f.accessor)
+		}
 		fmt.Fprintf(&body,"func %s() mutation.%s[%s] { return mutation.New%s[%s](spec%s()) }\n",f.accessor,f.descriptor,f.goType,f.descriptor,f.goType,f.accessor)
-		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,ElementShape:%s,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s} }\n",
-			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.shape,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate)
+		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,ElementShape:%s,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s,EncodeProjected:%s} }\n",
+			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.shape,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate,f.projected)
 	}
 	// Emit validators for structured values, discovering nested types as needed.
 	done:=map[string]bool{}
@@ -52,7 +55,7 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 }
 
 type mutationGeneratedField struct {
-	name,path,accessor,goType,typeKey,bsonType,descriptor,encode,validate,shape string
+	name,path,accessor,goType,typeKey,bsonType,descriptor,encode,validate,shape,projected,projectionType string
 	array,object,protected,required,numeric,ordered bool
 }
 
@@ -103,7 +106,7 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 		for _,segment:=range strings.Split(name,"."){accessor+= "_"+utils.UCC(segment)}
 		if g.names[accessor]{return fmt.Errorf("mutation descriptor name collision: %s",name)}
 		g.names[accessor]=true
-		d:=mutationGeneratedField{name:name,path:path,accessor:accessor,array:array,protected:inherited||mutationProtected(o,field),required:field.Required,descriptor:"Field",validate:"nil"}
+		d:=mutationGeneratedField{name:name,path:path,accessor:accessor,array:array,protected:inherited||mutationProtected(o,field),required:field.Required,descriptor:"Field",validate:"nil",projected:"nil"}
 		if array{d.descriptor="ArrayField"}
 		d.typeKey=f.Type
 		switch {
@@ -144,6 +147,12 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 			}else{continue}
 		}
 		d.shape=mutationShapeLiteral(f,g.registry,map[string]bool{})
+		if d.object&&!array{
+			embedded,_:=g.registry.Get(f.Type)
+			alias:=g.modelAlias(embedded)
+			d.projectionType=alias+".Projection"
+			d.projected=fmt.Sprintf(`func(v,p any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf("expected structured model")};projection,ok:=p.(%s);if !ok{return nil,fmt.Errorf("expected structured projection")};if err:=validate_%s(x);err!=nil{return nil,err};record,err:=x.ToMongoRecord(projection);if err!=nil{return nil,err};if err=mutation.ValidateProjectedRecord(record,%s);err!=nil{return nil,err};return record,nil}`,d.goType,d.projectionType,alias,d.shape)
+		}
 		g.fields=append(g.fields,d)
 		if d.object && !array {
 			embedded,_:=g.registry.Get(f.Type)
@@ -245,7 +254,7 @@ func mutationShapeLiteral(f types.Field, registry types.Registry, stack map[stri
 		var b strings.Builder
 		b.WriteString("mutation.Shape{Type:\"object\",Children:[]mutation.ShapeChild{")
 		for _,child:=range o.ListFields(){
-			fmt.Fprintf(&b,"{Name:%q,Shape:%s},",getBsonFieldTag(child),mutationShapeLiteral(child,registry,stack))
+			fmt.Fprintf(&b,"{Name:%q,Required:%t,Shape:%s},",getBsonFieldTag(child),child.Required,mutationShapeLiteral(child,registry,stack))
 		}
 		b.WriteString("}}")
 		return b.String()
