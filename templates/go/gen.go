@@ -79,6 +79,12 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			} else {
 				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/fields/" + templates.GetGoPackageDirname(o) + "/fields.go", Data: fields})
 			}
+			policy, policyErr := genMutationPermissions(o, params.Registry)
+			if policyErr != nil {
+				err = errors.Join(err, fmt.Errorf("mutation policy for %s: %w", o.Name, policyErr))
+			} else {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/fields/" + templates.GetGoPackageDirname(o) + "/permissions.go", Data: policy})
+			}
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/collection.go", NewObjDBMongoCollectionGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/model.go", NewObjMongoModelGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/lookup.go", NewObjMongoLookupGoGenerator, objCtx)
@@ -128,7 +134,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("event/interface.go", NewEventInterfaceGoGenerator, templates.GoTemplateContext{})
 
-	for _, name := range []string{"contract", "result"} {
+	for _, name := range []string{"contract", "result", "access"} {
 		source, readErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if readErr != nil { err = errors.Join(err, readErr); continue }
 		formatted, formatErr := format.Source(source)
@@ -136,7 +142,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/" + name + ".go", Data: formatted})
 	}
 
-	for _, name := range []string{"compiler", "execute"} {
+	for _, name := range []string{"compiler", "execute", "authorize"} {
 		source, sourceErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if sourceErr == nil {
 			source, sourceErr = format.Source([]byte(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
