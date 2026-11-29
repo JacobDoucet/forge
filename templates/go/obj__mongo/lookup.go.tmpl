@@ -63,9 +63,9 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
 
     // Nested sort keys must remain available even when not projected.
     if nestedSort {
-        dataPipeline = append(dataPipeline, bson.D{{Key: "$sort", Value: sortStage}})
+        dataPipeline = append(dataPipeline, bson.D{ {Key: "$sort", Value: sortStage}})
     }
-    dataPipeline = append(dataPipeline, bson.D{{Key: "$project", Value: lookupOptions.Projection.ToBson()}})
+    dataPipeline = append(dataPipeline, bson.D{ {Key: "$project", Value: lookupOptions.Projection.ToBson()}})
 
     if len(sortStage) > 0 && !nestedSort {
         dataPipeline = append(dataPipeline, bson.D{
