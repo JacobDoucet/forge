@@ -35,6 +35,12 @@ objects:
         name: tasks
 
     indexes:
+      - name: creator_title
+        unique: true
+        fields:
+          - name: created.actorId
+          - name: created.actorType
+          - name: title
       - name: status_idx
         fields:
           - name: status
