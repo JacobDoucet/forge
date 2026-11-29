@@ -6,6 +6,13 @@ objects:
         required: true
       - name: description
         type: string
+      - name: restrictedNote
+        type: string
+        permissions:
+          read:
+            - rbac: Admin
+          write:
+            - rbac: Admin
       - name: status
         type: TaskStatus
         required: true
