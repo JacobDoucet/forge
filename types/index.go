@@ -20,6 +20,37 @@ type IndexField struct {
 	Order int    `yaml:"order"`
 }
 
+// HasNestedFields identifies indexes whose keys are embedded persisted paths.
+func (i Index) HasNestedFields() bool {
+	for _, field := range i.Fields { if strings.Contains(field.Name, ".") { return true } }
+	return false
+}
+
+// ResolveIndexField resolves a scalar leaf through embedded objects only.
+// Unlike legacy multikey index validation, unique typed lookups cannot
+// traverse references, maps or arrays.
+func ResolveIndexField(registry Registry, obj Object, path string) (Field, error) {
+	parts := strings.Split(path, ".")
+	for i, part := range parts {
+		if part == "" { return Field{}, fmt.Errorf("empty index path segment") }
+		f, ok := obj.GetField(part)
+		if !ok { return Field{}, fmt.Errorf("unknown field %s.%s", obj.Name, part) }
+		if i == len(parts)-1 {
+			if _, ok := f.ParseList(); ok { return Field{}, fmt.Errorf("array index leaf is not scalar") }
+			if _, ok := f.ParseKeyVal(); ok { return Field{}, fmt.Errorf("map index leaf is not scalar") }
+			if f.IsPrimitive() || f.IsEnum(registry) || f.IsRef() { return f, nil }
+			return Field{}, fmt.Errorf("index leaf %s is not scalar", path)
+		}
+		if _, ok := f.ParseList(); ok { return Field{}, fmt.Errorf("array index ancestor is not an embedded object") }
+		if _, ok := f.ParseKeyVal(); ok { return Field{}, fmt.Errorf("map index ancestor is not an embedded object") }
+		if f.IsRef() { return Field{}, fmt.Errorf("reference index ancestor is not an embedded object") }
+		next, ok := registry.Get(f.Type)
+		if !ok { return Field{}, fmt.Errorf("index ancestor %s is not an embedded object", part) }
+		obj = next
+	}
+	return Field{}, fmt.Errorf("empty index path")
+}
+
 func (f *IndexField) FormatSortParam() string {
 	return utils.UCC(strings.ReplaceAll(f.Name, ".", "_"))
 }
@@ -31,7 +62,15 @@ func (i *Index) Validate(registry Registry, obj *Object) error {
 	if len(i.Fields) == 0 {
 		return fmt.Errorf("index fields are required")
 	}
+	seen := map[string]bool{}
 	for iField, field := range i.Fields {
+		if i.Unique && i.HasNestedFields() {
+			if _, err := ResolveIndexField(registry, *obj, field.Name); err != nil {
+				return fmt.Errorf("nested unique index %s: %w", i.Name, err)
+			}
+			if seen[field.FormatSortParam()] { return fmt.Errorf("duplicate or colliding nested index key: %s", field.Name) }
+			seen[field.FormatSortParam()] = true
+		}
 		if err := validateIndexField(strings.Split(field.Name, "."), registry, *obj); err != nil {
 			return fmt.Errorf("index field %s is invalid: %w", field.Name, err)
 		}
