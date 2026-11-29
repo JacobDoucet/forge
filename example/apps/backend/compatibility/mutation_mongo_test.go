@@ -100,4 +100,30 @@ func TestMutationMongoCompiler(t *testing.T) {
 		insert(bson.M{})
 		if r:=run(nil,taskfields.Field_Tags().Remove("a"));r.ModifiedCount!=0{t.Fatal("remove changed missing array")}
 	})
+	t.Run("structured corruption rejects entire atomic update",func(t *testing.T){
+		valid:=bson.D{{Key:"authorId",Value:"old"},{Key:"text",Value:"failed"}}
+		bad:=bson.D{{Key:"authorId",Value:"old"},{Key:"text",Value:42}}
+		for _,doc:=range []bson.M{
+			{"latestComment":bad,"comments":bson.A{},"title":"old"},
+			{"latestComment":valid,"comments":bson.A{bad},"title":"old"},
+		}{
+			insert(doc)
+			r:=run(nil,taskfields.Field_Comments().AppendOriginal(taskfields.Field_LatestComment()),taskfields.Field_Title().Set("new"))
+			if r.MatchedCount!=0 || read().Lookup("title").StringValue()!="old"{t.Fatal("corrupt structured history was accepted")}
+		}
+		insert(bson.M{"status":42,"title":"old"})
+		r:=run(mutation.Where(taskfields.Field_Status().Ne(enum_task_status.Completed)),taskfields.Field_Title().Set("new"))
+		if r.MatchedCount!=0 || read().Lookup("title").StringValue()!="old"{t.Fatal("negative predicate accepted malformed data")}
+	})
+	t.Run("missing or null history can be explicitly initialized",func(t *testing.T){
+		old:=bson.D{{Key:"authorId",Value:"old"},{Key:"text",Value:"failed"}}
+		for _,doc:=range []bson.M{{"latestComment":old},{"latestComment":old,"comments":nil}}{
+			insert(doc)
+			where:=mutation.Where(mutation.And(taskfields.Field_LatestComment_AuthorId().Eq("old"),mutation.Or(taskfields.Field_Comments().IsMissing(),taskfields.Field_Comments().IsNull(),taskfields.Field_Comments().LengthLt(1))))
+			r:=run(where,taskfields.Field_Comments().AppendOriginal(taskfields.Field_LatestComment()),taskfields.Field_LatestComment().Set(task_comment.Model{AuthorId:"new",Text:"executing"}))
+			if r.ModifiedCount!=1{t.Fatalf("history was not initialized %+v",r)}
+			if r:=run(where,taskfields.Field_Comments().AppendOriginal(taskfields.Field_LatestComment()));r.MatchedCount!=0{t.Fatal("stale retry accepted")}
+		}
+	})
+
 }
