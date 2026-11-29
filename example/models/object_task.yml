@@ -25,6 +25,14 @@ objects:
         name: tasks
 
     indexes:
+      # Mixed nested/enum unique key: typed Go lookup only, no legacy HTTP route.
+      - name: creator_title_status
+        unique: true
+        fields:
+          - name: created.actorId
+          - name: created.actorType
+          - name: title
+          - name: status
       - name: status_idx
         fields:
           - name: status
