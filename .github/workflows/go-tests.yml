@@ -113,8 +113,12 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf apps/backend/generated apps/frontend/src/generated apps/kotlin/generated
-          # Accept the dev-build version prompt; never download a release.
-          printf 'y\n' | "$RUNNER_TEMP/forge" build
+          # Keep all example settings except the release pin in a temporary
+          # config beside the original so relative paths resolve identically.
+          config="$(mktemp .forge-ci.XXXXXX.yml)"
+          trap 'rm -f "$config"' EXIT
+          sed '/^forgeVersion:/d' .forge.yml > "$config"
+          "$RUNNER_TEMP/forge" build --config "$config" </dev/null
           test -s apps/backend/generated/task/model.go
           test -s apps/frontend/src/generated/model/task-model.ts
           test -n "$(find apps/kotlin/generated -type f -name '*.kt' -print -quit)"
