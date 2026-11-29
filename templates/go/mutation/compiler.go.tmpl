@@ -145,7 +145,9 @@ func shapeMatches(v any,s mutation.Shape) any {
 		elements:=expr("$map",bson.D{{Key:"input",Value:input},{Key:"as",Value:"shapeItem"},{Key:"in",Value:shapeMatches(element,*s.Element)}})
 		return cond(isType(v,t),expr("$allElementsTrue",bson.A{elements}),literal(false))
 	case "unsupported","":return literal(false)
-	default:return compatible(v,s.Type)
+	default:
+		if len(s.EnumValues)>0{return cond(compatible(v,s.Type),binary("$in",v,literal(s.EnumValues)),literal(false))}
+		return compatible(v,s.Type)
 	}
 }
 
@@ -168,6 +170,11 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 		c.guardAncestors(source.Path,true)
 		sourceValue:="$"+source.Path
 		return expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{sourceValue}}),and(shape,shapeMatches(sourceValue,elementShape(source))),nil
+	}
+	if o.Kind()==mutation.ReplaceArray{
+		values:=bson.A{}
+		for _,v:=range o.Value().([]any){encoded,err:=f.Encode(v);if err!=nil{return nil,nil,err};values=append(values,encoded)}
+		return literal(values),shape,nil
 	}
 	value,err:=f.Encode(o.Value());if err!=nil{return nil,nil,err}
 	x:=literal(value)
@@ -216,9 +223,14 @@ func WithAudit(plan Plan,trace any,actorSpecificPath string)(Plan,error){
 		if !strings.HasPrefix(actorSpecificPath,"updatedBy")||strings.ContainsAny(actorSpecificPath,".$\\x00"){return Plan{},bad("invalid audit path")}
 		paths=append(paths,actorSpecificPath)
 	}
+	// Use one server-evaluated timestamp for all audit traces, without moving
+	// an existing timestamp backwards even if clocks drift or writes race.
+	times:=bson.A{"$NOW"}
+	for _,path:=range paths{v:="$"+path+".at";times=append(times,cond(isType(v,"date"),v,"$NOW"))}
+	auditTrace:=expr("$mergeObjects",bson.A{literal(trace),bson.D{{Key:"at",Value:expr("$max",times)}}})
 	for _,path:=range paths{
 		for _,set:=range sets{if set.Key==path||strings.HasPrefix(set.Key,path+"."){return Plan{},bad("audit path conflict")}}
-		sets=append(sets,bson.E{Key:path,Value:cond(plan.Changed,literal(trace),keep("$"+path))})
+		sets=append(sets,bson.E{Key:path,Value:cond(plan.Changed,auditTrace,keep("$"+path))})
 	}
 	plan.Pipeline=mongo.Pipeline{expr("$set",sets)}
 	return plan,nil
