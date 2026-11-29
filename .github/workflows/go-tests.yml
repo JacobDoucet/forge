@@ -5,18 +5,70 @@ on:
   push:
     branches: [main, 'release/**']
   workflow_dispatch:
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
 
+concurrency:
+  group: go-tests-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  resolve:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.body == '/go-test')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - name: Resolve and authorize test target
+        id: target
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (context.eventName !== 'issue_comment') {
+              core.setOutput('sha', context.sha);
+              return;
+            }
+            const {data: access} = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...context.repo, username: context.actor
+            });
+            if (!['admin', 'maintain', 'write'].includes(access.permission)) {
+              throw new Error('Only repository writers can request Go tests');
+            }
+            const {data: pr} = await github.rest.pulls.get({
+              ...context.repo, pull_number: context.issue.number
+            });
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== process.env.GITHUB_REPOSITORY ||
+                !['main', 'release/v2.0.0'].includes(pr.base.ref) ||
+                ['main', 'release/v2.0.0'].includes(pr.head.ref)) {
+              throw new Error('Only open same-repository PRs into main or release/v2.0.0 are supported');
+            }
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha: pr.head.sha, state: 'pending',
+              context: 'Go Tests (on demand)', description: 'Running Forge Go tests',
+              target_url: runUrl
+            });
+            core.setOutput('sha', pr.head.sha);
+
   generator:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -26,7 +78,7 @@ jobs:
       - run: go build ./...
 
   example:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -44,6 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -60,3 +113,28 @@ jobs:
       - name: Test generated backend and compatibility fixtures
         working-directory: example/apps/backend
         run: go test -count=1 -timeout=10m ./...
+
+  report:
+    needs: [resolve, generator, example]
+    if: ${{ always() && github.event_name == 'issue_comment' && needs.resolve.result == 'success' && needs.resolve.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish final PR status
+        uses: actions/github-script@v7
+        env:
+          PR_HEAD_SHA: ${{ needs.resolve.outputs.sha }}
+          GENERATOR_RESULT: ${{ needs.generator.result }}
+          EXAMPLE_RESULT: ${{ needs.example.result }}
+        with:
+          script: |
+            const ok = process.env.GENERATOR_RESULT === 'success' && process.env.EXAMPLE_RESULT === 'success';
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha: process.env.PR_HEAD_SHA,
+              state: ok ? 'success' : 'failure', context: 'Go Tests (on demand)',
+              description: ok ? 'Generator and example tests passed' : 'Go tests failed or did not complete',
+              target_url: runUrl
+            });
