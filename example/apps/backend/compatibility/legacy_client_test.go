@@ -32,6 +32,11 @@ func (legacyPublic) PaginateAll(context.Context, permissions.Actor, task.WhereCl
 	return nil, nil
 }
 
+// Numeric fixture fields activate Forge's existing aggregation capability.
+func (legacyPublic) Aggregate(context.Context, permissions.Actor, task.WhereClause, task_api.AggregateOptions) (task_api.AggregateResult,error) {
+	return task_api.AggregateResult{},nil
+}
+
 var _ task_api.Client = legacyPublic{}
 var _ func(*mongo.Database, ...task_api.Hooks) task_api.Client = task_api.NewMongoBackedClient
 
@@ -53,6 +58,10 @@ func (b *legacyBackend) Update(_ context.Context, obj task.Model, where task.Whe
 	return obj, nil
 }
 func (*legacyBackend) Delete(context.Context, string) error { return nil }
+
+func (*legacyBackend) Aggregate(context.Context, task_api.WhereClause, task_api.AggregateOptions) (task_api.AggregateResult,error) {
+	return task_api.AggregateResult{},nil
+}
 
 func TestLegacyHooksShape(t *testing.T) {
 	// Pin field count/order/type, equivalent to preserving positional literals
