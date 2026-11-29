@@ -1,0 +1,181 @@
+name: Format Go Files
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open same-repository pull request number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+  statuses: write
+
+concurrency:
+  group: go-format-${{ github.event.issue.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.body == '/gofmt')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Resolve authorized PR head
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const isComment = context.eventName === 'issue_comment';
+            const number = Number(isComment ? context.issue.number : context.payload.inputs.pr_number);
+            if (!Number.isSafeInteger(number) || number <= 0) throw new Error('Invalid PR number');
+
+            if (isComment) {
+              // The comment is untrusted input. Require explicit write-level
+              // repository permission, not author_association or PR authorship.
+              const {data: access} = await github.rest.repos.getCollaboratorPermissionLevel({
+                ...context.repo, username: context.actor
+              });
+              if (!['admin', 'maintain', 'write'].includes(access.permission)) {
+                throw new Error('Only repository writers can request Go formatting');
+              }
+            }
+
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== process.env.GITHUB_REPOSITORY ||
+                !['main', 'release/v2.0.0'].includes(pr.base.ref) || ['main', 'release/v2.0.0'].includes(pr.head.ref)) {
+              throw new Error('Only open same-repository PRs into main or release/v2.0.0 are supported');
+            }
+            core.setOutput('base_sha', pr.base.sha);
+            core.setOutput('sha', pr.head.sha);
+            core.setOutput('branch', pr.head.ref);
+
+      - name: Publish pending PR status
+        if: github.event_name == 'issue_comment'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          PR_HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        with:
+          script: |
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha: process.env.PR_HEAD_SHA,
+              state: 'pending', context: 'Go Formatting',
+              description: 'Formatting changed Go files',
+              target_url: runUrl
+            });
+
+      - name: Obtain GitHub App token for acknowledgement
+        id: ack-token
+        if: github.event_name == 'issue_comment'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.FORGE_GENERATOR_APP_ID }}
+          private-key: ${{ secrets.FORGE_GENERATOR_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Acknowledge generation request
+        if: github.event_name == 'issue_comment' && steps.ack-token.outputs.token != ''
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ steps.ack-token.outputs.token }}
+          script: |
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.issues.createComment({
+              ...context.repo, issue_number: context.issue.number,
+              body: `🤖 **Forge Go formatting started.**\n\n[View the GitHub Actions run](${runUrl}). The result will also appear under this PR's checks.`
+            });
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: example/apps/backend/go.mod
+          cache: false
+
+      - name: Format changed Go files
+        id: changes
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only --diff-filter=ACMR -z "$BASE_SHA...$HEAD_SHA" -- '*.go' > "$RUNNER_TEMP/go-files"
+          while IFS= read -r -d '' path; do
+            [[ -f "$path" && ! -L "$path" ]] || continue
+            gofmt -w "./$path"
+            git add -- "$path"
+          done < "$RUNNER_TEMP/go-files"
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Go files already formatted." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --cached --stat
+          fi
+
+      - name: Obtain scoped GitHub App token
+        if: steps.changes.outputs.changed == 'true'
+        id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.FORGE_GENERATOR_APP_ID }}
+          private-key: ${{ secrets.FORGE_GENERATOR_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit and push without force
+        id: push
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          HEAD_BRANCH: ${{ steps.pr.outputs.branch }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "forge-generator[bot]"
+          git config user.email "forge-generator[bot]@users.noreply.github.com"
+          git -c core.hooksPath=/dev/null commit -m "chore: format Go files"
+          # The lease is checked by a normal non-force push: if the branch
+          # advanced since checkout, the push fails rather than overwriting.
+          auth=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/$HEAD_BRANCH"
+          echo "new_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Formatting commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish final PR status
+        continue-on-error: true
+        if: ${{ always() && github.event_name == 'issue_comment' && steps.pr.outputs.sha != '' }}
+        uses: actions/github-script@v7
+        env:
+          PR_HEAD_SHA: ${{ steps.pr.outputs.sha }}
+          JOB_STATUS: ${{ job.status }}
+          NEW_HEAD_SHA: ${{ steps.push.outputs.new_sha }}
+        with:
+          script: |
+            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const ok = process.env.JOB_STATUS === 'success';
+            for (const sha of new Set([process.env.PR_HEAD_SHA, process.env.NEW_HEAD_SHA].filter(Boolean))) {
+              await github.rest.repos.createCommitStatus({
+                ...context.repo, sha,
+                state: ok ? 'success' : 'failure',
+                context: 'Go Formatting',
+                description: ok ? 'Go formatting completed' : 'Go formatting failed; inspect workflow logs',
+                target_url: runUrl
+              });
+            }
