@@ -53,6 +53,8 @@ type FieldSpec struct {
 	Protected bool
 	// TypeKey identifies the canonical schema type, including object/ref identity.
 	TypeKey string
+	// BSONType describes the scalar or array element's persisted type.
+	BSONType string
 	Ordered, Numeric bool
 	Encode func(any) (any,error)
 	// ValidateWrite is separate from encoding: comparison with a persisted zero
