@@ -200,7 +200,17 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 			},
 			"GetIndexOptions": func(obj types.Object, idx types.Index) string {
 				var opts []string
-				if idx.Unique && !idx.IncludeNull {
+				if idx.Unique && idx.HasNestedFields() {
+					opts = append(opts, "SetUnique(true)")
+					if !idx.IncludeNull {
+						var terms []string
+						for _, f := range idx.Fields {
+							path := f.MongoPath()
+							terms = append(terms, "{Key: \""+path+"\", Value: bson.D{{Key: \"$exists\", Value: true}}}")
+						}
+						opts = append(opts, "SetPartialFilterExpression(bson.D{"+strings.Join(terms,",")+"})")
+					}
+				} else if idx.Unique && !idx.IncludeNull {
 					opts = append(opts, "SetUnique(true)")
 					if len(idx.Fields) == 1 {
 						if field, ok := obj.GetField(idx.Fields[0].Name); ok {
@@ -217,11 +227,15 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 				}
 				return "." + strings.Join(opts, ".\n")
 			},
+			"IsNestedIndexField": func(field types.IndexField) bool { return strings.Contains(field.Name, ".") },
 			"GetIndexFieldSortParam": func(field types.IndexField) string {
 				return field.FormatSortParam()
 			},
+			"GetIndexFieldMongoKey": func(idx types.Index, field types.IndexField) string {
+				if idx.Unique && idx.HasNestedFields() { return field.MongoPath() }; return field.Name
+			},
 			"GetIndexFieldSortMongoKey": func(field types.IndexField) string {
-				return field.Name
+				if strings.Contains(field.Name, ".") { return field.MongoPath() }; return field.Name
 			},
 		}))
 }

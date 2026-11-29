@@ -12,14 +12,14 @@ func CreateIndexes(ctx context.Context, db *mongo.Database) error {
     return nil
 }
 
-{{ range $object.Indexes }}
+{{ range $object.Indexes }}{{ $idx := . }}
 func create{{ UCC .Name }}Index(ctx context.Context, db *mongo.Database) error {
     collection := db.Collection(CollectionName)
 
     _, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
         Keys: bson.D{
           {{- range .Fields }}
-          {Key: "{{ .Name }}", Value: {{ .Order }} },
+          {Key: "{{ GetIndexFieldMongoKey $idx . }}", Value: {{ .Order }} },
           {{- end }}
         },
         Options: options.Index().SetName("{{ .Name }}"){{ GetIndexOptions $object . }},

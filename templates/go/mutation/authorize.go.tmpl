@@ -1,0 +1,116 @@
+package mongocompiler
+
+import (
+	"fmt"
+
+	"FORGE_PKG_ROOT/mutation"
+	"go.mongodb.org/mongo-driver/bson"
+)
+
+type RoleGrant struct {
+	Role string
+	Attributes map[string]string
+}
+type Identity struct {
+	ID string
+	Type string
+	Name string
+	Roles []RoleGrant
+}
+type AttributeRule struct {
+	Attribute string
+	Field string
+}
+type PermissionRule struct {
+	Role string
+	Attributes []AttributeRule
+	Unsupported bool
+}
+type FieldPolicy struct {
+	// Each group is an independent required permission check. Within a
+	// group any explicitly allowed unscoped role is sufficient.
+	Read,Write [][]string
+	Protected bool
+}
+type Policy struct {
+	Model string
+	Read,Write []PermissionRule
+	// An empty permission list is open only on non-ABAC objects.
+	HasABAC bool
+	Fields map[string]FieldPolicy
+}
+
+func denied() error {return fmt.Errorf("%w: mutation access denied",mutation.ErrUnauthorized)}
+
+func (i Identity) hasRole(role string)bool{
+	for _,grant:=range i.Roles{if grant.Role==role{return true}}
+	return false
+}
+func (i Identity) allows(groups [][]string)bool{
+	if i.hasRole("Super"){return true}
+	for _,group:=range groups{
+		allowed:=false
+		for _,role:=range group{if i.hasRole(role){allowed=true;break}}
+		if !allowed{return false}
+	}
+	return true
+}
+
+// Authorize requires independent root read and write grants and all field
+// dependencies. It never uses a pre-read, nor unions attributes across roles.
+func Authorize(schema mutation.Schema,policy Policy,identity Identity,r mutation.Request)(bson.D,error){
+	if identity.Type=="" || (identity.ID=="" && !(identity.Type=="Super" && identity.hasRole("Super"))){return nil,denied()}
+	if err:=schema.CheckAccess(r,func(f mutation.FieldSpec,mode mutation.AccessMode)error{
+		p,ok:=policy.Fields[f.Name]
+		if !ok||f.Model!=policy.Model{return denied()}
+		if mode==mutation.Write{
+			if p.Protected||!identity.allows(p.Write){return denied()}
+		}else if !identity.allows(p.Read){return denied()}
+		return nil
+	});err!=nil{return nil,err}
+	read,err:=permissionExpression(schema,policy,identity,policy.Read);if err!=nil{return nil,err}
+	write,err:=permissionExpression(schema,policy,identity,policy.Write);if err!=nil{return nil,err}
+	return bson.D{{Key:"$expr",Value:and(read,write)}},nil
+}
+
+func permissionExpression(schema mutation.Schema,policy Policy,i Identity,rules []PermissionRule)(any,error){
+	if len(rules)==0{
+		if policy.HasABAC{return nil,denied()}
+		return literal(true),nil
+	}
+	var alternatives []any
+	for _,rule:=range rules{
+		if rule.Unsupported{continue}
+		if rule.Role==""{
+			// An actor-only grant can use the authenticated actor ID,
+			// never a role attribute without a specific role binding.
+			if len(rule.Attributes)==0{continue}
+			if grant,ok:=grantExpression(schema,policy.Model,i,RoleGrant{},rule);ok{alternatives=append(alternatives,grant)}
+			continue
+		}
+		for _,role:=range i.Roles{
+			if role.Role!=rule.Role{continue}
+			if len(rule.Attributes)==0{return literal(true),nil}
+			if grant,ok:=grantExpression(schema,policy.Model,i,role,rule);ok{alternatives=append(alternatives,grant)}
+		}
+	}
+	if len(alternatives)==0{return nil,denied()}
+	return or(alternatives...),nil
+}
+
+func grantExpression(schema mutation.Schema,model string,i Identity,role RoleGrant,rule PermissionRule)(any,bool){
+	var terms []any
+	for _,attribute:=range rule.Attributes{
+		value:=role.Attributes[attribute.Attribute]
+		if attribute.Attribute=="ActorId"{value=i.ID}
+		if value==""{return nil,false}
+		f,err:=schema.Resolve(model,attribute.Field)
+		if err!=nil||f.Array||f.Object||f.Encode==nil||(f.BSONType!="string"&&f.BSONType!="objectId"){return nil,false}
+		encoded,err:=f.Encode(value);if err!=nil{return nil,false}
+		// Unlike Mongo query equality, aggregation equality cannot match
+		// an array containing the allowed scalar ownership value.
+		path:="$"+f.Path
+		terms=append(terms,cond(compatible(path,f.BSONType),binary("$eq",path,literal(encoded)),literal(false)))
+	}
+	return and(terms...),true
+}

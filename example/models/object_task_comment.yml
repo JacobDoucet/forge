@@ -9,3 +9,11 @@ objects:
         required: true
       - name: createdAt
         type: timestamp
+
+  - name: TaskReservation
+    fields:
+      - name: attemptId
+        type: string
+        required: true
+      - name: detail
+        type: TaskComment

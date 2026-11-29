@@ -1,6 +1,9 @@
 package model_template_go
 
 import (
+	"embed"
+	"go/format"
+	"strings"
 	"errors"
 	"fmt"
 
@@ -8,6 +11,9 @@ import (
 	"github.com/JacobDoucet/forge/types"
 	"github.com/JacobDoucet/forge/utils"
 )
+
+//go:embed mutation/*.go.tmpl
+var mutationSources embed.FS
 
 type GenParams struct {
 	Registry types.Registry
@@ -67,6 +73,30 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			}
 		}
 		if o.HasCollectionType(types.CollectionTypeMongo) {
+			fields, fieldErr := genMutationFields(o, params.Registry)
+			if fieldErr != nil {
+				err = errors.Join(err, fmt.Errorf("mutation fields for %s: %w", o.Name, fieldErr))
+			} else {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/fields/" + templates.GetGoPackageDirname(o) + "/fields.go", Data: fields})
+			}
+			policy, policyErr := genMutationPermissions(o, params.Registry)
+			if policyErr != nil {
+				err = errors.Join(err, fmt.Errorf("mutation policy for %s: %w", o.Name, policyErr))
+			} else {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/fields/" + templates.GetGoPackageDirname(o) + "/permissions.go", Data: policy})
+			}
+			mutationClient, clientErr := genMutationClient(o, params.Registry)
+			if clientErr != nil {
+				err = errors.Join(err, fmt.Errorf("mutation client for %s: %w", o.Name, clientErr))
+			} else {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + templates.GetGoPackageDirname(o) + "_api/mutation.go", Data: mutationClient})
+			}
+			nestedLookup, lookupErr := genNestedLookup(o, params.Registry)
+			if lookupErr != nil {
+				err = errors.Join(err, fmt.Errorf("nested lookup for %s: %w", o.Name, lookupErr))
+			} else if nestedLookup != nil {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + templates.GetGoPackageDirname(o) + "_api/nested_lookup.go", Data: nestedLookup})
+			}
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/collection.go", NewObjDBMongoCollectionGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/model.go", NewObjMongoModelGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/lookup.go", NewObjMongoLookupGoGenerator, objCtx)
@@ -116,5 +146,34 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("event/interface.go", NewEventInterfaceGoGenerator, templates.GoTemplateContext{})
 
+	for _, name := range []string{"contract", "result", "access", "projected"} {
+		source, readErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
+		if readErr != nil { err = errors.Join(err, readErr); continue }
+		formatted, formatErr := format.Source(source)
+		if formatErr != nil { err = errors.Join(err, fmt.Errorf("mutation/%s: %w", name, formatErr)); continue }
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/core/" + name + ".go", Data: formatted})
+	}
+
+	for _, name := range []string{"compiler", "execute", "authorize", "lookup"} {
+		source, sourceErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
+		if sourceErr == nil {
+			source, sourceErr = format.Source([]byte(strings.ReplaceAll(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/mutation\"", "FORGE_PKG_ROOT/mutation/core\""), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+		}
+		if sourceErr != nil {
+			err = errors.Join(err, fmt.Errorf("mutation compiler/%s: %w", name, sourceErr))
+		} else {
+			outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/mongocompiler/" + name + ".go", Data: source})
+		}
+	}
+
+	typedSource, typedErr := mutationSources.ReadFile("mutation/typed.go.tmpl")
+	if typedErr == nil {
+		typedSource, typedErr = format.Source([]byte(strings.ReplaceAll(string(typedSource), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+	}
+	if typedErr != nil {
+		err = errors.Join(err, fmt.Errorf("typed mutation API: %w", typedErr))
+	} else {
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/typed.go", Data: typedSource})
+	}
 	return outFiles, err
 }
