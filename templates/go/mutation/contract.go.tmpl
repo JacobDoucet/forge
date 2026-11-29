@@ -17,6 +17,7 @@ const (
 	Append Kind = "append"
 	ReplaceArray Kind = "replace_array"
 	AppendOriginal Kind = "append_original"
+	AddToSetWithOriginal Kind = "add_to_set_with_original"
 	Max Kind = "max"
 	Min Kind = "min"
 	Increment Kind = "increment"
@@ -155,6 +156,14 @@ func (f ArrayField[T]) Append(v T) Operation {return op(f.spec,Append,v,Predicat
 func (f ArrayField[T]) AppendOriginal(source Field[T]) Operation {
 	o:=op(f.spec,AppendOriginal,nil,Predicate{});o.sourceModel=source.spec.Model;o.sourceField=source.spec.Name;return o
 }
+// AddToSetWithOriginal retains a nonzero original scalar and adds v in
+// one operation, without replacing unrelated elements. Missing/null/zero
+// sources are ignored; malformed persisted sources reject the write.
+func (f ArrayField[T]) AddToSetWithOriginal(source Field[T],v T) Operation {
+	o:=op(f.spec,AddToSetWithOriginal,v,Predicate{})
+	o.sourceModel=source.spec.Model;o.sourceField=source.spec.Name
+	return o
+}
 func (f ArrayField[T]) AddToSet(v T) Operation {return op(f.spec,AddToSet,v,Predicate{})}
 func (f ArrayField[T]) Remove(v T) Operation {return op(f.spec,Remove,v,Predicate{})}
 func (f ArrayField[T]) Unset() Operation {return op(f.spec,Unset,nil,Predicate{})}
@@ -219,6 +228,10 @@ func (s Schema) Validate(r Request) error {
 			src,err:=s.resolve(o.sourceModel,o.sourceField);if err!=nil{return err}
 			if src.Model!=f.Model || src.Array || !src.Object || src.TypeKey!=f.TypeKey || overlaps(src.Path,f.Path) {return invalid("incompatible original field")}
 			continue
+		case AddToSetWithOriginal:
+			if !f.Array||f.Object||f.BSONType!="string"{return invalid("original union requires a string array")}
+			src,err:=s.resolve(o.sourceModel,o.sourceField);if err!=nil{return err}
+			if src.Model!=f.Model||src.Array||src.Object||src.TypeKey!=f.TypeKey||src.BSONType!="string"||overlaps(src.Path,f.Path){return invalid("incompatible original scalar")}
 		case ReplaceArray:
 			if !f.Array{return invalid("array replacement on scalar")}
 			values,ok:=o.value.([]any);if !ok||len(values)>10000|| (f.Required&&len(values)==0){return invalid("invalid array replacement")}
