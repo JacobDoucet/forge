@@ -205,8 +205,7 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 					if !idx.IncludeNull {
 						var terms []string
 						for _, f := range idx.Fields {
-							path := f.Name
-							if path == "id" { path = "_id" }
+							path := f.MongoPath()
 							terms = append(terms, "{Key: \""+path+"\", Value: bson.D{{Key: \"$exists\", Value: true}}}")
 						}
 						opts = append(opts, "SetPartialFilterExpression(bson.D{"+strings.Join(terms,",")+"})")
@@ -232,8 +231,11 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 			"GetIndexFieldSortParam": func(field types.IndexField) string {
 				return field.FormatSortParam()
 			},
+			"GetIndexFieldMongoKey": func(idx types.Index, field types.IndexField) string {
+				if idx.Unique && idx.HasNestedFields() { return field.MongoPath() }; return field.Name
+			},
 			"GetIndexFieldSortMongoKey": func(field types.IndexField) string {
-				return field.Name
+				if strings.Contains(field.Name, ".") { return field.MongoPath() }; return field.Name
 			},
 		}))
 }
