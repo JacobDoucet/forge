@@ -1,6 +1,8 @@
 package model_template_go
 
 import (
+	"embed"
+	"go/format"
 	"errors"
 	"fmt"
 
@@ -8,6 +10,9 @@ import (
 	"github.com/JacobDoucet/forge/types"
 	"github.com/JacobDoucet/forge/utils"
 )
+
+//go:embed mutation/*.go.tmpl
+var mutationSources embed.FS
 
 type GenParams struct {
 	Registry types.Registry
@@ -115,6 +120,14 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 	genFile("utils/conv.go", NewUtilsConvGoGenerator, templates.GoTemplateContext{})
 
 	genFile("event/interface.go", NewEventInterfaceGoGenerator, templates.GoTemplateContext{})
+
+	for _, name := range []string{"contract", "result"} {
+		source, readErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
+		if readErr != nil { err = errors.Join(err, readErr); continue }
+		formatted, formatErr := format.Source(source)
+		if formatErr != nil { err = errors.Join(err, fmt.Errorf("mutation/%s: %w", name, formatErr)); continue }
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/" + name + ".go", Data: formatted})
+	}
 
 	return outFiles, err
 }
