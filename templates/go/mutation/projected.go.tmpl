@@ -1,0 +1,39 @@
+package mutation
+
+import (
+	"fmt"
+
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/bsontype"
+)
+
+// ValidateProjectedRecord checks the generated BSON representation, not
+// caller-provided metadata. Whole-value replacement must retain required
+// children of every included object, including array and map members.
+func ValidateProjectedRecord(record any,shape Shape)error{
+	raw,err:=bson.Marshal(record);if err!=nil{return err}
+	return validateProjectedValue(bson.RawValue{Type:bsontype.EmbeddedDocument,Value:raw},shape,0)
+}
+func validateProjectedValue(v bson.RawValue,s Shape,depth int)error{
+	if depth>32{return invalid("projected shape too deep")}
+	if v.Type==bsontype.Null||v.Type==0{return nil}
+	switch s.Type{
+	case "object":
+		doc,ok:=v.DocumentOK();if !ok{return invalid("expected projected object")}
+		for _,child:=range s.Children{
+			value:=doc.Lookup(child.Name)
+			if child.Required&&(value.Type==0||value.Type==bsontype.Null){return invalid("missing projected required field "+child.Name)}
+			if err:=validateProjectedValue(value,child.Shape,depth+1);err!=nil{return fmt.Errorf("%s: %w",child.Name,err)}
+		}
+	case "array":
+		arr,ok:=v.ArrayOK();if !ok||s.Element==nil{return invalid("expected projected array")}
+		values,err:=arr.Values();if err!=nil{return err}
+		for _,value:=range values{if err:=validateProjectedValue(value,*s.Element,depth+1);err!=nil{return err}}
+	case "map":
+		doc,ok:=v.DocumentOK();if !ok||s.Element==nil{return invalid("expected projected map")}
+		values,err:=doc.Elements();if err!=nil{return err}
+		for _,value:=range values{if err:=validateProjectedValue(value.Value(),*s.Element,depth+1);err!=nil{return err}}
+	case "unsupported","":return invalid("unsupported projected field")
+	}
+	return nil
+}
