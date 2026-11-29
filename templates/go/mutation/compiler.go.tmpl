@@ -155,7 +155,7 @@ func elementShape(f mutation.FieldSpec) mutation.Shape {
 }
 func fieldShape(v any,f mutation.FieldSpec) any {
 	s:=elementShape(f)
-	if f.Array{s=mutation.Shape{Type:"array",Element:&s}}
+	if f.Array{element:=s;s=mutation.Shape{Type:"array",Element:&element}}
 	return or(absent(v),shapeMatches(v,s))
 }
 
