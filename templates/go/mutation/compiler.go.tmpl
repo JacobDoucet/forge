@@ -235,7 +235,7 @@ func WithAudit(plan Plan,trace any,actorSpecificPath string)(Plan,error){
 	sets=append(bson.D(nil),sets...)
 	paths:=[]string{"updated"}
 	if actorSpecificPath!=""{
-		if !strings.HasPrefix(actorSpecificPath,"updatedBy")||strings.ContainsAny(actorSpecificPath,".$\\x00"){return Plan{},bad("invalid audit path")}
+		if !strings.HasPrefix(actorSpecificPath,"updatedBy")||strings.ContainsAny(actorSpecificPath,".$\x00"){return Plan{},bad("invalid audit path")}
 		paths=append(paths,actorSpecificPath)
 	}
 	// Use one server-evaluated timestamp for all audit traces, without moving
