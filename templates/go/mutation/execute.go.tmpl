@@ -43,7 +43,7 @@ func Execute(ctx context.Context, collection *mongo.Collection, plan Plan, autho
 	if _,err:=bson.Marshal(filter);err!=nil{return rejected,fmt.Errorf("%w: filter encoding: %v",mutation.ErrInvalid,err)}
 	if _,err:=bson.Marshal(bson.D{{Key:"pipeline",Value:plan.Pipeline}});err!=nil{return rejected,fmt.Errorf("%w: pipeline encoding: %v",mutation.ErrInvalid,err)}
 	if err:=ctx.Err();err!=nil{return rejected,err}
-	result,err:=durable.UpdateOne(ctx,filter,plan.Pipeline,options.Update().SetUpsert(false))
+	result,err:=durable.UpdateOne(ctx,filter,plan.Pipeline,options.Update().SetUpsert(false).SetCollation(&options.Collation{Locale:"simple"}))
 	return classify(result,err)
 }
 
