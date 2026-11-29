@@ -185,6 +185,17 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 		return cond(p,x,keep(v)),cond(p,shape,literal(true)),nil
 	case mutation.Append:
 		return expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{x}}),shape,nil
+	case mutation.AddToSetWithOriginal:
+		model,name:=o.Source();source,err:=c.schema.Resolve(model,name);if err!=nil{return nil,nil,err}
+		c.guardAncestors(source.Path,false)
+		original:="$"+source.Path
+		base:=arrayOrEmpty(v)
+		// Both original and new values are evaluated against the same document.
+		// Append only absent values, preserving existing order and duplicates.
+		addOriginal:=cond(and(isType(original,"string"),binary("$ne",original,literal(""))),
+			cond(binary("$in",original,base),base,expr("$concatArrays",bson.A{base,bson.A{original}})),base)
+		next:=cond(binary("$in",x,addOriginal),addOriginal,expr("$concatArrays",bson.A{addOriginal,bson.A{x}}))
+		return next,and(shape,fieldShape(original,source)),nil
 	case mutation.AddToSet:
 		return cond(binary("$in",x,arrayOrEmpty(v)),keep(v),expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{x}})),shape,nil
 	case mutation.Remove:
