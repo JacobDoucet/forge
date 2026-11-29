@@ -175,3 +175,22 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 	default:return nil,nil,bad("unsupported operation")
 	}
 }
+
+// WithAudit adds trusted document-level traces to the existing single stage.
+// It never changes creation attribution or touches audit fields on no-op.
+func WithAudit(plan Plan,trace any,actorSpecificPath string)(Plan,error){
+	if len(plan.Pipeline)!=1||len(plan.Pipeline[0])!=1||plan.Pipeline[0][0].Key!="$set"||plan.Changed==nil{return Plan{},bad("invalid audit plan")}
+	sets,ok:=plan.Pipeline[0][0].Value.(bson.D);if !ok{return Plan{},bad("invalid audit stage")}
+	sets=append(bson.D(nil),sets...)
+	paths:=[]string{"updated"}
+	if actorSpecificPath!=""{
+		if !strings.HasPrefix(actorSpecificPath,"updatedBy")||strings.ContainsAny(actorSpecificPath,".$\\x00"){return Plan{},bad("invalid audit path")}
+		paths=append(paths,actorSpecificPath)
+	}
+	for _,path:=range paths{
+		for _,set:=range sets{if set.Key==path||strings.HasPrefix(set.Key,path+"."){return Plan{},bad("audit path conflict")}}
+		sets=append(sets,bson.E{Key:path,Value:cond(plan.Changed,literal(trace),keep("$"+path))})
+	}
+	plan.Pipeline=mongo.Pipeline{expr("$set",sets)}
+	return plan,nil
+}
