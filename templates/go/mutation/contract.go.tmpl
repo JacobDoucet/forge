@@ -11,6 +11,7 @@ type Kind string
 
 const (
 	Set Kind = "set"
+	SetProjected Kind = "set_projected"
 	Unset Kind = "unset"
 	AddToSet Kind = "add_to_set"
 	Remove Kind = "remove"
@@ -59,6 +60,7 @@ type Shape struct {
 }
 type ShapeChild struct {
 	Name string
+	Required bool
 	Shape Shape
 }
 
@@ -75,6 +77,7 @@ type FieldSpec struct {
 	ElementShape Shape
 	Ordered, Numeric bool
 	Encode func(any) (any,error)
+	EncodeProjected func(any,any) (any,error)
 	// ValidateWrite is separate from encoding: comparison with a persisted zero
 	// object must not be rejected by required-field validation.
 	ValidateWrite func(any) error
@@ -98,6 +101,7 @@ type Operation struct {
 	kind Kind
 	model, field string
 	value any
+	projection any
 	condition Predicate
 	sourceModel, sourceField string
 }
@@ -110,6 +114,7 @@ func (o Operation) Kind() Kind { return o.kind }
 func (o Operation) Model() string { return o.model }
 func (o Operation) Field() string { return o.field }
 func (o Operation) Value() any { return o.value }
+func (o Operation) Projection() any {return o.projection}
 func (o Operation) Condition() Predicate { return o.condition }
 func (o Operation) Source() (model, field string) { return o.sourceModel,o.sourceField }
 
@@ -130,6 +135,11 @@ func (f Field[T]) IsMissing() Predicate {return pred(f.spec,IsMissing)}
 func (f Field[T]) IsNull() Predicate {return pred(f.spec,IsNull)}
 func (f Field[T]) IsEmptyObject() Predicate {return pred(f.spec,IsEmptyObject)}
 func (f Field[T]) Set(v T) Operation {return op(f.spec,Set,v,Predicate{})}
+// ProjectedSet is used by generated type-specific helpers. The canonical
+// schema checks the model and projection types, not caller-supplied encoders.
+func ProjectedSet[T,P any](f Field[T],v T,p P) Operation {
+	o:=op(f.spec,SetProjected,v,Predicate{});o.projection=p;return o
+}
 func (f Field[T]) SetIf(p Predicate,v T) Operation {return op(f.spec,SetIf,v,p)}
 func (f Field[T]) Unset() Operation {return op(f.spec,Unset,nil,Predicate{})}
 func (f Field[T]) Max(v T) Operation {return op(f.spec,Max,v,Predicate{})}
@@ -240,6 +250,10 @@ func (s Schema) Validate(r Request) error {
 			continue
 		case AddToSet,Remove,Append:
 			if !f.Array{return invalid("array operation on scalar")}
+		case SetProjected:
+			if f.Array||!f.Object||f.EncodeProjected==nil{return invalid("projected assignment requires structured scalar")}
+			if _,err=f.EncodeProjected(o.value,o.projection);err!=nil{return invalid(f.Name+": "+err.Error())}
+			continue
 		case Set,SetIf:
 			if f.Array{return invalid("scalar assignment on array")}
 			if o.kind==SetIf {if err:=s.validatePredicate(o.condition,0,&budget);err!=nil{return err}}
