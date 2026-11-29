@@ -28,7 +28,7 @@ func (s Schema) CheckAccess(r Request, check func(FieldSpec,AccessMode)error) er
 		if err=check(f,Write);err!=nil{return err}
 		if err=check(f,Read);err!=nil{return err}
 		if o.Kind()==SetIf{if err=visit(o.Condition());err!=nil{return err}}
-		if o.Kind()==AppendOriginal{
+		if o.Kind()==AppendOriginal||o.Kind()==AddToSetWithOriginal{
 			model,name:=o.Source()
 			src,err:=s.Resolve(model,name);if err!=nil{return err}
 			if err=check(src,Read);err!=nil{return err}
