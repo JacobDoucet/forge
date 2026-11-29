@@ -19,6 +19,9 @@ objects:
         type: string
       - name: comments
         type: List<TaskComment>
+      # Exercise structured CAS and original-value history append.
+      - name: latestComment
+        type: TaskComment
 
     collection:
       - type: mongo
