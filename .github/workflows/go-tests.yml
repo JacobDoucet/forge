@@ -57,9 +57,6 @@ jobs:
       - name: Regenerate example
         working-directory: example
         run: '"$RUNNER_TEMP/forge" build'
-      - name: Test example module
-        working-directory: example
-        run: go test -count=1 ./...
       - name: Test generated backend and compatibility fixtures
         working-directory: example/apps/backend
         run: go test -count=1 -timeout=10m ./...
