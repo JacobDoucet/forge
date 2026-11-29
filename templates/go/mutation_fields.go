@@ -131,7 +131,8 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 				alias:=g.enumAlias(e)
 				d.goType=alias+".Value"
 				switch e.Type {case types.FieldTypeString:d.bsonType="string";case types.FieldTypeInt32:d.bsonType="int";default:d.bsonType="integer"}
-				d.encode=fmt.Sprintf("func(v any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf(\"expected enum\")};if err:=%s.Validate(x);err!=nil{return nil,err};return x,nil}",d.goType,alias)
+				d.encode=fmt.Sprintf("func(v any)(any,error){x,ok:=v.(%s);if !ok{return nil,fmt.Errorf(\"expected enum\")};if x!=%s.Value(%s){if err:=%s.Validate(x);err!=nil{return nil,err}};return x,nil}",d.goType,alias,mutationEnumZero(e),alias)
+				d.validate=fmt.Sprintf("func(v any)error{return %s.Validate(v.(%s))}",alias,d.goType)
 			}else if embedded,ok:=g.registry.Get(f.Type);ok{
 				d.object=true
 				d.bsonType="object"
@@ -216,7 +217,21 @@ func mutationShapeLiteral(f types.Field, registry types.Registry, stack map[stri
 	}
 	if f.IsRef(){return "mutation.Shape{Type:\"objectId\"}"}
 	t:=types.FieldType(f.Type)
-	if e,ok:=registry.GetEnum(f.Type);ok{t=e.Type}
+	if e,ok:=registry.GetEnum(f.Type);ok{
+		kind:="integer"
+		if e.Type==types.FieldTypeString{kind="string"}else if e.Type==types.FieldTypeInt32{kind="int"}
+		var values []string
+		for _,value:=range e.Values{
+			if e.Type==types.FieldTypeString{values=append(values,fmt.Sprintf("%q",value))}else{
+				parts:=strings.Split(value,"=")
+				values=append(values,"int64("+strings.TrimSpace(parts[len(parts)-1])+")")
+			}
+		}
+		// A full legacy zero projection includes optional enum zero values.
+		// Permit those stored placeholders, but never invalid nonzero enums.
+		if !f.Required{values=append(values,mutationEnumZero(e))}
+		return fmt.Sprintf("mutation.Shape{Type:%q,EnumValues:[]any{%s}}",kind,strings.Join(values,","))
+	}
 	switch t{
 	case types.FieldTypeString:return "mutation.Shape{Type:\"string\"}"
 	case types.FieldTypeBool:return "mutation.Shape{Type:\"bool\"}"
