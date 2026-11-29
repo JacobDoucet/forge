@@ -28,6 +28,8 @@ func TestGeneratedMutationFields(t *testing.T) {
 		taskfields.Field_Id().Set(request.ID),
 		taskfields.Field_LatestComment().Set(task_comment.Model{}),
 		taskfields.Field_Comments().Append(task_comment.Model{}),
+		taskfields.SetProjected_LatestComment(comment,task_comment.Projection{Text:true}),
+		mutation.ProjectedSet(taskfields.Field_LatestComment(),comment,struct{}{}),
 		taskfields.Field_Status().Set(enum_task_status.Value("invalid")),
 		taskfields.Field_Title().Set(""),
 	}{
