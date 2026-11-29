@@ -59,6 +59,14 @@ func TestGeneratedMutationClient(t *testing.T){
 	time.Sleep(5*time.Millisecond)
 	r,err=client.Mutate(ctx,actor,req(taskfields.Field_Title().Set("new")));if err!=nil||r.Outcome!=mutation.OutcomeUnchanged{t.Fatalf("no-op failed %+v %v",r,err)}
 	if string(before)!=string(read()){t.Fatal("no-op changed document or audit")}
+	// Simulate a future timestamp caused by clock skew or another writer.
+	future:=time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
+	if _,err:=col.UpdateOne(ctx,bson.M{"_id":id},bson.M{"$set":bson.M{"updated.at":future,"updatedByUser.at":future}});err!=nil{t.Fatal(err)}
+	r,err=client.Mutate(ctx,actor,req(taskfields.Field_Title().Set("audit-clock-test")))
+	if err!=nil||r.Outcome!=mutation.OutcomeModified{t.Fatalf("audit timestamp mutation failed %+v %v",r,err)}
+	raw=read()
+	if raw.Lookup("updated","at").DateTime()!=future.UnixMilli()||raw.Lookup("updatedByUser","at").DateTime()!=future.UnixMilli(){t.Fatal("audit timestamp moved backwards or diverged")}
+
 	hookErr:=errors.New("after hook failed")
 	hooked,err:=task_api.NewMongoMutationClient(db,task_api.MutationHooks{After:func(_ context.Context,_ permissions.Actor,_ mutation.Request,r mutation.Result,err error)error{
 		if r.Outcome!=mutation.OutcomeModified||err!=nil{t.Fatalf("unexpected hook outcome %+v %v",r,err)}
@@ -103,6 +111,14 @@ func TestMutationABACGrantConjunction(t *testing.T){
 	filter,err=mongocompiler.Authorize(schema,policy,i,r);if err!=nil{t.Fatal(err)}
 	got,err=mongocompiler.Execute(ctx,col,plan,filter)
 	if err!=nil||got.Outcome!=mutation.OutcomeModified{t.Fatalf("complete grant failed %+v %v",got,err)}
+	// Authorization was compiled while the old owner was valid. A competing
+	// reassignment before submission must invalidate that authorization.
+	if _,err:=col.UpdateOne(ctx,bson.M{"_id":id},bson.M{"$set":bson.M{"assigneeId":"revoked","description":"unchanged"}});err!=nil{t.Fatal(err)}
+	got,err=mongocompiler.Execute(ctx,col,plan,filter)
+	if err!=nil||got.Outcome!=mutation.OutcomeNotMatched{t.Fatalf("stale owner authorization accepted %+v %v",got,err)}
+	var stored bson.M
+	if err:=col.FindOne(ctx,bson.M{"_id":id}).Decode(&stored);err!=nil||stored["description"]!="unchanged"{t.Fatalf("unauthorized modification %+v %v",stored,err)}
+
 	i.Roles=nil
 	if _,err=mongocompiler.Authorize(schema,policy,i,r);!errors.Is(err,mutation.ErrUnauthorized){t.Fatalf("empty role grants accepted %v",err)}
 }
