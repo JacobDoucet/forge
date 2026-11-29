@@ -3,6 +3,7 @@ package model_template_go
 import (
 	"embed"
 	"go/format"
+	"strings"
 	"errors"
 	"fmt"
 
@@ -133,6 +134,16 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		formatted, formatErr := format.Source(source)
 		if formatErr != nil { err = errors.Join(err, fmt.Errorf("mutation/%s: %w", name, formatErr)); continue }
 		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/" + name + ".go", Data: formatted})
+	}
+
+	compilerSource, compilerErr := mutationSources.ReadFile("mutation/compiler.go.tmpl")
+	if compilerErr == nil {
+		compilerSource, compilerErr = format.Source([]byte(strings.ReplaceAll(string(compilerSource), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+	}
+	if compilerErr != nil {
+		err = errors.Join(err, fmt.Errorf("mutation compiler: %w", compilerErr))
+	} else {
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/mongocompiler/compiler.go", Data: compilerSource})
 	}
 
 	return outFiles, err
