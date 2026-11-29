@@ -8,6 +8,7 @@ import (
 
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_status"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	taskfields "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/mongocompiler"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
@@ -33,9 +34,9 @@ func TestMutationMongoCompiler(t *testing.T) {
 		if _,err:=col.DeleteMany(ctx,bson.M{});err!=nil{t.Fatal(err)}
 		if _,err:=col.InsertOne(ctx,doc);err!=nil{t.Fatal(err)}
 	}
-	run:=func(where *mutation.Predicate,ops ...mutation.Operation)*mongo.UpdateResult{
+	run:=func(where *task_api.MutationPredicate,ops ...task_api.MutationOperation)*mongo.UpdateResult{
 		t.Helper()
-		p,err:=mongocompiler.Compile(taskfields.Schema(),mutation.Request{ID:id.Hex(),Where:where,Operations:ops})
+		p,err:=mongocompiler.Compile(taskfields.Schema(),(task_api.MutationRequest{ID:id.Hex(),Where:where,Operations:ops}).Lower())
 		if err!=nil{t.Fatal(err)}
 		if len(p.Pipeline)!=1{t.Fatal("expected single stage")}
 		r,err:=col.UpdateOne(ctx,p.Filter,p.Pipeline)
@@ -80,7 +81,7 @@ func TestMutationMongoCompiler(t *testing.T) {
 		if r:=run(nil,taskfields.Field_LatestComment_AuthorId().Set("new"));r.MatchedCount!=0{t.Fatal("malformed parent accepted")}
 	})
 	t.Run("missing null and empty object remain distinct",func(t *testing.T){
-		for _,item:=range []struct{doc bson.M;p mutation.Predicate}{
+		for _,item:=range []struct{doc bson.M;p task_api.MutationPredicate}{
 			{bson.M{},taskfields.Field_LatestComment().IsMissing()},
 			{bson.M{"latestComment":nil},taskfields.Field_LatestComment().IsNull()},
 			{bson.M{"latestComment":bson.D{}},taskfields.Field_LatestComment().IsEmptyObject()},
@@ -128,12 +129,12 @@ func TestMutationMongoCompiler(t *testing.T) {
 
 	t.Run("integer overflow and type boundaries reject atomically",func(t *testing.T){
 		insert(bson.M{"counter32":int32(2147483647),"counter64":int64(9223372036854775807),"title":"old"})
-		for _,op:=range []mutation.Operation{taskfields.Field_Counter32().Increment(1),taskfields.Field_Counter64().Increment(1)}{
+		for _,op:=range []task_api.MutationOperation{taskfields.Field_Counter32().Increment(1),taskfields.Field_Counter64().Increment(1)}{
 			r:=run(nil,op,taskfields.Field_Title().Set("new"))
 			if r.MatchedCount!=0||read().Lookup("title").StringValue()!="old"{t.Fatal("overflow was not rejected atomically")}
 		}
 		insert(bson.M{"counter32":int32(-2147483648),"counter64":int64(-9223372036854775808),"title":"old"})
-		for _,op:=range []mutation.Operation{taskfields.Field_Counter32().Increment(-1),taskfields.Field_Counter64().Increment(-1)}{
+		for _,op:=range []task_api.MutationOperation{taskfields.Field_Counter32().Increment(-1),taskfields.Field_Counter64().Increment(-1)}{
 			if r:=run(nil,op,taskfields.Field_Title().Set("new"));r.MatchedCount!=0{t.Fatal("underflow matched")}
 		}
 		insert(bson.M{"counter32":int32(4),"counter64":int64(2147483647)})
