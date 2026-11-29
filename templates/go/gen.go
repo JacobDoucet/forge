@@ -72,6 +72,12 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			}
 		}
 		if o.HasCollectionType(types.CollectionTypeMongo) {
+			fields, fieldErr := genMutationFields(o, params.Registry)
+			if fieldErr != nil {
+				err = errors.Join(err, fmt.Errorf("mutation fields for %s: %w", o.Name, fieldErr))
+			} else {
+				outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/fields/" + templates.GetGoPackageDirname(o) + "/fields.go", Data: fields})
+			}
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/collection.go", NewObjDBMongoCollectionGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/model.go", NewObjMongoModelGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_mongo/lookup.go", NewObjMongoLookupGoGenerator, objCtx)
