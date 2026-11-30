@@ -1,6 +1,8 @@
 package model_template_kotlin
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,5 +46,36 @@ func TestEnumWireSerialization(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestExportEnumWireFixtures exports the actual generator output for the JVM
+// runtime test project when explicitly requested by CI.
+func TestExportEnumWireFixtures(t *testing.T) {
+	dir := os.Getenv("FORGE_KOTLIN_ENUM_FIXTURES")
+	if dir == "" {
+		t.Skip("fixture export not requested")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	registry := types.NewRegistry("example/models/", "com.forge.fixture")
+	gen, err := NewModelEnumKotlinGenerator(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []types.Enum{
+		{Name: "StringStatus", Type: types.FieldTypeString, Values: []string{"pending", "committed"}},
+		{Name: "IntStatus", Type: types.FieldTypeInt, Values: []string{"unknown = -1", "active = 42"}},
+		{Name: "Int32Status", Type: types.FieldTypeInt32, Values: []string{"active = 42"}},
+		{Name: "Int64Status", Type: types.FieldTypeInt64, Values: []string{"large = 4294967296", "minimum = -9223372036854775808", "maximum = 9223372036854775807"}},
+	} {
+		out, err := gen(templates.KotlinTemplateContext{Enum: e})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name+".kt"), out, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
