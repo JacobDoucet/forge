@@ -99,3 +99,32 @@ func TestNestedReadProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestNestedReadQuery(t *testing.T) {
+	secret := "secret-email"
+	public := "public-reference"
+	empty := false
+	for _, role := range []enum_role.Value{enum_role.User, enum_role.Guest, enum_role.Admin, enum_role.Super} {
+		actor := &user.Model{ActorRoles: []actor_role.Model{{Role: role}}}
+		privileged := role == enum_role.Admin || role == enum_role.Super
+		for _, query := range []task.WhereClause{
+			{Checkout: &task_checkout.WhereClause{Borrower: &task_checkout_borrower.WhereClause{EmailEq: &secret}}},
+			{CheckoutHistory: &task_checkout.WhereClause{Borrower: &task_checkout_borrower.WhereClause{EmailLike: &secret}}},
+			{PrivateCheckout: &task_checkout.WhereClause{IsCheckedOutEq: &empty}},
+		} {
+			err := task.ValidateReadQuery(actor, query)
+			if (err == nil) != privileged {
+				t.Errorf("unexpected restricted query access for %s: %v", role, err)
+			}
+		}
+		for _, query := range []task.WhereClause{
+			{},
+			{CheckoutHistoryEmpty: &empty},
+			{Checkout: &task_checkout.WhereClause{Borrower: &task_checkout_borrower.WhereClause{ReferenceEq: &public}}},
+		} {
+			if err := task.ValidateReadQuery(actor, query); err != nil {
+				t.Errorf("permitted query rejected for %s: %v", role, err)
+			}
+		}
+	}
+}
