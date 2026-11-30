@@ -55,6 +55,9 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 						appendIfNotExists(registry.GetGoPkgRoot() + "coded_error")
 					}
 
+					if len(nestedReadProjectionRules(obj, registry, "", map[string]bool{})) > 0 {
+						appendIfNotExists(registry.GetGoPkgRoot() + "enum_role")
+					}
 					if obj.IsActor {
 						appendIfNotExists(registry.GetGoPkgRoot() + "actor_role")
 					}
@@ -73,7 +76,7 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 							continue
 						}
 						embeddedObj, _ := registry.Get(rootType)
-						if len(listFieldRBACReadRoles(field)) > 0 || len(listFieldRBACWriteRoles(field)) > 0 {
+						if len(listFieldRBACWriteRoles(field)) > 0 {
 							appendIfNotExists(registry.GetGoPkgRoot() + templates.GetModelPackageName(embeddedObj))
 						}
 					}
@@ -91,15 +94,8 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 				"ListRBACReadRoles": func(obj types.Object) []string {
 					return listRBACReadRoles(obj)
 				},
-				"HasRbacFieldReadPermissions": func(obj types.Object) bool {
-					for _, field := range obj.Fields {
-						for _, perm := range field.Permissions.Read {
-							if perm.Rbac != "" {
-								return true
-							}
-						}
-					}
-					return false
+				"NestedReadPermissionRules": func(obj types.Object) []readProjectionRule {
+					return nestedReadProjectionRules(obj, registry, "", map[string]bool{})
 				},
 				"HasRBACFieldReadRoles": func(field types.Field) bool {
 					return len(listFieldRBACReadRoles(field)) > 0
@@ -239,4 +235,59 @@ func listFieldRBACWriteRoles(field types.Field) []string {
 		}
 	}
 	return roles
+}
+
+type readProjectionRule struct {
+	Path       string
+	Roles      []string
+	ClearPaths []string
+}
+
+// nestedReadProjectionRules walks embedded fields, never dereferencing model
+// references. Each rule can only remove fields from the requested projection.
+func nestedReadProjectionRules(obj types.Object, registry types.Registry, prefix string, stack map[string]bool) []readProjectionRule {
+	if stack[obj.Name] {
+		// Recursive embedded projection types are not supported by the model generator.
+		panic("recursive embedded read projection: " + obj.Name)
+	}
+	stack[obj.Name] = true
+	defer delete(stack, obj.Name)
+	var rules []readProjectionRule
+	for _, field := range obj.Fields {
+		path := prefix + utils.UCC(field.Name)
+		root, class, _ := field.ResolveRootType(registry)
+		_, ref := field.ParseRef()
+		child, embedded := registry.Get(root)
+		embedded = embedded && !ref && class == types.RootFieldTypeObject
+		if roles := listFieldRBACReadRoles(field); len(roles) > 0 {
+			rule := readProjectionRule{Path: path, Roles: roles, ClearPaths: []string{path}}
+			if embedded {
+				rule.ClearPaths = append(rule.ClearPaths, embeddedProjectionPaths(child, registry, path+"Fields.", stack)...)
+			}
+			rules = append(rules, rule)
+		}
+		if embedded {
+			rules = append(rules, nestedReadProjectionRules(child, registry, path+"Fields.", stack)...)
+		}
+	}
+	return rules
+}
+
+func embeddedProjectionPaths(obj types.Object, registry types.Registry, prefix string, stack map[string]bool) []string {
+	if stack[obj.Name] {
+		panic("recursive embedded read projection: " + obj.Name)
+	}
+	stack[obj.Name] = true
+	defer delete(stack, obj.Name)
+	var paths []string
+	for _, field := range obj.ListFields() {
+		path := prefix + utils.UCC(field.Name)
+		paths = append(paths, path)
+		root, class, _ := field.ResolveRootType(registry)
+		_, ref := field.ParseRef()
+		if child, ok := registry.Get(root); ok && !ref && class == types.RootFieldTypeObject {
+			paths = append(paths, embeddedProjectionPaths(child, registry, path+"Fields.", stack)...)
+		}
+	}
+	return paths
 }
