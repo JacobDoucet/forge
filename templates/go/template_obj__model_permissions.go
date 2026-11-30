@@ -57,6 +57,7 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 
 					if len(nestedReadProjectionRules(obj, registry, "", map[string]bool{})) > 0 {
 						appendIfNotExists(registry.GetGoPkgRoot() + "enum_role")
+						appendIfNotExists(registry.GetGoPkgRoot() + "coded_error")
 					}
 					if obj.IsActor {
 						appendIfNotExists(registry.GetGoPkgRoot() + "actor_role")
@@ -94,6 +95,7 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 				"ListRBACReadRoles": func(obj types.Object) []string {
 					return listRBACReadRoles(obj)
 				},
+				"JoinQueryConditions": func(conditions []string) string { return strings.Join(conditions, " || ") },
 				"NestedReadPermissionRules": func(obj types.Object) []readProjectionRule {
 					return nestedReadProjectionRules(obj, registry, "", map[string]bool{})
 				},
@@ -241,6 +243,7 @@ type readProjectionRule struct {
 	Path       string
 	Roles      []string
 	ClearPaths []string
+	QueryConditions []string
 }
 
 // nestedReadProjectionRules walks embedded fields, never dereferencing model
@@ -261,6 +264,15 @@ func nestedReadProjectionRules(obj types.Object, registry types.Registry, prefix
 		embedded = embedded && !ref && class == types.RootFieldTypeObject
 		if roles := listFieldRBACReadRoles(field); len(roles) > 0 {
 			rule := readProjectionRule{Path: path, Roles: roles, ClearPaths: []string{path}}
+			queryPath := strings.ReplaceAll(prefix, "Fields.", ".")
+			for _, option := range getWhereClause(field, registry) {
+				parts := strings.Split(queryPath+option.FormatSearchOptionName(), ".")
+				var checks []string
+				for i := range parts {
+					checks = append(checks, "query."+strings.Join(parts[:i+1], ".")+" != nil")
+				}
+				rule.QueryConditions = append(rule.QueryConditions, "("+strings.Join(checks, " && ")+")")
+			}
 			if embedded {
 				rule.ClearPaths = append(rule.ClearPaths, embeddedProjectionPaths(child, registry, path+"Fields.", stack)...)
 			}
