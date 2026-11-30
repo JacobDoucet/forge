@@ -1,11 +1,47 @@
 package {{ GetPkgName }}
 
 import kotlinx.serialization.Serializable
+{{- if IsStringEnum .Enum }}
+import kotlinx.serialization.SerialName
+{{- else }}
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+{{- end }}
 
 {{ $enum := .Enum }}
+{{- if IsStringEnum $enum }}
 @Serializable
+{{- else }}
+@Serializable(with = {{ $enum.Name | UCC }}.Serializer::class)
+{{- end }}
 enum class {{ $enum.Name | UCC }}(val value: {{ GetEnumValueType $enum }}) {
 {{- range $enum.Values }}
+    {{- if IsStringEnum $enum }}
+    @SerialName({{ FmtEnumValue $enum . }})
+    {{- end }}
     {{ FmtEnumValueName $enum . }}({{ FmtEnumValue $enum . }}),
+{{- end }}
+{{- if not (IsStringEnum $enum) }}
+    ;
+
+    object Serializer : KSerializer<{{ $enum.Name | UCC }}> {
+        override val descriptor: SerialDescriptor =
+            PrimitiveSerialDescriptor("{{ GetPkgName }}.{{ $enum.Name | UCC }}", PrimitiveKind.{{ if IsLongEnum $enum }}LONG{{ else }}INT{{ end }})
+
+        override fun serialize(encoder: Encoder, value: {{ $enum.Name | UCC }}) {
+            encoder.encode{{ GetEnumValueType $enum }}(value.value)
+        }
+
+        override fun deserialize(decoder: Decoder): {{ $enum.Name | UCC }} {
+            val value = decoder.decode{{ GetEnumValueType $enum }}()
+            return values().firstOrNull { it.value == value }
+                ?: throw SerializationException("Unknown {{ $enum.Name | UCC }} value: $value")
+        }
+    }
 {{- end }}
 }
