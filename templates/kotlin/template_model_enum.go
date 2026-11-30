@@ -3,8 +3,8 @@ package model_template_kotlin
 import (
 	"bytes"
 	_ "embed"
-	"strings"
 	"strconv"
+	"strings"
 	"text/template"
 
 	"github.com/JacobDoucet/forge/templates"
@@ -39,7 +39,7 @@ func NewModelEnumKotlinGenerator(registry types.Registry) (templates.KotlinGenFu
 				return "Int"
 			},
 			"IsStringEnum": func(e types.Enum) bool { return e.Type == types.FieldTypeString },
-			"IsLongEnum": func(e types.Enum) bool { return e.Type == types.FieldTypeInt64 },
+			"IsLongEnum":   func(e types.Enum) bool { return e.Type == types.FieldTypeInt64 },
 			"FmtEnumValue": func(e types.Enum, v string) string {
 				return fmtKotlinEnumValue(e, v)
 			},
@@ -66,7 +66,14 @@ func fmtKotlinEnumValue(e types.Enum, v string) string {
 	}
 	if e.Type != types.FieldTypeString {
 		nameSplit := strings.Split(v, "=")
-		return strings.TrimSpace(nameSplit[len(nameSplit)-1])
+		value := strings.TrimSpace(nameSplit[len(nameSplit)-1])
+		if e.Type == types.FieldTypeInt64 {
+			if value == "-9223372036854775808" {
+				return "Long.MIN_VALUE"
+			}
+			return value + "L"
+		}
+		return value
 	}
 	return v
 }
