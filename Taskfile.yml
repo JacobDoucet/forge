@@ -67,6 +67,7 @@ tasks:
     cmds:
       - go mod tidy
       - go build ./generated/...
+      - go test ./compatibility/...
     deps:
       - example:build
 

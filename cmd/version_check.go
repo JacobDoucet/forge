@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -64,22 +65,18 @@ func normalizeVersion(version string) string {
 	return strings.TrimPrefix(version, "v")
 }
 
-// versionsCompatible checks if the current version is compatible with the required version.
-// It allows commits after a tag (e.g., v1.0.3-1-gff58aa8 is compatible with v1.0.3)
-// and versions with -dirty suffix during development.
+// Only actual git-describe build suffixes are compatible with the tag.
+// A semantic prerelease must never satisfy its corresponding stable pin.
+var describeSuffix = regexp.MustCompile(`^(?:-[1-9][0-9]*-g[0-9a-f]{7,40})?(?:-dirty)?$`)
+
 func versionsCompatible(current, required string) bool {
-	// Exact match
 	if current == required {
 		return true
 	}
-
-	// Allow if current version starts with required version followed by - (for git describe suffixes)
-	// e.g., "1.0.3-1-gff58aa8" matches "1.0.3", "1.0.3-dirty" matches "1.0.3"
-	if strings.HasPrefix(current, required+"-") {
-		return true
+	if !strings.HasPrefix(current, required+"-") {
+		return false
 	}
-
-	return false
+	return describeSuffix.MatchString(strings.TrimPrefix(current, required))
 }
 
 // promptYesNo reads a yes/no response from stdin

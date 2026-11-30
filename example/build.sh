@@ -19,6 +19,7 @@ echo "Verifying generated Go code compiles..."
 cd "$SCRIPT_DIR/apps/backend"
 go mod tidy
 go build ./generated/...
+go test ./compatibility/...
 
 echo "✓ Example build completed successfully!"
 echo ""

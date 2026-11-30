@@ -6,6 +6,13 @@ objects:
         required: true
       - name: description
         type: string
+      - name: restrictedNote
+        type: string
+        permissions:
+          read:
+            - rbac: Admin
+          write:
+            - rbac: Admin
       - name: status
         type: TaskStatus
         required: true
@@ -13,18 +20,44 @@ objects:
         type: TaskPriority
       - name: dueDate
         type: timestamp
+      - name: counter32
+        type: int32
+      - name: counter64
+        type: int64
       - name: tags
         type: List<string>
+      - name: requiredTags
+        type: List<string>
+        required: true
+      - name: reservation
+        type: TaskReservation
       - name: assigneeId
         type: string
       - name: comments
         type: List<TaskComment>
+      # Exercise structured CAS and original-value history append.
+      - name: latestComment
+        type: TaskComment
 
     collection:
       - type: mongo
         name: tasks
 
     indexes:
+      - name: creator_title
+        unique: true
+        fields:
+          - name: created.actorId
+          - name: created.actorType
+          - name: title
+      # Mixed nested/enum unique key: typed Go lookup only, no legacy HTTP route.
+      - name: creator_title_status
+        unique: true
+        fields:
+          - name: created.actorId
+          - name: created.actorType
+          - name: title
+          - name: status
       - name: status_idx
         fields:
           - name: status

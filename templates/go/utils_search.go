@@ -237,9 +237,7 @@ func (so *QueryOption) FormatToMongoQuery(obj types.Object) string {
 			if !ok {
 				continue
 			}	
-			for k, v := range partAsBsonM {
-				query["%s."+k] = v
-			}
+			and = append(and, prefixNestedQuery("%s.", partAsBsonM))
 		}`, objLCC, objUCC, objLCC, objLCC)
 	case SearchOperatorIsEmpty:
 		return `if *o.` + so.FormatSearchOptionName() + ` {

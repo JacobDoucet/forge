@@ -456,12 +456,18 @@ func ListIndexes(obj types.Object) []types.Index {
 	if !obj.HasCollection() {
 		return nil
 	}
-	return append([]types.Index{{
+	indexes := []types.Index{{
 		Name:   "id",
 		Fields: []types.IndexField{{Name: "id"}},
 		Unique: true,
-	}},
-		obj.Indexes...)
+	}}
+	// Nested unique lookups have a separate typed Go capability. The
+	// historical HTTP/Kotlin/TS route generator expects top-level fields.
+	for _, idx := range obj.Indexes {
+		if idx.Unique && idx.HasNestedFields() { continue }
+		indexes = append(indexes, idx)
+	}
+	return indexes
 }
 
 func ListAllIndexFields(obj types.Object) []types.IndexField {
