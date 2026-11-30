@@ -111,6 +111,25 @@ func ProjectReadPermissions(p Projection, actor permissions.Actor) Projection {
     return p
 }
 
+// ValidateReadQuery prevents predicates on fields the actor cannot read.
+func ValidateReadQuery(actor permissions.Actor, query WhereClause) error {
+    {{- $rules := NestedReadPermissionRules .Object }}
+    {{- if $rules }}
+    roleMap := actor.GetRoleMap()
+    if roleMap[enum_role.Super] {
+        return nil
+    }
+    {{- range $rules }}
+    {{- if .QueryConditions }}
+    if !({{ range $i, $role := .Roles }}{{ if $i }} || {{ end }}roleMap[enum_role.{{ $role | UCC }}]{{ end }}) && ({{ JoinQueryConditions .QueryConditions }}) {
+        return coded_error.NewUnauthorizedError("read query contains restricted field")
+    }
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    return nil
+}
+
 func ProjectWritePermissions(p Projection, actor permissions.Actor) Projection {
     {{- if HasRbacFieldWritePermissions .Object }}
     roleMap := actor.GetRoleMap()
@@ -250,6 +269,9 @@ func has{{ $field.Name | UCC }}WritePermission(actor permissions.Actor, roleMap 
 {{ end }}
 
 func ApplyActorReadPermissionsToWhereClause(actor permissions.Actor, query WhereClause) (WhereClause, error) {
+    if err := ValidateReadQuery(actor, query); err != nil {
+        return query, err
+    }
     {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Read }}
 }
 
