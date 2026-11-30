@@ -31,6 +31,16 @@ objects:
         required: true
       - name: reservation
         type: TaskReservation
+      # Exercise partial read permissions on embedded objects and lists.
+      - name: checkout
+        type: TaskCheckout
+      - name: checkoutHistory
+        type: List<TaskCheckout>
+      - name: privateCheckout
+        type: TaskCheckout
+        permissions:
+          read:
+            - rbac: Admin
       - name: assigneeId
         type: string
       - name: comments
