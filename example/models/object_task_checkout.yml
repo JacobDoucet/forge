@@ -1,0 +1,31 @@
+objects:
+  - name: TaskCheckout
+    fields:
+      - name: isCheckedOut
+        type: bool
+      - name: checkedOutAt
+        type: timestamp
+      - name: dueBackAt
+        type: timestamp
+      - name: borrower
+        type: TaskCheckoutBorrower
+
+  - name: TaskCheckoutBorrower
+    fields:
+      - name: reference
+        type: string
+      - name: firstName
+        type: string
+        permissions:
+          read:
+            - rbac: Admin
+      - name: lastName
+        type: string
+        permissions:
+          read:
+            - rbac: Admin
+      - name: email
+        type: string
+        permissions:
+          read:
+            - rbac: Admin

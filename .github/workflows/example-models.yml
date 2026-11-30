@@ -119,39 +119,10 @@ jobs:
           gradle-version: '8.12.1'
       - name: Generate Kotlin enum runtime fixtures
         run: |
-          FORGE_KOTLIN_ENUM_FIXTURES="$GITHUB_WORKSPACE/example/apps/kotlin/enum-tests/build/generated-enums" go test ./templates/kotlin -run '^TestExportEnumWireFixtures
-        uses: actions/upload-artifact@v4
-        with:
-          name: example-models
-          path: |
-            example/apps/backend/generated
-            example/apps/frontend/src/generated
-            example/apps/kotlin/generated
-          if-no-files-found: error
-
-  report:
-    needs: [resolve, verify]
-    if: ${{ always() && github.event_name == 'issue_comment' && needs.resolve.result == 'success' && needs.resolve.outputs.sha != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      statuses: write
-    steps:
-      - uses: actions/github-script@v7
-        env:
-          PR_HEAD_SHA: ${{ needs.resolve.outputs.sha }}
-          VERIFY_RESULT: ${{ needs.verify.result }}
-        with:
-          script: |
-            const ok = process.env.VERIFY_RESULT === 'success';
-            const runUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo, sha: process.env.PR_HEAD_SHA,
-              state: ok ? 'success' : 'failure', context: 'Example Models (on demand)',
-              description: ok ? 'Example models generated and Go packages compiled' : 'Example model verification failed',
-              target_url: runUrl
-            });
- -count=1
+          FORGE_KOTLIN_ENUM_FIXTURES="$GITHUB_WORKSPACE/example/apps/kotlin/enum-tests/build/generated-enums" go test ./templates/kotlin -run '^TestExportEnumWireFixtures$' -count=1
+      - name: Test generated nested read projections
+        working-directory: example/apps/backend
+        run: go test ./... -run '^TestNestedReadProjection$' -count=1
       - name: Compile and test Kotlin enum wire serialization
         working-directory: example/apps/kotlin/enum-tests
         run: gradle --no-daemon test
