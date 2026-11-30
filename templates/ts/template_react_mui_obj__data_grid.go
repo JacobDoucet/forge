@@ -25,6 +25,9 @@ func NewReactMUIObjDataGridApiTsGeneratorWithTier(registry types.Registry, muiTi
 			"GetMuiDataGridPackage": func() string {
 				return GetMuiDataGridPackage(muiTier)
 			},
+			"HasHTTPMethod": func(obj types.Object, method types.HttpMethod) bool {
+				return obj.HasHTTPMethod(method)
+			},
 			"GetObjModelFilename": GetTSModelFilename,
 			"GetObjApiFilename":   GetTSModelApiFilename,
 			"GetWhereClause": func(field types.Field) []QueryOption {
