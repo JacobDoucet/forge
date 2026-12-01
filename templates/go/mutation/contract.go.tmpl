@@ -69,6 +69,13 @@ type FieldSpec struct {
 	Array, Object, Writable, Required bool
 	// Protected prohibits writes to this path and every ancestor/descendant.
 	Protected bool
+	// Authority marks a protected field (or a descendant of one) that an
+	// explicitly opted-in authority request may write. It never relaxes
+	// Protected for ordinary requests.
+	Authority bool
+	// Revision marks the integer compare-and-set token of an authority model.
+	// It is only ever advanced by the executor, never assigned by a caller.
+	Revision bool
 	// TypeKey identifies the canonical schema type, including object/ref identity.
 	TypeKey string
 	// BSONType describes the scalar or array element's persisted type.
@@ -186,6 +193,15 @@ type Request struct {
 	ID string
 	Where *Predicate
 	Operations []Operation
+	// Authority switches the request to authority mode: only authority fields
+	// may be targeted and the document's revision must equal ExpectedRevision.
+	// The revision is advanced in the same atomic update.
+	Authority *Authority
+}
+
+// Authority is the compare-and-set precondition of an authority request.
+type Authority struct {
+	ExpectedRevision int64
 }
 func Where(p Predicate) *Predicate {return &p}
 
@@ -216,17 +232,38 @@ func (s Schema) resolve(model,name string) (FieldSpec,error) {
 	return f,nil
 }
 func (s Schema) Resolve(model,name string) (FieldSpec,error) {return s.resolve(model,name)}
+// AuthorityRevision returns the single revision token of an authority model.
+func (s Schema) AuthorityRevision(model string) (FieldSpec,error) {
+	var found []FieldSpec
+	for _,f:=range s {if f.Model==model && f.Revision {found=append(found,f)}}
+	if len(found)!=1 {return FieldSpec{},invalid("model has no unique authority revision")}
+	f:=found[0]
+	if !f.Numeric || f.Array || f.Object || f.Authority || strings.Contains(f.Path,".") || f.BSONType=="" || !f.Protected {
+		return FieldSpec{},invalid("invalid authority revision field")
+	}
+	return f,nil
+}
 func (s Schema) Validate(r Request) error {
 	if r.ID=="" || len(r.Operations)==0 || len(r.Operations)>64 {return invalid("ID and 1..64 operations required")}
+	auth:=r.Authority!=nil
+	if auth {
+		if r.Authority.ExpectedRevision<0 {return invalid("expected revision must not be negative")}
+		if _,err:=s.AuthorityRevision(r.Operations[0].model);err!=nil{return err}
+	}
 	budget:=512
 	if r.Where!=nil {if err:=s.validatePredicate(*r.Where,0,&budget);err!=nil{return err}}
 	seen:=map[string]bool{}
 	for _,o:=range r.Operations {
 		f,err:=s.resolve(o.model,o.field);if err!=nil{return err}
-		if !f.Writable || f.Protected {return invalid("immutable target: "+f.Name)}
+		if auth {
+			// Authority requests may only change opted-in authority fields; the
+			// revision is advanced by the executor and cannot be assigned.
+			if f.Revision {return invalid("revision is managed by the authority update: "+f.Name)}
+			if !f.Authority {return invalid("not an authority field: "+f.Name)}
+		} else if !f.Writable || f.Protected {return invalid("immutable target: "+f.Name)}
 		for path:=range seen {if overlaps(path,f.Path){return invalid("overlapping target: "+f.Name)}}
 		for _,other:=range s {
-			if other.Model==f.Model && other.Protected && overlaps(other.Path,f.Path){return invalid("protected path: "+f.Name)}
+			if other.Model==f.Model && other.Protected && !(auth && other.Authority) && overlaps(other.Path,f.Path){return invalid("protected path: "+f.Name)}
 		}
 		seen[f.Path]=true
 		switch o.kind {

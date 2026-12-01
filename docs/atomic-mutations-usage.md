@@ -32,6 +32,14 @@ This example assumes `taskfields` is an alias for the generated Task field packa
 
 New mutation clients require root read and write authorization and the corresponding field permissions. Existing update hooks are not automatically invoked by the new API; migrate them explicitly or acknowledge the difference when opting in. Do not route untrusted callers directly to low-level compiler/persistence packages. No automatic application-level retries, upserts, cross-document transactions or explicit Mongo session contexts are supported by this mutation API. Use MongoDB 5.0+ for the new expression-based capability; the integration suite runs on MongoDB 7. Legacy consumers do not need a data migration solely to opt out. New nested indexes require normal index deployment and validation against existing data. Nested unique lookups use primary/majority reads and exact binary comparisons, independent of collection collation.
 
+## Protected authority fields
+
+Actor roles, tenant references and similar protected fields cannot be changed by
+`Mutate`. A model may explicitly opt in with an `authority` block and then use
+the generated `MutateAuthority` compare-and-set API, which reuses the results
+described above (a stale revision is `NotMatched`). See
+[Authority field mutations](authority-mutations.md).
+
 ## Beta validation
 
 Run generator tests and fresh example generation, then independently regenerate the downstream application's existing schema and run its ordinary CI without handwritten changes. Separately test adoption of mutation operations and authorized recovery against real application workflows. The beta is not a claim that all downstream behavior is already validated. Pin the published beta explicitly; use a stable release only after these gates pass.

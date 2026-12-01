@@ -6,23 +6,30 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_priority"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_status"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_reservation"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"time"
 )
 
 type Model struct {
-	Id            string
-	AssigneeId    string
-	Comments      []task_comment.Model
-	Created       actor_trace.Model
-	Description   string
-	DueDate       time.Time
-	Priority      enum_task_priority.Value
-	Status        enum_task_status.Value
-	Tags          []string
-	Title         string
-	Updated       actor_trace.Model
-	UpdatedByUser actor_trace.Model
+	Id             string
+	AssigneeId     string
+	Comments       []task_comment.Model
+	Counter32      int32
+	Counter64      int64
+	Created        actor_trace.Model
+	Description    string
+	DueDate        time.Time
+	LatestComment  task_comment.Model
+	Priority       enum_task_priority.Value
+	RequiredTags   []string
+	Reservation    task_reservation.Model
+	RestrictedNote string
+	Status         enum_task_status.Value
+	Tags           []string
+	Title          string
+	Updated        actor_trace.Model
+	UpdatedByUser  actor_trace.Model
 }
 
 func (m *Model) ToMongoRecord(projection Projection) (MongoRecord, error) {
@@ -49,6 +56,14 @@ func (m *Model) ToMongoRecord(projection Projection) (MongoRecord, error) {
 		}
 		r.Comments = &elemcomments0
 	}
+	if projection.Counter32 {
+		elemcounter320 := m.Counter32
+		r.Counter32 = &elemcounter320
+	}
+	if projection.Counter64 {
+		elemcounter640 := m.Counter64
+		r.Counter64 = &elemcounter640
+	}
 	if projection.Created {
 		elemcreated0, err := m.Created.ToMongoRecord(projection.CreatedFields)
 		if err != nil {
@@ -64,9 +79,35 @@ func (m *Model) ToMongoRecord(projection Projection) (MongoRecord, error) {
 		elemdueDate0 := m.DueDate
 		r.DueDate = &elemdueDate0
 	}
+	if projection.LatestComment {
+		elemlatestComment0, err := m.LatestComment.ToMongoRecord(projection.LatestCommentFields)
+		if err != nil {
+			return r, err
+		}
+		r.LatestComment = &elemlatestComment0
+	}
 	if projection.Priority {
 		elempriority0 := m.Priority
 		r.Priority = &elempriority0
+	}
+	if projection.RequiredTags {
+		elemrequiredTags0 := make([]string, 0)
+		for _, mrequiredTags0 := range m.RequiredTags {
+			elemrequiredTags1 := mrequiredTags0
+			elemrequiredTags0 = append(elemrequiredTags0, elemrequiredTags1)
+		}
+		r.RequiredTags = &elemrequiredTags0
+	}
+	if projection.Reservation {
+		elemreservation0, err := m.Reservation.ToMongoRecord(projection.ReservationFields)
+		if err != nil {
+			return r, err
+		}
+		r.Reservation = &elemreservation0
+	}
+	if projection.RestrictedNote {
+		elemrestrictedNote0 := m.RestrictedNote
+		r.RestrictedNote = &elemrestrictedNote0
 	}
 	if projection.Status {
 		elemstatus0 := m.Status
@@ -122,6 +163,14 @@ func (m *Model) ToHTTPRecord(projection Projection) (HTTPRecord, error) {
 		}
 		r.Comments = &elemcomments0
 	}
+	if projection.Counter32 {
+		elemcounter320 := m.Counter32
+		r.Counter32 = &elemcounter320
+	}
+	if projection.Counter64 {
+		elemcounter640 := m.Counter64
+		r.Counter64 = &elemcounter640
+	}
 	if projection.Created {
 		elemcreated0, err := m.Created.ToHTTPRecord(projection.CreatedFields)
 		if err != nil {
@@ -137,9 +186,35 @@ func (m *Model) ToHTTPRecord(projection Projection) (HTTPRecord, error) {
 		elemdueDate0 := m.DueDate
 		r.DueDate = &elemdueDate0
 	}
+	if projection.LatestComment {
+		elemlatestComment0, err := m.LatestComment.ToHTTPRecord(projection.LatestCommentFields)
+		if err != nil {
+			return r, err
+		}
+		r.LatestComment = &elemlatestComment0
+	}
 	if projection.Priority {
 		elempriority0 := m.Priority
 		r.Priority = &elempriority0
+	}
+	if projection.RequiredTags {
+		elemrequiredTags0 := make([]string, 0)
+		for _, mrequiredTags0 := range m.RequiredTags {
+			elemrequiredTags1 := mrequiredTags0
+			elemrequiredTags0 = append(elemrequiredTags0, elemrequiredTags1)
+		}
+		r.RequiredTags = &elemrequiredTags0
+	}
+	if projection.Reservation {
+		elemreservation0, err := m.Reservation.ToHTTPRecord(projection.ReservationFields)
+		if err != nil {
+			return r, err
+		}
+		r.Reservation = &elemreservation0
+	}
+	if projection.RestrictedNote {
+		elemrestrictedNote0 := m.RestrictedNote
+		r.RestrictedNote = &elemrestrictedNote0
 	}
 	if projection.Status {
 		elemstatus0 := m.Status
@@ -199,6 +274,26 @@ type WhereClause struct {
 	// comments (List<TaskComment>) search options
 	Comments      *task_comment.WhereClause
 	CommentsEmpty *bool
+	// counter32 (int32) search options
+	Counter32Eq     *int32
+	Counter32Ne     *int32
+	Counter32Gt     *int32
+	Counter32Gte    *int32
+	Counter32Lt     *int32
+	Counter32Lte    *int32
+	Counter32In     *[]int32
+	Counter32Nin    *[]int32
+	Counter32Exists *bool
+	// counter64 (int64) search options
+	Counter64Eq     *int64
+	Counter64Ne     *int64
+	Counter64Gt     *int64
+	Counter64Gte    *int64
+	Counter64Lt     *int64
+	Counter64Lte    *int64
+	Counter64In     *[]int64
+	Counter64Nin    *[]int64
+	Counter64Exists *bool
 	// created (ActorTrace) search options
 	Created *actor_trace.WhereClause
 	// description (string) search options
@@ -223,6 +318,8 @@ type WhereClause struct {
 	DueDateIn     *[]time.Time
 	DueDateNin    *[]time.Time
 	DueDateExists *bool
+	// latestComment (TaskComment) search options
+	LatestComment *task_comment.WhereClause
 	// priority (TaskPriority) search options
 	PriorityEq     *enum_task_priority.Value
 	PriorityNe     *enum_task_priority.Value
@@ -233,6 +330,33 @@ type WhereClause struct {
 	PriorityIn     *[]enum_task_priority.Value
 	PriorityNin    *[]enum_task_priority.Value
 	PriorityExists *bool
+	// requiredTags (List<string>) search options
+	RequiredTagsEq     *string
+	RequiredTagsNe     *string
+	RequiredTagsGt     *string
+	RequiredTagsGte    *string
+	RequiredTagsLt     *string
+	RequiredTagsLte    *string
+	RequiredTagsIn     *[]string
+	RequiredTagsNin    *[]string
+	RequiredTagsExists *bool
+	RequiredTagsLike   *string
+	RequiredTagsNlike  *string
+	RequiredTagsEmpty  *bool
+	// reservation (TaskReservation) search options
+	Reservation *task_reservation.WhereClause
+	// restrictedNote (string) search options
+	RestrictedNoteEq     *string
+	RestrictedNoteNe     *string
+	RestrictedNoteGt     *string
+	RestrictedNoteGte    *string
+	RestrictedNoteLt     *string
+	RestrictedNoteLte    *string
+	RestrictedNoteIn     *[]string
+	RestrictedNoteNin    *[]string
+	RestrictedNoteExists *bool
+	RestrictedNoteLike   *string
+	RestrictedNoteNlike  *string
 	// status (TaskStatus) search options
 	StatusEq     *enum_task_status.Value
 	StatusNe     *enum_task_status.Value
@@ -382,6 +506,94 @@ func (o WhereClause) ToMongoWhereClause() (MongoWhereClause, error) {
 		elemcommentsEmpty0 := o.CommentsEmpty
 		to.CommentsEmpty = elemcommentsEmpty0
 	}
+	if o.Counter32Eq != nil {
+		elemcounter32Eq0 := o.Counter32Eq
+		to.Counter32Eq = elemcounter32Eq0
+	}
+	if o.Counter32Ne != nil {
+		elemcounter32Ne0 := o.Counter32Ne
+		to.Counter32Ne = elemcounter32Ne0
+	}
+	if o.Counter32Gt != nil {
+		elemcounter32Gt0 := o.Counter32Gt
+		to.Counter32Gt = elemcounter32Gt0
+	}
+	if o.Counter32Gte != nil {
+		elemcounter32Gte0 := o.Counter32Gte
+		to.Counter32Gte = elemcounter32Gte0
+	}
+	if o.Counter32Lt != nil {
+		elemcounter32Lt0 := o.Counter32Lt
+		to.Counter32Lt = elemcounter32Lt0
+	}
+	if o.Counter32Lte != nil {
+		elemcounter32Lte0 := o.Counter32Lte
+		to.Counter32Lte = elemcounter32Lte0
+	}
+	if o.Counter32In != nil {
+		elemcounter32In0 := make([]int32, 0)
+		for _, ocounter32In0 := range *o.Counter32In {
+			elemcounter32In1 := ocounter32In0
+			elemcounter32In0 = append(elemcounter32In0, elemcounter32In1)
+		}
+		to.Counter32In = &elemcounter32In0
+	}
+	if o.Counter32Nin != nil {
+		elemcounter32Nin0 := make([]int32, 0)
+		for _, ocounter32Nin0 := range *o.Counter32Nin {
+			elemcounter32Nin1 := ocounter32Nin0
+			elemcounter32Nin0 = append(elemcounter32Nin0, elemcounter32Nin1)
+		}
+		to.Counter32Nin = &elemcounter32Nin0
+	}
+	if o.Counter32Exists != nil {
+		elemcounter32Exists0 := o.Counter32Exists
+		to.Counter32Exists = elemcounter32Exists0
+	}
+	if o.Counter64Eq != nil {
+		elemcounter64Eq0 := o.Counter64Eq
+		to.Counter64Eq = elemcounter64Eq0
+	}
+	if o.Counter64Ne != nil {
+		elemcounter64Ne0 := o.Counter64Ne
+		to.Counter64Ne = elemcounter64Ne0
+	}
+	if o.Counter64Gt != nil {
+		elemcounter64Gt0 := o.Counter64Gt
+		to.Counter64Gt = elemcounter64Gt0
+	}
+	if o.Counter64Gte != nil {
+		elemcounter64Gte0 := o.Counter64Gte
+		to.Counter64Gte = elemcounter64Gte0
+	}
+	if o.Counter64Lt != nil {
+		elemcounter64Lt0 := o.Counter64Lt
+		to.Counter64Lt = elemcounter64Lt0
+	}
+	if o.Counter64Lte != nil {
+		elemcounter64Lte0 := o.Counter64Lte
+		to.Counter64Lte = elemcounter64Lte0
+	}
+	if o.Counter64In != nil {
+		elemcounter64In0 := make([]int64, 0)
+		for _, ocounter64In0 := range *o.Counter64In {
+			elemcounter64In1 := ocounter64In0
+			elemcounter64In0 = append(elemcounter64In0, elemcounter64In1)
+		}
+		to.Counter64In = &elemcounter64In0
+	}
+	if o.Counter64Nin != nil {
+		elemcounter64Nin0 := make([]int64, 0)
+		for _, ocounter64Nin0 := range *o.Counter64Nin {
+			elemcounter64Nin1 := ocounter64Nin0
+			elemcounter64Nin0 = append(elemcounter64Nin0, elemcounter64Nin1)
+		}
+		to.Counter64Nin = &elemcounter64Nin0
+	}
+	if o.Counter64Exists != nil {
+		elemcounter64Exists0 := o.Counter64Exists
+		to.Counter64Exists = elemcounter64Exists0
+	}
 	if o.Created != nil {
 		elemcreated0, err := o.Created.ToMongoWhereClause()
 		if err != nil {
@@ -485,6 +697,13 @@ func (o WhereClause) ToMongoWhereClause() (MongoWhereClause, error) {
 		elemdueDateExists0 := o.DueDateExists
 		to.DueDateExists = elemdueDateExists0
 	}
+	if o.LatestComment != nil {
+		elemlatestComment0, err := o.LatestComment.ToMongoWhereClause()
+		if err != nil {
+			return to, err
+		}
+		to.LatestComment = &elemlatestComment0
+	}
 	if o.PriorityEq != nil {
 		elempriorityEq0 := o.PriorityEq
 		to.PriorityEq = elempriorityEq0
@@ -528,6 +747,121 @@ func (o WhereClause) ToMongoWhereClause() (MongoWhereClause, error) {
 	if o.PriorityExists != nil {
 		elempriorityExists0 := o.PriorityExists
 		to.PriorityExists = elempriorityExists0
+	}
+	if o.RequiredTagsEq != nil {
+		elemrequiredTagsEq0 := o.RequiredTagsEq
+		to.RequiredTagsEq = elemrequiredTagsEq0
+	}
+	if o.RequiredTagsNe != nil {
+		elemrequiredTagsNe0 := o.RequiredTagsNe
+		to.RequiredTagsNe = elemrequiredTagsNe0
+	}
+	if o.RequiredTagsGt != nil {
+		elemrequiredTagsGt0 := o.RequiredTagsGt
+		to.RequiredTagsGt = elemrequiredTagsGt0
+	}
+	if o.RequiredTagsGte != nil {
+		elemrequiredTagsGte0 := o.RequiredTagsGte
+		to.RequiredTagsGte = elemrequiredTagsGte0
+	}
+	if o.RequiredTagsLt != nil {
+		elemrequiredTagsLt0 := o.RequiredTagsLt
+		to.RequiredTagsLt = elemrequiredTagsLt0
+	}
+	if o.RequiredTagsLte != nil {
+		elemrequiredTagsLte0 := o.RequiredTagsLte
+		to.RequiredTagsLte = elemrequiredTagsLte0
+	}
+	if o.RequiredTagsIn != nil {
+		elemrequiredTagsIn0 := make([]string, 0)
+		for _, orequiredTagsIn0 := range *o.RequiredTagsIn {
+			elemrequiredTagsIn1 := orequiredTagsIn0
+			elemrequiredTagsIn0 = append(elemrequiredTagsIn0, elemrequiredTagsIn1)
+		}
+		to.RequiredTagsIn = &elemrequiredTagsIn0
+	}
+	if o.RequiredTagsNin != nil {
+		elemrequiredTagsNin0 := make([]string, 0)
+		for _, orequiredTagsNin0 := range *o.RequiredTagsNin {
+			elemrequiredTagsNin1 := orequiredTagsNin0
+			elemrequiredTagsNin0 = append(elemrequiredTagsNin0, elemrequiredTagsNin1)
+		}
+		to.RequiredTagsNin = &elemrequiredTagsNin0
+	}
+	if o.RequiredTagsExists != nil {
+		elemrequiredTagsExists0 := o.RequiredTagsExists
+		to.RequiredTagsExists = elemrequiredTagsExists0
+	}
+	if o.RequiredTagsLike != nil {
+		elemrequiredTagsLike0 := o.RequiredTagsLike
+		to.RequiredTagsLike = elemrequiredTagsLike0
+	}
+	if o.RequiredTagsNlike != nil {
+		elemrequiredTagsNlike0 := o.RequiredTagsNlike
+		to.RequiredTagsNlike = elemrequiredTagsNlike0
+	}
+	if o.RequiredTagsEmpty != nil {
+		elemrequiredTagsEmpty0 := o.RequiredTagsEmpty
+		to.RequiredTagsEmpty = elemrequiredTagsEmpty0
+	}
+	if o.Reservation != nil {
+		elemreservation0, err := o.Reservation.ToMongoWhereClause()
+		if err != nil {
+			return to, err
+		}
+		to.Reservation = &elemreservation0
+	}
+	if o.RestrictedNoteEq != nil {
+		elemrestrictedNoteEq0 := o.RestrictedNoteEq
+		to.RestrictedNoteEq = elemrestrictedNoteEq0
+	}
+	if o.RestrictedNoteNe != nil {
+		elemrestrictedNoteNe0 := o.RestrictedNoteNe
+		to.RestrictedNoteNe = elemrestrictedNoteNe0
+	}
+	if o.RestrictedNoteGt != nil {
+		elemrestrictedNoteGt0 := o.RestrictedNoteGt
+		to.RestrictedNoteGt = elemrestrictedNoteGt0
+	}
+	if o.RestrictedNoteGte != nil {
+		elemrestrictedNoteGte0 := o.RestrictedNoteGte
+		to.RestrictedNoteGte = elemrestrictedNoteGte0
+	}
+	if o.RestrictedNoteLt != nil {
+		elemrestrictedNoteLt0 := o.RestrictedNoteLt
+		to.RestrictedNoteLt = elemrestrictedNoteLt0
+	}
+	if o.RestrictedNoteLte != nil {
+		elemrestrictedNoteLte0 := o.RestrictedNoteLte
+		to.RestrictedNoteLte = elemrestrictedNoteLte0
+	}
+	if o.RestrictedNoteIn != nil {
+		elemrestrictedNoteIn0 := make([]string, 0)
+		for _, orestrictedNoteIn0 := range *o.RestrictedNoteIn {
+			elemrestrictedNoteIn1 := orestrictedNoteIn0
+			elemrestrictedNoteIn0 = append(elemrestrictedNoteIn0, elemrestrictedNoteIn1)
+		}
+		to.RestrictedNoteIn = &elemrestrictedNoteIn0
+	}
+	if o.RestrictedNoteNin != nil {
+		elemrestrictedNoteNin0 := make([]string, 0)
+		for _, orestrictedNoteNin0 := range *o.RestrictedNoteNin {
+			elemrestrictedNoteNin1 := orestrictedNoteNin0
+			elemrestrictedNoteNin0 = append(elemrestrictedNoteNin0, elemrestrictedNoteNin1)
+		}
+		to.RestrictedNoteNin = &elemrestrictedNoteNin0
+	}
+	if o.RestrictedNoteExists != nil {
+		elemrestrictedNoteExists0 := o.RestrictedNoteExists
+		to.RestrictedNoteExists = elemrestrictedNoteExists0
+	}
+	if o.RestrictedNoteLike != nil {
+		elemrestrictedNoteLike0 := o.RestrictedNoteLike
+		to.RestrictedNoteLike = elemrestrictedNoteLike0
+	}
+	if o.RestrictedNoteNlike != nil {
+		elemrestrictedNoteNlike0 := o.RestrictedNoteNlike
+		to.RestrictedNoteNlike = elemrestrictedNoteNlike0
 	}
 	if o.StatusEq != nil {
 		elemstatusEq0 := o.StatusEq
@@ -699,17 +1033,23 @@ func (o WhereClause) ToMongoWhereClause() (MongoWhereClause, error) {
 }
 
 type SortParams struct {
-	AssigneeId int8
-	CreatedAt  int8
-	Status     int8
-	UpdatedAt  int8
+	AssigneeId       int8
+	CreatedActorId   int8
+	CreatedActorType int8
+	CreatedAt        int8
+	Status           int8
+	Title            int8
+	UpdatedAt        int8
 }
 
 func (s SortParams) ToMongoSortParams() MongoSortParams {
 	to := MongoSortParams{}
 	to.AssigneeId = s.AssigneeId
+	to.CreatedActorId = s.CreatedActorId
+	to.CreatedActorType = s.CreatedActorType
 	to.CreatedAt = s.CreatedAt
 	to.Status = s.Status
+	to.Title = s.Title
 	to.UpdatedAt = s.UpdatedAt
 	return to
 }

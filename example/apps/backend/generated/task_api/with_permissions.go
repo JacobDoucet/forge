@@ -143,6 +143,9 @@ func (c *clientWithPermissions) CanWrite(ctx context.Context, actor permissions.
 
 func ValidateBeforeCreate(ctx context.Context, actor permissions.Actor, obj task.Model, projection task.Projection) (task.Model, task.Projection, error) {
 	var errs []string
+	if !projection.RequiredTags {
+		errs = append(errs, "missing required field requiredTags")
+	}
 	if !projection.Status {
 		errs = append(errs, "missing required field status")
 	} else if valErr := enum_task_status.Validate(obj.Status); valErr != nil {
@@ -341,4 +344,21 @@ func (c *clientWithPermissions) PaginateAll(ctx context.Context, actor permissio
 	}()
 
 	return modelCh, errCh
+}
+
+func (c *clientWithPermissions) Aggregate(ctx context.Context, actor permissions.Actor, query task.WhereClause, options AggregateOptions) (AggregateResult, error) {
+	// Apply read permissions to the where clause
+	where, err := task.ApplyActorReadPermissionsToWhereClause(actor, query)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	result, err := c.client.Aggregate(ctx, WhereClause{
+		Task: where,
+	}, options)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	return result, nil
 }

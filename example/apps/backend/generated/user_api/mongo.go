@@ -23,18 +23,30 @@ func (m *mongoClient) Search(ctx context.Context, where WhereClause, options Que
 	if err != nil {
 		return QueryResult{}, err
 	}
+	mongoWhereClauseAccount, err := where.Account.ToMongoWhereClause()
+	if err != nil {
+		return QueryResult{}, err
+	}
+	mongoWhereClauseGroup, err := where.Group.ToMongoWhereClause()
+	if err != nil {
+		return QueryResult{}, err
+	}
 
 	searchResult, err := user_mongo.Search(
 		ctx,
 		m.db,
 		user_mongo.WhereClause{
-			User: mongoWhereClause,
+			User:    mongoWhereClause,
+			Account: mongoWhereClauseAccount,
+			Group:   mongoWhereClauseGroup,
 		},
 		user_mongo.LookupOptions{
-			Projection: projection.Projection,
-			Sort:       options.Sort.ToMongoSortParams(),
-			Limit:      options.Limit,
-			Skip:       options.Skip,
+			Projection:        projection.Projection,
+			Sort:              options.Sort.ToMongoSortParams(),
+			AccountProjection: projection.Account,
+			GroupProjection:   projection.Group,
+			Limit:             options.Limit,
+			Skip:              options.Skip,
 		},
 	)
 	if err != nil {
@@ -103,6 +115,20 @@ func FromMongoQueryResultData(r user_mongo.Model) (Model, error) {
 	m := Model{}
 	var err error
 	m.Model, err = r.ToModel()
+	if r.Account != nil {
+		val, toModelErr := r.Account.ToModel()
+		if toModelErr != nil {
+			err = errors.Join(err, toModelErr)
+		}
+		m.Account = &val
+	}
+	if r.Group != nil {
+		val, toModelErr := r.Group.ToModel()
+		if toModelErr != nil {
+			err = errors.Join(err, toModelErr)
+		}
+		m.Group = &val
+	}
 	return m, err
 }
 
@@ -117,4 +143,94 @@ func FromMongoQueryResultDataList(dbRecords []user_mongo.Model) ([]Model, error)
 		}
 	}
 	return ms, err
+}
+
+func (m *mongoClient) Aggregate(ctx context.Context, where WhereClause, options AggregateOptions) (AggregateResult, error) {
+	mongoWhereClause, err := where.User.ToMongoWhereClause()
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	// Convert API aggregate options to mongo aggregate options
+	mongoAggFields := make([]user_mongo.AggregateFieldSpec, len(options.Fields))
+	for i, f := range options.Fields {
+		mongoAggFields[i] = user_mongo.AggregateFieldSpec{
+			Field:  string(f.Field),
+			Method: user_mongo.AggregateMethod(f.Method),
+			Alias:  f.Alias,
+		}
+	}
+
+	// Convert group-by fields to strings
+	mongoGroupBy := make([]string, len(options.GroupBy))
+	for i, g := range options.GroupBy {
+		mongoGroupBy[i] = string(g)
+	}
+
+	mongoAggOptions := user_mongo.AggregateOptions{
+		Fields:            mongoAggFields,
+		GroupBy:           mongoGroupBy,
+		AccountProjection: options.AccountProjection,
+		GroupProjection:   options.GroupProjection,
+	}
+
+	result, err := user_mongo.Aggregate(
+		ctx,
+		m.db,
+		user_mongo.WhereClause{
+			User: mongoWhereClause,
+		},
+		mongoAggOptions,
+	)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	// Convert mongo result to API result
+	apiResults := make([]AggregateResultRow, len(result.Data))
+	for i, r := range result.Data {
+		row := AggregateResultRow{
+			// Copy metadata
+			GroupKeys:     r.GroupKeys,
+			AggregateKeys: r.AggregateKeys,
+		}
+		// Copy group-by fields (with type conversion for refs)
+		if r.AccountId != nil {
+			s := r.AccountId.Hex()
+			row.AccountId = &s
+		}
+		row.AuthorityRevision = r.AuthorityRevision
+		row.Email = r.Email
+		row.FirstName = r.FirstName
+		if r.GroupId != nil {
+			s := r.GroupId.Hex()
+			row.GroupId = &s
+		}
+		row.Language = r.Language
+		row.LastName = r.LastName
+		row.TenantId = r.TenantId
+		// Copy aggregate fields (only those not in group-by)
+		// Copy ref field Account
+		if r.Account != nil {
+			val, toModelErr := r.Account.ToModel()
+			if toModelErr != nil {
+				err = errors.Join(err, toModelErr)
+			}
+			row.Account = &val
+		}
+		// Copy ref field Group
+		if r.Group != nil {
+			val, toModelErr := r.Group.ToModel()
+			if toModelErr != nil {
+				err = errors.Join(err, toModelErr)
+			}
+			row.Group = &val
+		}
+		apiResults[i] = row
+	}
+
+	return AggregateResult{
+		Data:  apiResults,
+		Total: result.Total,
+	}, nil
 }

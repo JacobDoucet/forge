@@ -105,3 +105,13 @@ Mutations and typed nested unique lookups explicitly use MongoDB simple collatio
 ### Final review refinements (v1.2.0 beta)
 
 Required-array removal now has an atomic nonempty postcondition. Sparse projected replacement validates the encoded selected fields and required children of included objects, not omitted optional values. Authoritative nested lookups reject explicit sessions. Conflict/NotFound are reserved outcome constants; only NotMatched is emitted for combined no-match. A separately authorized diagnostic and authoritative ID lookup is tracked in https://github.com/JacobDoucet/forge/issues/18; the original #7 distinction is deliberately not claimed complete by this beta. See [usage and migration guide](atomic-mutations-usage.md) for the classification-style conditional update and recovery example.
+
+### Authority field mutations (Forge #43)
+
+Protected authority fields stay read-only by default. A model-level `authority`
+block opts selected fields into the same single-`UpdateOne` pipeline with a
+mandatory revision compare-and-set that is advanced in the same update. The
+authorization expression, revision guard and write evaluate on the same document
+version; self-targeting is excluded in the filter; field-level permissions and
+ABAC scope still apply and scoped authority writers are rejected. See
+[Authority field mutations](authority-mutations.md).

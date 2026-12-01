@@ -25,6 +25,7 @@ type Actor interface {
 	GetActorRoles() []actor_role.Model
 	GetRoleMap() RoleMap
 	GetActorId() string
+	GetTenantId() string
 }
 
 type HTTPActor struct {
@@ -42,7 +43,8 @@ func NewHTTPActor(actor Actor) HTTPActor {
 
 	for _, role := range roles {
 		httpRole, _ := role.ToHTTPRecord(actor_role.Projection{
-			Role: true,
+			Role:     true,
+			TenantId: role.TenantId != "",
 		})
 		httpRoles = append(httpRoles, httpRole)
 	}
@@ -67,8 +69,9 @@ func Trace(a Actor) actor_trace.Model {
 }
 
 type ActorRole struct {
-	Role    enum_role.Value `json:"role" bson:"role"`
-	ActorId *string         `json:"actorId" bson:"actorId"`
+	Role     enum_role.Value `json:"role" bson:"role"`
+	ActorId  *string         `json:"actorId" bson:"actorId"`
+	TenantId *string         `json:"tenantId" bson:"tenantId"`
 }
 
 type RoleMap map[enum_role.Value]bool
@@ -89,6 +92,12 @@ func ValidateActorRole(ar actor_role.Model) error {
 		return nil
 	case enum_role.Super:
 		return nil
+	case enum_role.TenantMember:
+		var err error
+		if ar.TenantId == "" {
+			err = errors.Join(err, errors.New("TenantId is required for role TenantMember"))
+		}
+		return err
 	case enum_role.User:
 		return nil
 	}
@@ -110,6 +119,13 @@ func NewRoleGuest() ActorRole {
 func NewRoleSuper() ActorRole {
 	return ActorRole{
 		Role: enum_role.Super,
+	}
+}
+
+func NewRoleTenantMember(tenantId string) ActorRole {
+	return ActorRole{
+		Role:     enum_role.TenantMember,
+		TenantId: &tenantId,
 	}
 }
 

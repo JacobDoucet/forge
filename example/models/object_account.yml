@@ -1,0 +1,30 @@
+objects:
+  - name: Account
+    fields:
+      - name: name
+        type: string
+        required: true
+    collection:
+      - type: mongo
+        name: accounts
+    permissions:
+      read:
+        - rbac: Admin
+        - rbac: User
+      write:
+        - rbac: Admin
+
+  - name: Group
+    fields:
+      - name: name
+        type: string
+        required: true
+    collection:
+      - type: mongo
+        name: groups
+    permissions:
+      read:
+        - rbac: Admin
+        - rbac: User
+      write:
+        - rbac: Admin

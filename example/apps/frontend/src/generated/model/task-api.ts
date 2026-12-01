@@ -3,6 +3,7 @@
 import { Task, TaskProjection } from './task-model';
 import { ActorTraceSearchQuery } from './actor-trace-api';
 import { TaskCommentSearchQuery } from './task-comment-api';
+import { TaskReservationSearchQuery } from './task-reservation-api';
 import { TaskPriority } from './task-priority-enum';
 import { TaskStatus } from './task-status-enum';
 
@@ -38,6 +39,26 @@ export type TaskSearchQuery = {
     // comments (List<TaskComment>) search options
     comments?: TaskCommentSearchQuery;
     commentsEmpty?: boolean;
+    // counter32 (int32) search options
+    counter32Eq?: number;
+    counter32Ne?: number;
+    counter32Gt?: number;
+    counter32Gte?: number;
+    counter32Lt?: number;
+    counter32Lte?: number;
+    counter32In?: number[];
+    counter32Nin?: number[];
+    counter32Exists?: boolean;
+    // counter64 (int64) search options
+    counter64Eq?: number;
+    counter64Ne?: number;
+    counter64Gt?: number;
+    counter64Gte?: number;
+    counter64Lt?: number;
+    counter64Lte?: number;
+    counter64In?: number[];
+    counter64Nin?: number[];
+    counter64Exists?: boolean;
     // created (ActorTrace) search options
     created?: ActorTraceSearchQuery;
     // description (string) search options
@@ -62,6 +83,8 @@ export type TaskSearchQuery = {
     dueDateIn?: string[];
     dueDateNin?: string[];
     dueDateExists?: boolean;
+    // latestComment (TaskComment) search options
+    latestComment?: TaskCommentSearchQuery;
     // priority (TaskPriority) search options
     priorityEq?: TaskPriority;
     priorityNe?: TaskPriority;
@@ -72,6 +95,33 @@ export type TaskSearchQuery = {
     priorityIn?: TaskPriority[];
     priorityNin?: TaskPriority[];
     priorityExists?: boolean;
+    // requiredTags (List<string>) search options
+    requiredTagsEq?: string;
+    requiredTagsNe?: string;
+    requiredTagsGt?: string;
+    requiredTagsGte?: string;
+    requiredTagsLt?: string;
+    requiredTagsLte?: string;
+    requiredTagsIn?: string[];
+    requiredTagsNin?: string[];
+    requiredTagsExists?: boolean;
+    requiredTagsLike?: string;
+    requiredTagsNlike?: string;
+    requiredTagsEmpty?: boolean;
+    // reservation (TaskReservation) search options
+    reservation?: TaskReservationSearchQuery;
+    // restrictedNote (string) search options
+    restrictedNoteEq?: string;
+    restrictedNoteNe?: string;
+    restrictedNoteGt?: string;
+    restrictedNoteGte?: string;
+    restrictedNoteLt?: string;
+    restrictedNoteLte?: string;
+    restrictedNoteIn?: string[];
+    restrictedNoteNin?: string[];
+    restrictedNoteExists?: boolean;
+    restrictedNoteLike?: string;
+    restrictedNoteNlike?: string;
     // status (TaskStatus) search options
     statusEq?: TaskStatus;
     statusNe?: TaskStatus;

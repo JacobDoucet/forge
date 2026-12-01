@@ -34,7 +34,15 @@ type MutationHooks struct {
 	// AcknowledgeLegacyUpdateHooks explicitly opts out of invoking legacy
 	// update hooks during mutations. Port their invariants to mutation hooks
 	// or to atomic guards before setting this flag.
-	AcknowledgeLegacyUpdateHooks bool
+	AcknowledgeLegacyUpdateHooks bool`)
+	if o.HasAuthority(){
+		b.WriteString(`
+	// AfterAuthority runs after an authority mutation attempt, outside the
+	// database write. Use it to invalidate sessions or caches; it cannot
+	// change the outcome and is not exactly-once.
+	AfterAuthority func(context.Context,permissions.Actor,AuthorityMutationRequest,mutation.Result,error)error`)
+	}
+	b.WriteString(`
 }
 
 func AsMutationClient(client Client)(MutationClient,error){
@@ -82,13 +90,7 @@ func (c *mongoMutationClient) Mutate(ctx context.Context,actor permissions.Actor
 	}
 	authorization,err:=mongocompiler.Authorize(schema,policy,identity,r.Lower());if err!=nil{return rejected,err}
 	plan,err:=mongocompiler.Compile(schema,r.Lower());if err!=nil{return rejected,err}
-	trace:=actor_trace.Model{ActorId:identity.ID,ActorType:identity.Type,ActorName:identity.Name,At:time.Now().UTC().Truncate(time.Millisecond)}
-	record,err:=trace.ToMongoRecord(actor_trace.NewProjection(true));if err!=nil{return rejected,err}
-	specific:=""
-	switch identity.Type{`)
-	for _,a:=range registry.ListActors(){fmt.Fprintf(&b,"case string(permissions.ActorType%s): specific=%q\n",utils.UCC(a.Name),"updatedBy"+utils.UCC(a.Name))}
-	b.WriteString(`}
-	plan,err=mongocompiler.WithAudit(plan,record,specific);if err!=nil{return rejected,err}
+	plan,err=auditPlan(plan,identity);if err!=nil{return rejected,err}
 	result,err:=mongocompiler.Execute(ctx,c.db.Collection(modelmongo.CollectionName),plan,authorization)
 	if c.mutationHooks.After!=nil && result.Outcome!=mutation.OutcomeRejected{
 		if hookErr:=c.mutationHooks.After(ctx,actor,r,result,err);hookErr!=nil{
@@ -98,6 +100,61 @@ func (c *mongoMutationClient) Mutate(ctx context.Context,actor permissions.Actor
 	}
 	return result,err
 }
+
+func auditPlan(plan mongocompiler.Plan,identity mongocompiler.Identity)(mongocompiler.Plan,error){
+	trace:=actor_trace.Model{ActorId:identity.ID,ActorType:identity.Type,ActorName:identity.Name,At:time.Now().UTC().Truncate(time.Millisecond)}
+	record,err:=trace.ToMongoRecord(actor_trace.NewProjection(true));if err!=nil{return mongocompiler.Plan{},err}
+	specific:=""
+	switch identity.Type{`)
+	for _,a:=range registry.ListActors(){fmt.Fprintf(&b,"case string(permissions.ActorType%s): specific=%q\n",utils.UCC(a.Name),"updatedBy"+utils.UCC(a.Name))}
+	b.WriteString(`}
+	return mongocompiler.WithAudit(plan,record,specific)
+}
 `)
+	if o.HasAuthority(){
+		b.WriteString(`
+type AuthorityMutationRequest = mutation.AuthorityRequest[model.Model]
+type AuthorityMutationOperation = mutation.Operation[mutation.Authority[model.Model]]
+
+// AuthorityMutationClient is available only for models that opt in with an
+// authority block. MutateAuthority atomically applies privileged changes to
+// authority fields while advancing the revision. A stale or competing revision
+// yields OutcomeNotMatched, and unauthorized actors yield ErrUnauthorized
+// before anything is written.
+type AuthorityMutationClient interface {
+	MutationClient
+	MutateAuthority(context.Context,permissions.Actor,AuthorityMutationRequest)(mutation.Result,error)
+}
+
+func AsAuthorityMutationClient(client Client)(AuthorityMutationClient,error){
+	if capable,ok:=client.(AuthorityMutationClient);ok && capable!=nil{
+		v:=reflect.ValueOf(capable)
+		if v.Kind()!=reflect.Ptr||!v.IsNil(){return capable,nil}
+	}
+	return nil,mutation.ErrUnsupported
+}
+
+var _ AuthorityMutationClient=(*mongoMutationClient)(nil)
+
+func (c *mongoMutationClient) MutateAuthority(ctx context.Context,actor permissions.Actor,r AuthorityMutationRequest)(mutation.Result,error){
+	rejected:=mutation.Result{Outcome:mutation.OutcomeRejected}
+	if ctx==nil{return rejected,mutation.ErrInvalid}
+	if err:=ctx.Err();err!=nil{return rejected,err}
+	identity,err:=fields.Identity(actor);if err!=nil{return rejected,err}
+	lowered:=r.Lower()
+	authorization,err:=mongocompiler.Authorize(fields.Schema(),fields.Policy(),identity,lowered);if err!=nil{return rejected,err}
+	plan,err:=mongocompiler.Compile(fields.Schema(),lowered);if err!=nil{return rejected,err}
+	plan,err=auditPlan(plan,identity);if err!=nil{return rejected,err}
+	result,err:=mongocompiler.Execute(ctx,c.db.Collection(modelmongo.CollectionName),plan,authorization)
+	if c.mutationHooks.AfterAuthority!=nil && result.Outcome!=mutation.OutcomeRejected{
+		if hookErr:=c.mutationHooks.AfterAuthority(ctx,actor,r,result,err);hookErr!=nil{
+			if result.CountsKnown{return result,errors.Join(err,&mutation.PostCommitError{Err:hookErr})}
+			return result,errors.Join(err,hookErr)
+		}
+	}
+	return result,err
+}
+`)
+	}
 	return format.Source(b.Bytes())
 }

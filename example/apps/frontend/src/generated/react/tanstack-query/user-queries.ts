@@ -11,6 +11,7 @@ import {
     selectUserById, SelectUserByIdParams,
     selectUserByEmailIdx, SelectUserByEmailIdxParams,
     createUser, updateUser, deleteUser,
+    aggregateUsers, AggregateUserParams, UserAggregateResponse,
 } from '../../api/user-endpoints';
 import { ApiError } from '../../api/errors';
 
@@ -141,5 +142,44 @@ export function useDeleteUser(options: UserMutationOptions = {}) {
             await options.onAfterCommit();
         }
         return res;
+    });
+}
+
+type UseAggregateUsersProps = Omit<AggregateUserParams, 'baseUrl'> & {
+    queryName?: string;
+    queryKey?: any[];
+}
+
+type UserAggregateQueryOptions = Omit<UseQueryOptions<
+    UserAggregateResponse,
+    ApiError,
+    UserAggregateResponse,
+    any[]
+>, 'initialData'>;
+
+export function useAggregateUsers(
+    { queryKey, queryName, ...params }: UseAggregateUsersProps,
+    queryOptions?: UserAggregateQueryOptions,
+) {
+    const baseUrl = useApiBaseUrl();
+
+    const memoizedQueryKey = useMemo(() => {
+        if (queryKey) {
+            return queryKey;
+        }
+        const queryKeys = Object.keys(params.query);
+        queryKeys.sort();
+        const searchKey = queryKeys.map((key) =>
+            `${key}=${JSON.stringify(params.query[key as keyof AggregateUserParams['query']])}`
+        );
+        const fieldKeys = params.fields.map((f) => `${f.field}_${f.method}`);
+        const groupByKeys = params.groupBy.join(',');
+        return ['aggregateUsers', queryName, ...searchKey, ...fieldKeys, groupByKeys];
+    }, [queryName, queryKey, params.query, params.fields, params.groupBy]);
+
+    return useQuery({
+        ...queryOptions,
+        queryKey: memoizedQueryKey,
+        queryFn: () => aggregateUsers({ baseUrl, ...params }),
     });
 }

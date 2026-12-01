@@ -33,11 +33,18 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
 	}
 
 	sortStage := bson.D{}
+	nestedSort := false
 
+	if lookupOptions.Sort.CreatedAt != 0 {
+		nestedSort = true
+	}
 	if lookupOptions.Sort.CreatedAt > 0 {
 		sortStage = append(sortStage, bson.E{Key: "created.at", Value: 1})
 	} else if lookupOptions.Sort.CreatedAt < 0 {
 		sortStage = append(sortStage, bson.E{Key: "created.at", Value: -1})
+	}
+	if lookupOptions.Sort.UpdatedAt != 0 {
+		nestedSort = true
 	}
 	if lookupOptions.Sort.UpdatedAt > 0 {
 		sortStage = append(sortStage, bson.E{Key: "updated.at", Value: 1})
@@ -49,12 +56,15 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
 		{
 			{Key: "$match", Value: whereProject},
 		},
-		{
-			{Key: "$project", Value: lookupOptions.Projection.ToBson()},
-		},
 	}
 
-	if len(sortStage) > 0 {
+	// Nested sort keys must remain available even when not projected.
+	if nestedSort {
+		dataPipeline = append(dataPipeline, bson.D{{Key: "$sort", Value: sortStage}})
+	}
+	dataPipeline = append(dataPipeline, bson.D{{Key: "$project", Value: lookupOptions.Projection.ToBson()}})
+
+	if len(sortStage) > 0 && !nestedSort {
 		dataPipeline = append(dataPipeline, bson.D{
 			{Key: "$sort", Value: sortStage},
 		})

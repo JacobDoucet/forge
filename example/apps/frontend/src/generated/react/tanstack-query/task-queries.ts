@@ -10,6 +10,7 @@ import {
     searchTasks, SearchTasksParams,
     selectTaskById, SelectTaskByIdParams,
     createTask, updateTask, deleteTask,
+    aggregateTasks, AggregateTaskParams, TaskAggregateResponse,
 } from '../../api/task-endpoints';
 import { ApiError } from '../../api/errors';
 
@@ -112,5 +113,44 @@ export function useDeleteTask(options: TaskMutationOptions = {}) {
             await options.onAfterCommit();
         }
         return res;
+    });
+}
+
+type UseAggregateTasksProps = Omit<AggregateTaskParams, 'baseUrl'> & {
+    queryName?: string;
+    queryKey?: any[];
+}
+
+type TaskAggregateQueryOptions = Omit<UseQueryOptions<
+    TaskAggregateResponse,
+    ApiError,
+    TaskAggregateResponse,
+    any[]
+>, 'initialData'>;
+
+export function useAggregateTasks(
+    { queryKey, queryName, ...params }: UseAggregateTasksProps,
+    queryOptions?: TaskAggregateQueryOptions,
+) {
+    const baseUrl = useApiBaseUrl();
+
+    const memoizedQueryKey = useMemo(() => {
+        if (queryKey) {
+            return queryKey;
+        }
+        const queryKeys = Object.keys(params.query);
+        queryKeys.sort();
+        const searchKey = queryKeys.map((key) =>
+            `${key}=${JSON.stringify(params.query[key as keyof AggregateTaskParams['query']])}`
+        );
+        const fieldKeys = params.fields.map((f) => `${f.field}_${f.method}`);
+        const groupByKeys = params.groupBy.join(',');
+        return ['aggregateTasks', queryName, ...searchKey, ...fieldKeys, groupByKeys];
+    }, [queryName, queryKey, params.query, params.fields, params.groupBy]);
+
+    return useQuery({
+        ...queryOptions,
+        queryKey: memoizedQueryKey,
+        queryFn: () => aggregateTasks({ baseUrl, ...params }),
     });
 }

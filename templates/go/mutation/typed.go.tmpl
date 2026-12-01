@@ -38,6 +38,27 @@ func (r Request[M]) Lower() core.Request {
  if r.Where!=nil{p:=r.Where.raw;out.Where=&p}
  return out
 }
+// Authority is a phantom model marker for opted-in authority fields. Operations
+// built from authority descriptors have type Operation[Authority[M]], so they
+// can only be placed in an AuthorityRequest[M] and never in a plain Request[M].
+type Authority[M any] struct{}
+
+// AuthorityRequest is a conditional, atomic update of authority fields. The
+// document revision must equal ExpectedRevision and is advanced by the same
+// single-document write. Where may add further conditions on the original
+// document using read descriptors.
+type AuthorityRequest[M any] struct {
+ ID string
+ ExpectedRevision int64
+ Where *Predicate[M]
+ Operations []Operation[Authority[M]]
+}
+func (r AuthorityRequest[M]) Lower() core.Request {
+ out:=core.Request{ID:r.ID,Operations:make([]core.Operation,len(r.Operations)),Authority:&core.Authority{ExpectedRevision:r.ExpectedRevision}}
+ for i,o:=range r.Operations{out.Operations[i]=o.raw}
+ if r.Where!=nil{p:=r.Where.raw;out.Where=&p}
+ return out
+}
 func (o Operation[M]) Kind() core.Kind {return o.raw.Kind()}
 func New[M any](ops ...Operation[M]) []Operation[M]{return append([]Operation[M](nil),ops...)}
 func Where[M any](p Predicate[M])*Predicate[M]{return &p}

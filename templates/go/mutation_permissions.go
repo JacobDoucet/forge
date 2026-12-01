@@ -73,7 +73,11 @@ func mutationPolicyFields(o types.Object,registry types.Registry,prefix string,r
 		name:=mutationJoin(prefix,f.Name)
 		r:=mutationMergeGroups(read,mutationRoleGroups(f.Permissions.Read))
 		w:=mutationMergeGroups(write,mutationRoleGroups(f.Permissions.Write))
-		p:=protected||mutationProtected(o,f)
+		// Opted-in root authority fields are protected in the schema so ordinary
+		// requests reject them; the policy lifts that protection (only) so an
+		// authority request can pass field-level checks.
+		lift:=prefix==""&&o.IsAuthorityField(f.Name)
+		p:=protected||(mutationProtected(o,f)&&!lift)
 		field:=mutationPolicyField{name:name,read:r,write:w,protected:p}
 		if embedded,ok:=mutationEmbedded(f,registry);ok{
 			dr,dw,dp:=mutationDescendantPolicy(embedded,registry,map[string]bool{})
@@ -119,7 +123,16 @@ func genMutationPermissions(o types.Object,registry types.Registry)([]byte,error
 	for _,f:=range mutationPolicyFields(o,registry,"",nil,nil,false,map[string]bool{}){
 		fmt.Fprintf(&b,"%q:{Read:%s,Write:%s,Protected:%t},\n",f.name,mutationGroupLiteral(f.read),mutationGroupLiteral(f.write),f.protected)
 	}
-	fmt.Fprintln(&b,"}}}")
+	fmt.Fprint(&b,"}")
+	if o.HasAuthority(){
+		actorType,actorField:="",""
+		if o.IsActor{actorType=fmt.Sprintf("string(permissions.ActorType%s)",utils.UCC(o.Name));actorField=o.Actor.Id}
+		fmt.Fprint(&b,",Authority:&mongocompiler.AuthorityPolicy{Roles:[]string{")
+		for _,role:=range o.AuthorityWriteRoles(){fmt.Fprintf(&b,"%q,",role)}
+		if actorType==""{actorType=`""`}
+		fmt.Fprintf(&b,"},ActorType:%s,ActorField:%q}",actorType,actorField)
+	}
+	fmt.Fprintln(&b,"}}")
 	fmt.Fprintln(&b,`func Identity(actor permissions.Actor)(mongocompiler.Identity,error){
 	if actor==nil{return mongocompiler.Identity{},mutation.ErrUnauthorized}
 	value:=reflect.ValueOf(actor)

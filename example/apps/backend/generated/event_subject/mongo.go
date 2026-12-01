@@ -70,104 +70,167 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 	if o.SubjectIdEq != nil {
 		query := bson.M{}
 		query["subjectId"] = o.SubjectIdEq
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdNe != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$ne": o.SubjectIdNe}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdGt != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$gt": o.SubjectIdGt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdGte != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$gte": o.SubjectIdGte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdLt != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$lt": o.SubjectIdLt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdLte != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$lte": o.SubjectIdLte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdIn != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$in": o.SubjectIdIn}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdNin != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$nin": o.SubjectIdNin}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdExists != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$exists": *o.SubjectIdExists}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdLike != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$regex": o.SubjectIdLike, "$options": "i"}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectIdNlike != nil {
 		query := bson.M{}
 		query["subjectId"] = bson.M{"$not": bson.M{"$regex": o.SubjectIdNlike, "$options": "i"}}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeEq != nil {
 		query := bson.M{}
 		query["subjectType"] = o.SubjectTypeEq
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeNe != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$ne": o.SubjectTypeNe}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeGt != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$gt": o.SubjectTypeGt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeGte != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$gte": o.SubjectTypeGte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeLt != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$lt": o.SubjectTypeLt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeLte != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$lte": o.SubjectTypeLte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeIn != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$in": o.SubjectTypeIn}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeNin != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$nin": o.SubjectTypeNin}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectTypeExists != nil {
 		query := bson.M{}
 		query["subjectType"] = bson.M{"$exists": *o.SubjectTypeExists}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	return and, nil
+}
+
+// prefixNestedQuery preserves independent predicates on the same leaf and
+// recursively prefixes logical clauses, never the operators themselves.
+func prefixNestedQuery(prefix string, query bson.M) bson.M {
+	result := bson.M{}
+	for key, value := range query {
+		switch key {
+		case "$and", "$or", "$nor":
+			if clauses, ok := value.(bson.A); ok {
+				next := bson.A{}
+				for _, clause := range clauses {
+					if item, ok := clause.(bson.M); ok {
+						next = append(next, prefixNestedQuery(prefix, item))
+					}
+				}
+				result[key] = next
+			}
+		default:
+			result[prefix+key] = value
+		}
+	}
+	return result
 }
 
 type MongoSortParams struct {

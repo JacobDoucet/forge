@@ -12,6 +12,7 @@ This guide covers the complete YAML specification format for defining your data 
 - [Indexes](#indexes)
 - [HTTP Endpoints](#http-endpoints)
 - [Permissions System](#permissions-system)
+- [Authority Fields](#authority-fields)
 - [Field Validation](#field-validation)
 - [Actors and Authentication](#actors-and-authentication)
 - [Enums](#enums)
@@ -610,6 +611,23 @@ permissions:
 - HTTP middleware for automatic enforcement
 - Client-side permission utilities in TypeScript
 - React hooks for conditional rendering
+
+## Authority Fields
+
+Protected authority fields (actor roles, ABAC tenant references, capability
+lists) are read-only in the typed mutation API by default. An object may opt in
+to conditional, compare-and-set updates of selected fields:
+
+```yaml
+authority:
+  write:
+    - rbac: Admin # plain rbac roles only (no abac)
+  revision: authorityRevision # int/int32/int64 CAS token
+  fields: [actorRoles, tenantId, accountId]
+```
+
+See [Authority field mutations](authority-mutations.md) for the generated API,
+security invariants and limitations.
 
 ## Field Validation
 

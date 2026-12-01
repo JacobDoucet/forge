@@ -41,6 +41,14 @@ func Update(ctx context.Context, db *mongo.Database, m user.MongoRecord, where u
 	}
 	m.Id = nil
 
+	if where.TenantIdIn != nil {
+		in := bson.M{"$in": []string{}}
+		for _, v := range *where.TenantIdIn {
+			in["$in"] = append(in["$in"].([]string), v)
+		}
+		filter["tenantId"] = in
+	}
+
 	coll := db.Collection(CollectionName)
 	_, err = coll.UpdateOne(ctx, filter, bson.M{"$set": m})
 	return err

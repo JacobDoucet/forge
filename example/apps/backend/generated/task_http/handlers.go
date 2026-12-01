@@ -462,6 +462,24 @@ func resolveSearchRequest(r *http.Request) (SearchRequest, error) {
 					searchRequest.Query.AssigneeIdIn = utils.StringSliceToStringSlicePtr(values)
 					continue
 				}
+			case "counter32":
+				if len(values) == 1 {
+					searchRequest.Query.Counter32Eq = utils.StringSliceToInt32Ptr(values)
+					continue
+				}
+				if len(values) > 1 {
+					searchRequest.Query.Counter32In = utils.StringSliceToInt32SlicePtr(values)
+					continue
+				}
+			case "counter64":
+				if len(values) == 1 {
+					searchRequest.Query.Counter64Eq = utils.StringSliceToInt64Ptr(values)
+					continue
+				}
+				if len(values) > 1 {
+					searchRequest.Query.Counter64In = utils.StringSliceToInt64SlicePtr(values)
+					continue
+				}
 			case "description":
 				if len(values) == 1 {
 					searchRequest.Query.DescriptionEq = utils.StringSliceToStringPtr(values)
@@ -480,6 +498,15 @@ func resolveSearchRequest(r *http.Request) (SearchRequest, error) {
 					searchRequest.Query.DueDateIn = utils.StringSliceToTimestampSlicePtr(values)
 					continue
 				}
+			case "restrictedNote":
+				if len(values) == 1 {
+					searchRequest.Query.RestrictedNoteEq = utils.StringSliceToStringPtr(values)
+					continue
+				}
+				if len(values) > 1 {
+					searchRequest.Query.RestrictedNoteIn = utils.StringSliceToStringSlicePtr(values)
+					continue
+				}
 			case "title":
 				if len(values) == 1 {
 					searchRequest.Query.TitleEq = utils.StringSliceToStringPtr(values)
@@ -495,4 +522,139 @@ func resolveSearchRequest(r *http.Request) (SearchRequest, error) {
 	default:
 		return SearchRequest{}, coded_error.NewMethodNotAllowedError(r.Method)
 	}
+}
+
+// HTTPAggregateFieldSpec is the JSON representation of an aggregate field spec
+type HTTPAggregateFieldSpec struct {
+	Field  string `json:"field"`
+	Method string `json:"method"`
+	Alias  string `json:"alias,omitempty"`
+}
+
+type AggregateRequest struct {
+	Query   task.HTTPWhereClause     `json:"query"`
+	Fields  []HTTPAggregateFieldSpec `json:"fields"`
+	GroupBy []string                 `json:"groupBy"`
+}
+
+// AggregateResultRowHTTP is the HTTP response type for a single aggregate result row
+type AggregateResultRowHTTP struct {
+	AssigneeId     any `json:"assigneeId,omitempty"`
+	Counter32      any `json:"counter32,omitempty"`
+	Counter64      any `json:"counter64,omitempty"`
+	Description    any `json:"description,omitempty"`
+	DueDate        any `json:"dueDate,omitempty"`
+	RestrictedNote any `json:"restrictedNote,omitempty"`
+	Title          any `json:"title,omitempty"`
+	// Metadata
+	GroupKeys     []string `json:"__groupKeys"`
+	AggregateKeys []string `json:"__aggregateKeys"`
+}
+
+// AggregateResponseHTTP is the HTTP response type for aggregate results
+type AggregateResponseHTTP struct {
+	Data  []AggregateResultRowHTTP `json:"data"`
+	Total int                      `json:"total"`
+}
+
+func GetAggregateHandler(props HandlerProps) (http.HandlerFunc, error) {
+	if err := props.Validate(); err != nil {
+		return nil, err
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			props.onError("Aggregate", errors.New("method not allowed"))
+			log.Debug().Msg("method not allowed")
+			http.Error(w, "METHOD_NOT_ALLOWED", http.StatusMethodNotAllowed)
+			return
+		}
+
+		ctx := r.Context()
+
+		actor, err := props.ResolveActor(r)
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to resolve actor")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+			return
+		}
+
+		var aggregateRequest AggregateRequest
+		err = json.NewDecoder(r.Body).Decode(&aggregateRequest)
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to decode request body")
+			http.Error(w, "INVALID_REQUEST", http.StatusBadRequest)
+			return
+		}
+
+		searchQuery, err := aggregateRequest.Query.ToWhereClause()
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to resolve aggregate query")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
+			return
+		}
+
+		// Convert HTTP request fields to typed API fields
+		apiFields := make([]task_api.AggregateFieldSpec, len(aggregateRequest.Fields))
+		for i, f := range aggregateRequest.Fields {
+			apiFields[i] = task_api.AggregateFieldSpec{
+				Field:  task_api.AggregateField(f.Field),
+				Method: task_api.AggregateMethod(f.Method),
+				Alias:  f.Alias,
+			}
+		}
+
+		// Convert HTTP request group-by fields to typed API fields
+		apiGroupBy := make([]task_api.GroupByField, len(aggregateRequest.GroupBy))
+		for i, g := range aggregateRequest.GroupBy {
+			apiGroupBy[i] = task_api.GroupByField(g)
+		}
+
+		aggregateResult, err := props.Api.Aggregate(ctx, actor, searchQuery, task_api.AggregateOptions{
+			Fields:  apiFields,
+			GroupBy: apiGroupBy,
+		})
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to execute aggregate query")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
+			return
+		}
+
+		// Convert API result to HTTP response
+		httpRows := make([]AggregateResultRowHTTP, len(aggregateResult.Data))
+		for i, row := range aggregateResult.Data {
+			httpRow := AggregateResultRowHTTP{
+				GroupKeys:     row.GroupKeys,
+				AggregateKeys: row.AggregateKeys,
+			}
+			// Copy group-by fields
+			httpRow.AssigneeId = row.AssigneeId
+			httpRow.Counter32 = row.Counter32
+			httpRow.Counter64 = row.Counter64
+			httpRow.Description = row.Description
+			httpRow.DueDate = row.DueDate
+			httpRow.RestrictedNote = row.RestrictedNote
+			httpRow.Title = row.Title
+			// Convert ref fields to HTTP records
+			httpRows[i] = httpRow
+		}
+
+		httpResponse := AggregateResponseHTTP{
+			Data:  httpRows,
+			Total: aggregateResult.Total,
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		err = json.NewEncoder(w).Encode(httpResponse)
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to encode response")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusInternalServerError)
+			return
+		}
+	}, nil
 }

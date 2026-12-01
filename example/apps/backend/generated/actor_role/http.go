@@ -5,7 +5,8 @@ import (
 )
 
 type HTTPRecord struct {
-	Role *enum_role.Value `json:"role,omitempty"`
+	Role     *enum_role.Value `json:"role,omitempty"`
+	TenantId *string          `json:"tenantId,omitempty"`
 }
 
 func (r *HTTPRecord) ToModel() (Model, error) {
@@ -14,6 +15,10 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 		elemrole0 := r.Role
 		m.Role = *elemrole0
 	}
+	if r.TenantId != nil {
+		elemtenantId0 := r.TenantId
+		m.TenantId = *elemtenantId0
+	}
 	return m, nil
 }
 
@@ -21,6 +26,9 @@ func (r *HTTPRecord) ToProjection() (Projection, error) {
 	p := Projection{}
 	if r.Role != nil {
 		p.Role = true
+	}
+	if r.TenantId != nil {
+		p.TenantId = true
 	}
 	return p, nil
 }
@@ -36,6 +44,18 @@ type HTTPWhereClause struct {
 	RoleIn     *[]enum_role.Value `json:"roleIn,omitempty"`
 	RoleNin    *[]enum_role.Value `json:"roleNin,omitempty"`
 	RoleExists *bool              `json:"roleExists,omitempty"`
+	// tenantId (string) search options
+	TenantIdEq     *string   `json:"tenantIdEq,omitempty"`
+	TenantIdNe     *string   `json:"tenantIdNe,omitempty"`
+	TenantIdGt     *string   `json:"tenantIdGt,omitempty"`
+	TenantIdGte    *string   `json:"tenantIdGte,omitempty"`
+	TenantIdLt     *string   `json:"tenantIdLt,omitempty"`
+	TenantIdLte    *string   `json:"tenantIdLte,omitempty"`
+	TenantIdIn     *[]string `json:"tenantIdIn,omitempty"`
+	TenantIdNin    *[]string `json:"tenantIdNin,omitempty"`
+	TenantIdExists *bool     `json:"tenantIdExists,omitempty"`
+	TenantIdLike   *string   `json:"tenantIdLike,omitempty"`
+	TenantIdNlike  *string   `json:"tenantIdNlike,omitempty"`
 }
 
 func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
@@ -83,6 +103,58 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 	if o.RoleExists != nil {
 		elemroleExists0 := o.RoleExists
 		to.RoleExists = elemroleExists0
+	}
+	if o.TenantIdEq != nil {
+		elemtenantIdEq0 := o.TenantIdEq
+		to.TenantIdEq = elemtenantIdEq0
+	}
+	if o.TenantIdNe != nil {
+		elemtenantIdNe0 := o.TenantIdNe
+		to.TenantIdNe = elemtenantIdNe0
+	}
+	if o.TenantIdGt != nil {
+		elemtenantIdGt0 := o.TenantIdGt
+		to.TenantIdGt = elemtenantIdGt0
+	}
+	if o.TenantIdGte != nil {
+		elemtenantIdGte0 := o.TenantIdGte
+		to.TenantIdGte = elemtenantIdGte0
+	}
+	if o.TenantIdLt != nil {
+		elemtenantIdLt0 := o.TenantIdLt
+		to.TenantIdLt = elemtenantIdLt0
+	}
+	if o.TenantIdLte != nil {
+		elemtenantIdLte0 := o.TenantIdLte
+		to.TenantIdLte = elemtenantIdLte0
+	}
+	if o.TenantIdIn != nil {
+		elemtenantIdIn0 := make([]string, 0)
+		for _, otenantIdIn0 := range *o.TenantIdIn {
+			elemtenantIdIn1 := otenantIdIn0
+			elemtenantIdIn0 = append(elemtenantIdIn0, elemtenantIdIn1)
+		}
+		to.TenantIdIn = &elemtenantIdIn0
+	}
+	if o.TenantIdNin != nil {
+		elemtenantIdNin0 := make([]string, 0)
+		for _, otenantIdNin0 := range *o.TenantIdNin {
+			elemtenantIdNin1 := otenantIdNin0
+			elemtenantIdNin0 = append(elemtenantIdNin0, elemtenantIdNin1)
+		}
+		to.TenantIdNin = &elemtenantIdNin0
+	}
+	if o.TenantIdExists != nil {
+		elemtenantIdExists0 := o.TenantIdExists
+		to.TenantIdExists = elemtenantIdExists0
+	}
+	if o.TenantIdLike != nil {
+		elemtenantIdLike0 := o.TenantIdLike
+		to.TenantIdLike = elemtenantIdLike0
+	}
+	if o.TenantIdNlike != nil {
+		elemtenantIdNlike0 := o.TenantIdNlike
+		to.TenantIdNlike = elemtenantIdNlike0
 	}
 	return to, nil
 }
