@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/account"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/coded_error"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/group"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/user"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/user_api"
@@ -532,6 +534,15 @@ func resolveSearchRequest(r *http.Request) (SearchRequest, error) {
 					searchRequest.Query.IdIn = utils.StringSliceToStringSlicePtr(values)
 					continue
 				}
+			case "authorityRevision":
+				if len(values) == 1 {
+					searchRequest.Query.AuthorityRevisionEq = utils.StringSliceToInt64Ptr(values)
+					continue
+				}
+				if len(values) > 1 {
+					searchRequest.Query.AuthorityRevisionIn = utils.StringSliceToInt64SlicePtr(values)
+					continue
+				}
 			case "email":
 				if len(values) == 1 {
 					searchRequest.Query.EmailEq = utils.StringSliceToStringPtr(values)
@@ -568,10 +579,176 @@ func resolveSearchRequest(r *http.Request) (SearchRequest, error) {
 					searchRequest.Query.LastNameIn = utils.StringSliceToStringSlicePtr(values)
 					continue
 				}
+			case "tenantId":
+				if len(values) == 1 {
+					searchRequest.Query.TenantIdEq = utils.StringSliceToStringPtr(values)
+					continue
+				}
+				if len(values) > 1 {
+					searchRequest.Query.TenantIdIn = utils.StringSliceToStringSlicePtr(values)
+					continue
+				}
 			}
 		}
 		return searchRequest, nil
 	default:
 		return SearchRequest{}, coded_error.NewMethodNotAllowedError(r.Method)
 	}
+}
+
+// HTTPAggregateFieldSpec is the JSON representation of an aggregate field spec
+type HTTPAggregateFieldSpec struct {
+	Field  string `json:"field"`
+	Method string `json:"method"`
+	Alias  string `json:"alias,omitempty"`
+}
+
+type AggregateRequest struct {
+	Query             user.HTTPWhereClause     `json:"query"`
+	Fields            []HTTPAggregateFieldSpec `json:"fields"`
+	GroupBy           []string                 `json:"groupBy"`
+	AccountProjection *account.Projection      `json:"accountProjection,omitempty"`
+	GroupProjection   *group.Projection        `json:"groupProjection,omitempty"`
+}
+
+// AggregateResultRowHTTP is the HTTP response type for a single aggregate result row
+type AggregateResultRowHTTP struct {
+	AccountId         any `json:"accountId,omitempty"`
+	AuthorityRevision any `json:"authorityRevision,omitempty"`
+	Email             any `json:"email,omitempty"`
+	FirstName         any `json:"firstName,omitempty"`
+	GroupId           any `json:"groupId,omitempty"`
+	Language          any `json:"language,omitempty"`
+	LastName          any `json:"lastName,omitempty"`
+	TenantId          any `json:"tenantId,omitempty"`
+	// Ref field Account
+	Account any `json:"account,omitempty"`
+	// Ref field Group
+	Group any `json:"group,omitempty"`
+	// Metadata
+	GroupKeys     []string `json:"__groupKeys"`
+	AggregateKeys []string `json:"__aggregateKeys"`
+}
+
+// AggregateResponseHTTP is the HTTP response type for aggregate results
+type AggregateResponseHTTP struct {
+	Data  []AggregateResultRowHTTP `json:"data"`
+	Total int                      `json:"total"`
+}
+
+func GetAggregateHandler(props HandlerProps) (http.HandlerFunc, error) {
+	if err := props.Validate(); err != nil {
+		return nil, err
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			props.onError("Aggregate", errors.New("method not allowed"))
+			log.Debug().Msg("method not allowed")
+			http.Error(w, "METHOD_NOT_ALLOWED", http.StatusMethodNotAllowed)
+			return
+		}
+
+		ctx := r.Context()
+
+		actor, err := props.ResolveActor(r)
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to resolve actor")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+			return
+		}
+
+		var aggregateRequest AggregateRequest
+		err = json.NewDecoder(r.Body).Decode(&aggregateRequest)
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to decode request body")
+			http.Error(w, "INVALID_REQUEST", http.StatusBadRequest)
+			return
+		}
+
+		searchQuery, err := aggregateRequest.Query.ToWhereClause()
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to resolve aggregate query")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
+			return
+		}
+
+		// Convert HTTP request fields to typed API fields
+		apiFields := make([]user_api.AggregateFieldSpec, len(aggregateRequest.Fields))
+		for i, f := range aggregateRequest.Fields {
+			apiFields[i] = user_api.AggregateFieldSpec{
+				Field:  user_api.AggregateField(f.Field),
+				Method: user_api.AggregateMethod(f.Method),
+				Alias:  f.Alias,
+			}
+		}
+
+		// Convert HTTP request group-by fields to typed API fields
+		apiGroupBy := make([]user_api.GroupByField, len(aggregateRequest.GroupBy))
+		for i, g := range aggregateRequest.GroupBy {
+			apiGroupBy[i] = user_api.GroupByField(g)
+		}
+
+		aggregateResult, err := props.Api.Aggregate(ctx, actor, searchQuery, user_api.AggregateOptions{
+			Fields:            apiFields,
+			GroupBy:           apiGroupBy,
+			AccountProjection: aggregateRequest.AccountProjection,
+			GroupProjection:   aggregateRequest.GroupProjection,
+		})
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to execute aggregate query")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
+			return
+		}
+
+		// Convert API result to HTTP response
+		httpRows := make([]AggregateResultRowHTTP, len(aggregateResult.Data))
+		for i, row := range aggregateResult.Data {
+			httpRow := AggregateResultRowHTTP{
+				GroupKeys:     row.GroupKeys,
+				AggregateKeys: row.AggregateKeys,
+			}
+			// Copy group-by fields
+			httpRow.AccountId = row.AccountId
+			httpRow.AuthorityRevision = row.AuthorityRevision
+			httpRow.Email = row.Email
+			httpRow.FirstName = row.FirstName
+			httpRow.GroupId = row.GroupId
+			httpRow.Language = row.Language
+			httpRow.LastName = row.LastName
+			httpRow.TenantId = row.TenantId
+			// Convert ref fields to HTTP records
+			if row.Account != nil {
+				if aggregateRequest.AccountProjection != nil {
+					httpRec, _ := row.Account.ToHTTPRecord(*aggregateRequest.AccountProjection)
+					httpRow.Account = httpRec
+				}
+			}
+			if row.Group != nil {
+				if aggregateRequest.GroupProjection != nil {
+					httpRec, _ := row.Group.ToHTTPRecord(*aggregateRequest.GroupProjection)
+					httpRow.Group = httpRec
+				}
+			}
+			httpRows[i] = httpRow
+		}
+
+		httpResponse := AggregateResponseHTTP{
+			Data:  httpRows,
+			Total: aggregateResult.Total,
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		err = json.NewEncoder(w).Encode(httpResponse)
+		if err != nil {
+			props.onError("Aggregate", err)
+			log.Debug().Err(err).Msg("failed to encode response")
+			http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusInternalServerError)
+			return
+		}
+	}, nil
 }

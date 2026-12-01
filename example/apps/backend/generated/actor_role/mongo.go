@@ -6,7 +6,8 @@ import (
 )
 
 type MongoRecord struct {
-	Role *enum_role.Value `bson:"role,omitempty"`
+	Role     *enum_role.Value `bson:"role,omitempty"`
+	TenantId *string          `bson:"tenantId,omitempty"`
 }
 
 func (r *MongoRecord) ToModel() (Model, error) {
@@ -14,6 +15,10 @@ func (r *MongoRecord) ToModel() (Model, error) {
 	if r.Role != nil {
 		elemrole0 := r.Role
 		m.Role = *elemrole0
+	}
+	if r.TenantId != nil {
+		elemtenantId0 := r.TenantId
+		m.TenantId = *elemtenantId0
 	}
 	return m, nil
 }
@@ -29,6 +34,18 @@ type MongoWhereClause struct {
 	RoleIn     *[]enum_role.Value
 	RoleNin    *[]enum_role.Value
 	RoleExists *bool
+	// tenantId (string) search options
+	TenantIdEq     *string
+	TenantIdNe     *string
+	TenantIdGt     *string
+	TenantIdGte    *string
+	TenantIdLt     *string
+	TenantIdLte    *string
+	TenantIdIn     *[]string
+	TenantIdNin    *[]string
+	TenantIdExists *bool
+	TenantIdLike   *string
+	TenantIdNlike  *string
 }
 
 type MongoLookup interface {
@@ -53,49 +70,167 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 	if o.RoleEq != nil {
 		query := bson.M{}
 		query["role"] = o.RoleEq
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleNe != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$ne": o.RoleNe}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleGt != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$gt": o.RoleGt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleGte != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$gte": o.RoleGte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleLt != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$lt": o.RoleLt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleLte != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$lte": o.RoleLte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleIn != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$in": o.RoleIn}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleNin != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$nin": o.RoleNin}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.RoleExists != nil {
 		query := bson.M{}
 		query["role"] = bson.M{"$exists": *o.RoleExists}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdEq != nil {
+		query := bson.M{}
+		query["tenantId"] = o.TenantIdEq
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdNe != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$ne": o.TenantIdNe}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdGt != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$gt": o.TenantIdGt}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdGte != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$gte": o.TenantIdGte}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdLt != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$lt": o.TenantIdLt}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdLte != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$lte": o.TenantIdLte}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdIn != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$in": o.TenantIdIn}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdNin != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$nin": o.TenantIdNin}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdExists != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$exists": *o.TenantIdExists}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdLike != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$regex": o.TenantIdLike, "$options": "i"}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
+	}
+	if o.TenantIdNlike != nil {
+		query := bson.M{}
+		query["tenantId"] = bson.M{"$not": bson.M{"$regex": o.TenantIdNlike, "$options": "i"}}
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	return and, nil
+}
+
+// prefixNestedQuery preserves independent predicates on the same leaf and
+// recursively prefixes logical clauses, never the operators themselves.
+func prefixNestedQuery(prefix string, query bson.M) bson.M {
+	result := bson.M{}
+	for key, value := range query {
+		switch key {
+		case "$and", "$or", "$nor":
+			if clauses, ok := value.(bson.A); ok {
+				next := bson.A{}
+				for _, clause := range clauses {
+					if item, ok := clause.(bson.M); ok {
+						next = append(next, prefixNestedQuery(prefix, item))
+					}
+				}
+				result[key] = next
+			}
+		default:
+			result[prefix+key] = value
+		}
+	}
+	return result
 }
 
 type MongoSortParams struct {

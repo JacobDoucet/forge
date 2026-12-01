@@ -56,3 +56,7 @@ func (a *SuperActor) GetActorId() string {
 	// TODO
 	return ""
 }
+func (a *SuperActor) GetTenantId() string {
+	// TODO
+	return ""
+}

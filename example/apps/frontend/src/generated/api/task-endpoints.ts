@@ -4,6 +4,7 @@ import { TaskSearchQuery, TaskWithRefs, TaskWithRefsProjection } from '../model/
 import { SelectManyResponse, MutationResponse, AggregateResponse } from './model';
 import { ApiError } from './errors';
 import { Task, TaskSortParams } from '../model/task-model';
+import { TaskStatus } from '../model/task-status-enum';
 
 export type SearchTasksParams = {
     baseUrl: string;
@@ -119,5 +120,83 @@ export function deleteTask({ baseUrl, id }: DeleteTaskParams): Promise<void> {
             return Promise.reject(err);
         }
         return;
+    });
+}
+
+// Aggregation types
+export type AggregateMethod = 'sum' | 'avg' | 'min' | 'max' | 'count' | 'first' | 'last';
+
+// Type-safe aggregatable fields
+export const TaskAggregateFields = {
+    Counter32: 'counter32',
+    Counter64: 'counter64',
+} as const;
+
+export type TaskAggregateField = typeof TaskAggregateFields[keyof typeof TaskAggregateFields];
+
+// Type-safe group-by fields
+export const TaskGroupByFields = {
+    AssigneeId: 'assigneeId',
+    Counter32: 'counter32',
+    Counter64: 'counter64',
+    Description: 'description',
+    DueDate: 'dueDate',
+    RestrictedNote: 'restrictedNote',
+    Title: 'title',
+} as const;
+
+export type TaskGroupByField = typeof TaskGroupByFields[keyof typeof TaskGroupByFields];
+
+export type AggregateFieldSpec = {
+    field: TaskAggregateField;
+    method: AggregateMethod;
+    alias?: string;
+}
+
+// Aggregate result row with partial model fields and metadata
+export type TaskAggregateResultRow = {
+    // Group-by fields (original types)
+    assigneeId?: string | null;
+    counter32?: number | null;
+    counter64?: number | null;
+    description?: string | null;
+    dueDate?: string | null;
+    restrictedNote?: string | null;
+    title?: string | null;
+    // Aggregate fields - always numbers since they're results of sum/avg/etc
+    // Metadata indicating which fields are populated
+    __groupKeys: TaskGroupByField[];
+    __aggregateKeys: string[];
+}
+
+export type TaskAggregateResponse = {
+    data: TaskAggregateResultRow[];
+    total: number;
+}
+
+export type AggregateTaskParams = {
+    baseUrl: string;
+    query: TaskSearchQuery;
+    fields: AggregateFieldSpec[];
+    groupBy: TaskGroupByField[];
+}
+
+export function aggregateTasks(params: AggregateTaskParams): Promise<TaskAggregateResponse> {
+    return fetch(`${params.baseUrl}/tasks/aggregate`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            query: params.query,
+            fields: params.fields,
+            groupBy: params.groupBy,
+        }),
+    }).then(async (response) => {
+        if (!response.ok) {
+            const err = await newApiError(response, 'Failed to aggregate Task');
+            return Promise.reject(err);
+        }
+        return response.json();
     });
 }

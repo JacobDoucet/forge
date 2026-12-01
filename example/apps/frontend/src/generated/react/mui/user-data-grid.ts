@@ -4,6 +4,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { GridFilterModel, GridSortModel, GridColDef, GridColumnVisibilityModel } from '@mui/x-data-grid';
 import { UserProjection, UserSortParams } from '../../model/user-model';
 import { UserWithRefs } from '../../model/user-api';
+import { Account } from '../../model/account-model';
+import { useSearchAccounts } from '../tanstack-query/account-queries';
+import { Group } from '../../model/group-model';
+import { useSearchGroups } from '../tanstack-query/group-queries';
 
 type Options = {
     defaultSort?: UserSortParams,
@@ -150,8 +154,335 @@ export function useUserMuiDataGridFilterModel(options: FilterOptions = {}) {
                             },
                         };
                 }
+            case "accountId":
+                switch(gridFilterModel?.items?.[0]?.operator) { 
+                    case "equals":
+                        return { 
+                            searchQuery: { 
+                                accountIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                accountIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "is":
+                        return { 
+                            searchQuery: { 
+                                accountIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                accountIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "in":
+                        return { 
+                            searchQuery: { 
+                                accountIdIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                accountIdIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notIn":
+                        return { 
+                            searchQuery: { 
+                                accountIdNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                accountIdNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "isEmpty":
+                        return { 
+                            searchQuery: { 
+                                accountIdExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                accountIdExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                }
             case "actorRoles":
                 switch(gridFilterModel?.items?.[0]?.operator) {  
+                }
+            case "allowedScopes":
+                switch(gridFilterModel?.items?.[0]?.operator) { 
+                    case "equals":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "is":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notEquals":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesNe: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesNe: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "greaterThan":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "after":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "greaterThanOrEqual":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "onOrAfter":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "lessThan":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "before":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "lessThanOrEqual":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "onOrBefore":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "in":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                allowedScopesIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notIn":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                allowedScopesNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "isEmpty":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                allowedScopesExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "contains":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesLike: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesLike: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notContains":
+                        return { 
+                            searchQuery: { 
+                                allowedScopesNlike: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                allowedScopesNlike: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                }
+            case "authorityRevision":
+                switch(gridFilterModel?.items?.[0]?.operator) { 
+                    case "equals":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "is":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notEquals":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionNe: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionNe: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "greaterThan":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "after":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "greaterThanOrEqual":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "onOrAfter":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "lessThan":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "before":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "lessThanOrEqual":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "onOrBefore":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "in":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                authorityRevisionIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notIn":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                authorityRevisionNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "isEmpty":
+                        return { 
+                            searchQuery: { 
+                                authorityRevisionExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                authorityRevisionExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                }
+            case "ceiling":
+                switch(gridFilterModel?.items?.[0]?.operator) { 
                 }
             case "created":
                 switch(gridFilterModel?.items?.[0]?.operator) { 
@@ -447,6 +778,54 @@ export function useUserMuiDataGridFilterModel(options: FilterOptions = {}) {
                             },
                             searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
                                 firstNameNlike: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                }
+            case "groupId":
+                switch(gridFilterModel?.items?.[0]?.operator) { 
+                    case "equals":
+                        return { 
+                            searchQuery: { 
+                                groupIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                groupIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "is":
+                        return { 
+                            searchQuery: { 
+                                groupIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                groupIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "in":
+                        return { 
+                            searchQuery: { 
+                                groupIdIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                groupIdIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notIn":
+                        return { 
+                            searchQuery: { 
+                                groupIdNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                groupIdNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "isEmpty":
+                        return { 
+                            searchQuery: { 
+                                groupIdExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                groupIdExists: gridFilterModel?.items?.[0]?.value,
                             },
                         };
                 }
@@ -873,6 +1252,153 @@ export function useUserMuiDataGridFilterModel(options: FilterOptions = {}) {
                             },
                         };
                 }
+            case "tenantId":
+                switch(gridFilterModel?.items?.[0]?.operator) { 
+                    case "equals":
+                        return { 
+                            searchQuery: { 
+                                tenantIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "is":
+                        return { 
+                            searchQuery: { 
+                                tenantIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdEq: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notEquals":
+                        return { 
+                            searchQuery: { 
+                                tenantIdNe: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdNe: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "greaterThan":
+                        return { 
+                            searchQuery: { 
+                                tenantIdGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "after":
+                        return { 
+                            searchQuery: { 
+                                tenantIdGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdGt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "greaterThanOrEqual":
+                        return { 
+                            searchQuery: { 
+                                tenantIdGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "onOrAfter":
+                        return { 
+                            searchQuery: { 
+                                tenantIdGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdGte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "lessThan":
+                        return { 
+                            searchQuery: { 
+                                tenantIdLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "before":
+                        return { 
+                            searchQuery: { 
+                                tenantIdLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdLt: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "lessThanOrEqual":
+                        return { 
+                            searchQuery: { 
+                                tenantIdLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                    case "onOrBefore":
+                        return { 
+                            searchQuery: { 
+                                tenantIdLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdLte: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "in":
+                        return { 
+                            searchQuery: { 
+                                tenantIdIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                tenantIdIn: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notIn":
+                        return { 
+                            searchQuery: { 
+                                tenantIdNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value?.length ? undefined :  { 
+                                tenantIdNin: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "isEmpty":
+                        return { 
+                            searchQuery: { 
+                                tenantIdExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: gridFilterModel?.items?.[0]?.value == null ? undefined :  { 
+                                tenantIdExists: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "contains":
+                        return { 
+                            searchQuery: { 
+                                tenantIdLike: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdLike: gridFilterModel?.items?.[0]?.value,
+                            },
+                        }; 
+                    case "notContains":
+                        return { 
+                            searchQuery: { 
+                                tenantIdNlike: gridFilterModel?.items?.[0]?.value,
+                            },
+                            searchQueryExcludingIncompleteFilters: !gridFilterModel?.items?.[0]?.value ? undefined :  { 
+                                tenantIdNlike: gridFilterModel?.items?.[0]?.value,
+                            },
+                        };
+                }
             case "updated":
                 switch(gridFilterModel?.items?.[0]?.operator) { 
                 }
@@ -927,6 +1453,50 @@ export function useUserIdDataGridColumn(options: UserIdDataGridColumnOptions) {
     ]);
 }
 
+type UserAccountIdDataGridColumnOptions = {
+    headerName?: string;
+    width?: number;
+    sortable?: boolean;
+    hideable?: boolean;
+    getValue: (obj: UserWithRefs | undefined) => string;
+    renderCell?: GridColDef<UserWithRefs>['renderCell']; 
+    optionLabelField: keyof Account;
+};
+
+export const UserAccountIdDataGridColumnKey = 'accountId' as const;
+
+export function useUserAccountIdDataGridColumn(options: UserAccountIdDataGridColumnOptions) { 
+    const accounts = useSearchAccounts({
+        queryKey: ['account-data-grid-options'],
+        query: {},
+        projection: { id: true, [options.optionLabelField]: true },
+    });
+
+    return useMemo<GridColDef<UserWithRefs>>(() => ({
+        headerName: options.headerName ?? UserAccountIdDataGridColumnKey,
+        width: options.width,
+        sortable: options.sortable,
+        hideable: options.hideable,
+        field: UserAccountIdDataGridColumnKey,
+        valueGetter: (_, row) => {
+            return options.getValue(row);
+        }, 
+        type: 'singleSelect',
+        valueOptions: accounts.data?.data?.map((obj) => ({
+            value: obj.account.id,
+            label: obj.account[options.optionLabelField],
+        })),
+        renderCell: options.renderCell,
+    }), [
+        options.headerName, 
+        options.width, 
+        options.sortable,
+        options.hideable,
+        options.getValue,
+        options.renderCell,
+    ]);
+}
+
 type UserActorRolesDataGridColumnOptions = {
     headerName?: string;
     width?: number;
@@ -948,6 +1518,108 @@ export function useUserActorRolesDataGridColumn(options: UserActorRolesDataGridC
         field: UserActorRolesDataGridColumnKey,
         valueGetter: (_, row) => { 
             return options.getValue ? options.getValue(row) : row.user.actorRoles;
+        },
+        type: undefined,
+        renderCell: options.renderCell,
+    }), [
+        options.headerName, 
+        options.width, 
+        options.sortable,
+        options.hideable,
+        options.getValue,
+        options.renderCell,
+    ]);
+}
+
+type UserAllowedScopesDataGridColumnOptions = {
+    headerName?: string;
+    width?: number;
+    sortable?: boolean;
+    hideable?: boolean;
+    getValue?: (obj: UserWithRefs | undefined) => string;
+    renderCell?: GridColDef<UserWithRefs>['renderCell'];
+};
+
+export const UserAllowedScopesDataGridColumnKey = 'allowedScopes' as const;
+
+export function useUserAllowedScopesDataGridColumn(options: UserAllowedScopesDataGridColumnOptions) {
+
+    return useMemo<GridColDef<UserWithRefs>>(() => ({
+        headerName: options.headerName ?? UserAllowedScopesDataGridColumnKey,
+        width: options.width,
+        sortable: options.sortable,
+        hideable: options.hideable,
+        field: UserAllowedScopesDataGridColumnKey,
+        valueGetter: (_, row) => { 
+            return options.getValue ? options.getValue(row) : row.user.allowedScopes;
+        },
+        type: "string",
+        renderCell: options.renderCell,
+    }), [
+        options.headerName, 
+        options.width, 
+        options.sortable,
+        options.hideable,
+        options.getValue,
+        options.renderCell,
+    ]);
+}
+
+type UserAuthorityRevisionDataGridColumnOptions = {
+    headerName?: string;
+    width?: number;
+    sortable?: boolean;
+    hideable?: boolean;
+    getValue?: (obj: UserWithRefs | undefined) => number;
+    renderCell?: GridColDef<UserWithRefs>['renderCell'];
+};
+
+export const UserAuthorityRevisionDataGridColumnKey = 'authorityRevision' as const;
+
+export function useUserAuthorityRevisionDataGridColumn(options: UserAuthorityRevisionDataGridColumnOptions) {
+
+    return useMemo<GridColDef<UserWithRefs>>(() => ({
+        headerName: options.headerName ?? UserAuthorityRevisionDataGridColumnKey,
+        width: options.width,
+        sortable: options.sortable,
+        hideable: options.hideable,
+        field: UserAuthorityRevisionDataGridColumnKey,
+        valueGetter: (_, row) => { 
+            return options.getValue ? options.getValue(row) : row.user.authorityRevision;
+        },
+        type: "number",
+        renderCell: options.renderCell,
+    }), [
+        options.headerName, 
+        options.width, 
+        options.sortable,
+        options.hideable,
+        options.getValue,
+        options.renderCell,
+    ]);
+}
+
+type UserCeilingDataGridColumnOptions = {
+    headerName?: string;
+    width?: number;
+    sortable?: boolean;
+    hideable?: boolean;
+    getValue?: (obj: UserWithRefs | undefined) => string;
+    renderCell?: GridColDef<UserWithRefs>['renderCell'];
+};
+
+export const UserCeilingDataGridColumnKey = 'ceiling' as const;
+
+export function useUserCeilingDataGridColumn(options: UserCeilingDataGridColumnOptions) {
+
+    return useMemo<GridColDef<UserWithRefs>>(() => ({
+        headerName: options.headerName ?? UserCeilingDataGridColumnKey,
+        width: options.width,
+        sortable: options.sortable,
+        hideable: options.hideable,
+        field: UserCeilingDataGridColumnKey,
+        valueGetter: (_, row) => { 
+            return options.getValue ? options.getValue(row) : row.user.ceiling;
         },
         type: undefined,
         renderCell: options.renderCell,
@@ -1063,6 +1735,50 @@ export function useUserFirstNameDataGridColumn(options: UserFirstNameDataGridCol
     ]);
 }
 
+type UserGroupIdDataGridColumnOptions = {
+    headerName?: string;
+    width?: number;
+    sortable?: boolean;
+    hideable?: boolean;
+    getValue: (obj: UserWithRefs | undefined) => string;
+    renderCell?: GridColDef<UserWithRefs>['renderCell']; 
+    optionLabelField: keyof Group;
+};
+
+export const UserGroupIdDataGridColumnKey = 'groupId' as const;
+
+export function useUserGroupIdDataGridColumn(options: UserGroupIdDataGridColumnOptions) { 
+    const groups = useSearchGroups({
+        queryKey: ['group-data-grid-options'],
+        query: {},
+        projection: { id: true, [options.optionLabelField]: true },
+    });
+
+    return useMemo<GridColDef<UserWithRefs>>(() => ({
+        headerName: options.headerName ?? UserGroupIdDataGridColumnKey,
+        width: options.width,
+        sortable: options.sortable,
+        hideable: options.hideable,
+        field: UserGroupIdDataGridColumnKey,
+        valueGetter: (_, row) => {
+            return options.getValue(row);
+        }, 
+        type: 'singleSelect',
+        valueOptions: groups.data?.data?.map((obj) => ({
+            value: obj.group.id,
+            label: obj.group[options.optionLabelField],
+        })),
+        renderCell: options.renderCell,
+    }), [
+        options.headerName, 
+        options.width, 
+        options.sortable,
+        options.hideable,
+        options.getValue,
+        options.renderCell,
+    ]);
+}
+
 type UserLanguageDataGridColumnOptions = {
     headerName?: string;
     width?: number;
@@ -1161,6 +1877,10 @@ export function useUserRoleDataGridColumn(options: UserRoleDataGridColumnOptions
                 value: 'Guest',
                 label: options.getOptionLabel('Guest'),
             },
+            {
+                value: 'TenantMember',
+                label: options.getOptionLabel('TenantMember'),
+            },
     ], [options.getOptionLabel]);
 
     return useMemo<GridColDef<UserWithRefs>>(() => ({
@@ -1174,6 +1894,40 @@ export function useUserRoleDataGridColumn(options: UserRoleDataGridColumnOptions
         },
         type: 'singleSelect',
         valueOptions: values,
+        renderCell: options.renderCell,
+    }), [
+        options.headerName, 
+        options.width, 
+        options.sortable,
+        options.hideable,
+        options.getValue,
+        options.renderCell,
+    ]);
+}
+
+type UserTenantIdDataGridColumnOptions = {
+    headerName?: string;
+    width?: number;
+    sortable?: boolean;
+    hideable?: boolean;
+    getValue?: (obj: UserWithRefs | undefined) => string;
+    renderCell?: GridColDef<UserWithRefs>['renderCell'];
+};
+
+export const UserTenantIdDataGridColumnKey = 'tenantId' as const;
+
+export function useUserTenantIdDataGridColumn(options: UserTenantIdDataGridColumnOptions) {
+
+    return useMemo<GridColDef<UserWithRefs>>(() => ({
+        headerName: options.headerName ?? UserTenantIdDataGridColumnKey,
+        width: options.width,
+        sortable: options.sortable,
+        hideable: options.hideable,
+        field: UserTenantIdDataGridColumnKey,
+        valueGetter: (_, row) => { 
+            return options.getValue ? options.getValue(row) : row.user.tenantId;
+        },
+        type: "string",
         renderCell: options.renderCell,
     }), [
         options.headerName, 
@@ -1259,13 +2013,19 @@ export function getUserColumnVisibilityModel(
 ): GridColumnVisibilityModel {
     return {
         id: projection.id ?? false,
+        accountId: projection.accountId ?? false,
         actorRoles: projection.actorRoles ?? false,
+        allowedScopes: projection.allowedScopes ?? false,
+        authorityRevision: projection.authorityRevision ?? false,
+        ceiling: projection.ceiling ?? false,
         created: projection.created ?? false,
         email: projection.email ?? false,
         firstName: projection.firstName ?? false,
+        groupId: projection.groupId ?? false,
         language: projection.language ?? false,
         lastName: projection.lastName ?? false,
         role: projection.role ?? false,
+        tenantId: projection.tenantId ?? false,
         updated: projection.updated ?? false,
         updatedByUser: projection.updatedByUser ?? false,
     };

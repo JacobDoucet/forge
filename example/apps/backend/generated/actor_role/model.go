@@ -5,7 +5,8 @@ import (
 )
 
 type Model struct {
-	Role enum_role.Value
+	Role     enum_role.Value
+	TenantId string
 }
 
 func (m *Model) ToMongoRecord(projection Projection) (MongoRecord, error) {
@@ -13,6 +14,10 @@ func (m *Model) ToMongoRecord(projection Projection) (MongoRecord, error) {
 	if projection.Role {
 		elemrole0 := m.Role
 		r.Role = &elemrole0
+	}
+	if projection.TenantId {
+		elemtenantId0 := m.TenantId
+		r.TenantId = &elemtenantId0
 	}
 	return r, nil
 }
@@ -22,6 +27,10 @@ func (m *Model) ToHTTPRecord(projection Projection) (HTTPRecord, error) {
 	if projection.Role {
 		elemrole0 := m.Role
 		r.Role = &elemrole0
+	}
+	if projection.TenantId {
+		elemtenantId0 := m.TenantId
+		r.TenantId = &elemtenantId0
 	}
 	return r, nil
 }
@@ -37,6 +46,18 @@ type WhereClause struct {
 	RoleIn     *[]enum_role.Value
 	RoleNin    *[]enum_role.Value
 	RoleExists *bool
+	// tenantId (string) search options
+	TenantIdEq     *string
+	TenantIdNe     *string
+	TenantIdGt     *string
+	TenantIdGte    *string
+	TenantIdLt     *string
+	TenantIdLte    *string
+	TenantIdIn     *[]string
+	TenantIdNin    *[]string
+	TenantIdExists *bool
+	TenantIdLike   *string
+	TenantIdNlike  *string
 }
 
 func (o WhereClause) ToMongoWhereClause() (MongoWhereClause, error) {
@@ -84,6 +105,58 @@ func (o WhereClause) ToMongoWhereClause() (MongoWhereClause, error) {
 	if o.RoleExists != nil {
 		elemroleExists0 := o.RoleExists
 		to.RoleExists = elemroleExists0
+	}
+	if o.TenantIdEq != nil {
+		elemtenantIdEq0 := o.TenantIdEq
+		to.TenantIdEq = elemtenantIdEq0
+	}
+	if o.TenantIdNe != nil {
+		elemtenantIdNe0 := o.TenantIdNe
+		to.TenantIdNe = elemtenantIdNe0
+	}
+	if o.TenantIdGt != nil {
+		elemtenantIdGt0 := o.TenantIdGt
+		to.TenantIdGt = elemtenantIdGt0
+	}
+	if o.TenantIdGte != nil {
+		elemtenantIdGte0 := o.TenantIdGte
+		to.TenantIdGte = elemtenantIdGte0
+	}
+	if o.TenantIdLt != nil {
+		elemtenantIdLt0 := o.TenantIdLt
+		to.TenantIdLt = elemtenantIdLt0
+	}
+	if o.TenantIdLte != nil {
+		elemtenantIdLte0 := o.TenantIdLte
+		to.TenantIdLte = elemtenantIdLte0
+	}
+	if o.TenantIdIn != nil {
+		elemtenantIdIn0 := make([]string, 0)
+		for _, otenantIdIn0 := range *o.TenantIdIn {
+			elemtenantIdIn1 := otenantIdIn0
+			elemtenantIdIn0 = append(elemtenantIdIn0, elemtenantIdIn1)
+		}
+		to.TenantIdIn = &elemtenantIdIn0
+	}
+	if o.TenantIdNin != nil {
+		elemtenantIdNin0 := make([]string, 0)
+		for _, otenantIdNin0 := range *o.TenantIdNin {
+			elemtenantIdNin1 := otenantIdNin0
+			elemtenantIdNin0 = append(elemtenantIdNin0, elemtenantIdNin1)
+		}
+		to.TenantIdNin = &elemtenantIdNin0
+	}
+	if o.TenantIdExists != nil {
+		elemtenantIdExists0 := o.TenantIdExists
+		to.TenantIdExists = elemtenantIdExists0
+	}
+	if o.TenantIdLike != nil {
+		elemtenantIdLike0 := o.TenantIdLike
+		to.TenantIdLike = elemtenantIdLike0
+	}
+	if o.TenantIdNlike != nil {
+		elemtenantIdNlike0 := o.TenantIdNlike
+		to.TenantIdNlike = elemtenantIdNlike0
 	}
 	return to, nil
 }

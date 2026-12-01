@@ -5,22 +5,29 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_priority"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_status"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_reservation"
 	"time"
 )
 
 type HTTPRecord struct {
-	Id            *string                    `json:"id,omitempty"`
-	AssigneeId    *string                    `json:"assigneeId,omitempty"`
-	Comments      *[]task_comment.HTTPRecord `json:"comments,omitempty"`
-	Created       *actor_trace.HTTPRecord    `json:"created,omitempty"`
-	Description   *string                    `json:"description,omitempty"`
-	DueDate       *time.Time                 `json:"dueDate,omitempty"`
-	Priority      *enum_task_priority.Value  `json:"priority,omitempty"`
-	Status        *enum_task_status.Value    `json:"status,omitempty"`
-	Tags          *[]string                  `json:"tags,omitempty"`
-	Title         *string                    `json:"title,omitempty"`
-	Updated       *actor_trace.HTTPRecord    `json:"updated,omitempty"`
-	UpdatedByUser *actor_trace.HTTPRecord    `json:"updatedByUser,omitempty"`
+	Id             *string                      `json:"id,omitempty"`
+	AssigneeId     *string                      `json:"assigneeId,omitempty"`
+	Comments       *[]task_comment.HTTPRecord   `json:"comments,omitempty"`
+	Counter32      *int32                       `json:"counter32,omitempty"`
+	Counter64      *int64                       `json:"counter64,omitempty"`
+	Created        *actor_trace.HTTPRecord      `json:"created,omitempty"`
+	Description    *string                      `json:"description,omitempty"`
+	DueDate        *time.Time                   `json:"dueDate,omitempty"`
+	LatestComment  *task_comment.HTTPRecord     `json:"latestComment,omitempty"`
+	Priority       *enum_task_priority.Value    `json:"priority,omitempty"`
+	RequiredTags   *[]string                    `json:"requiredTags,omitempty"`
+	Reservation    *task_reservation.HTTPRecord `json:"reservation,omitempty"`
+	RestrictedNote *string                      `json:"restrictedNote,omitempty"`
+	Status         *enum_task_status.Value      `json:"status,omitempty"`
+	Tags           *[]string                    `json:"tags,omitempty"`
+	Title          *string                      `json:"title,omitempty"`
+	Updated        *actor_trace.HTTPRecord      `json:"updated,omitempty"`
+	UpdatedByUser  *actor_trace.HTTPRecord      `json:"updatedByUser,omitempty"`
 }
 
 func (r *HTTPRecord) ToModel() (Model, error) {
@@ -44,6 +51,14 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 		}
 		m.Comments = elemcomments0
 	}
+	if r.Counter32 != nil {
+		elemcounter320 := r.Counter32
+		m.Counter32 = *elemcounter320
+	}
+	if r.Counter64 != nil {
+		elemcounter640 := r.Counter64
+		m.Counter64 = *elemcounter640
+	}
 	if r.Created != nil {
 		elemcreated0, err := r.Created.ToModel()
 		if err != nil {
@@ -59,9 +74,35 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 		elemdueDate0 := r.DueDate
 		m.DueDate = *elemdueDate0
 	}
+	if r.LatestComment != nil {
+		elemlatestComment0, err := r.LatestComment.ToModel()
+		if err != nil {
+			return m, err
+		}
+		m.LatestComment = elemlatestComment0
+	}
 	if r.Priority != nil {
 		elempriority0 := r.Priority
 		m.Priority = *elempriority0
+	}
+	if r.RequiredTags != nil {
+		elemrequiredTags0 := make([]string, 0)
+		for _, rrequiredTags0 := range *r.RequiredTags {
+			elemrequiredTags1 := rrequiredTags0
+			elemrequiredTags0 = append(elemrequiredTags0, elemrequiredTags1)
+		}
+		m.RequiredTags = elemrequiredTags0
+	}
+	if r.Reservation != nil {
+		elemreservation0, err := r.Reservation.ToModel()
+		if err != nil {
+			return m, err
+		}
+		m.Reservation = elemreservation0
+	}
+	if r.RestrictedNote != nil {
+		elemrestrictedNote0 := r.RestrictedNote
+		m.RestrictedNote = *elemrestrictedNote0
 	}
 	if r.Status != nil {
 		elemstatus0 := r.Status
@@ -108,6 +149,12 @@ func (r *HTTPRecord) ToProjection() (Projection, error) {
 		p.Comments = true
 		p.CommentsFields = task_comment.NewProjection(true)
 	}
+	if r.Counter32 != nil {
+		p.Counter32 = true
+	}
+	if r.Counter64 != nil {
+		p.Counter64 = true
+	}
 	if r.Created != nil {
 		p.Created = true
 		p.CreatedFields = actor_trace.NewProjection(true)
@@ -118,8 +165,22 @@ func (r *HTTPRecord) ToProjection() (Projection, error) {
 	if r.DueDate != nil {
 		p.DueDate = true
 	}
+	if r.LatestComment != nil {
+		p.LatestComment = true
+		p.LatestCommentFields = task_comment.NewProjection(true)
+	}
 	if r.Priority != nil {
 		p.Priority = true
+	}
+	if r.RequiredTags != nil {
+		p.RequiredTags = true
+	}
+	if r.Reservation != nil {
+		p.Reservation = true
+		p.ReservationFields = task_reservation.NewProjection(true)
+	}
+	if r.RestrictedNote != nil {
+		p.RestrictedNote = true
 	}
 	if r.Status != nil {
 		p.Status = true
@@ -166,6 +227,26 @@ type HTTPWhereClause struct {
 	// comments (List<TaskComment>) search options
 	Comments      *task_comment.HTTPWhereClause `json:"comments,omitempty"`
 	CommentsEmpty *bool                         `json:"commentsEmpty,omitempty"`
+	// counter32 (int32) search options
+	Counter32Eq     *int32   `json:"counter32Eq,omitempty"`
+	Counter32Ne     *int32   `json:"counter32Ne,omitempty"`
+	Counter32Gt     *int32   `json:"counter32Gt,omitempty"`
+	Counter32Gte    *int32   `json:"counter32Gte,omitempty"`
+	Counter32Lt     *int32   `json:"counter32Lt,omitempty"`
+	Counter32Lte    *int32   `json:"counter32Lte,omitempty"`
+	Counter32In     *[]int32 `json:"counter32In,omitempty"`
+	Counter32Nin    *[]int32 `json:"counter32Nin,omitempty"`
+	Counter32Exists *bool    `json:"counter32Exists,omitempty"`
+	// counter64 (int64) search options
+	Counter64Eq     *int64   `json:"counter64Eq,omitempty"`
+	Counter64Ne     *int64   `json:"counter64Ne,omitempty"`
+	Counter64Gt     *int64   `json:"counter64Gt,omitempty"`
+	Counter64Gte    *int64   `json:"counter64Gte,omitempty"`
+	Counter64Lt     *int64   `json:"counter64Lt,omitempty"`
+	Counter64Lte    *int64   `json:"counter64Lte,omitempty"`
+	Counter64In     *[]int64 `json:"counter64In,omitempty"`
+	Counter64Nin    *[]int64 `json:"counter64Nin,omitempty"`
+	Counter64Exists *bool    `json:"counter64Exists,omitempty"`
 	// created (ActorTrace) search options
 	Created *actor_trace.HTTPWhereClause `json:"created,omitempty"`
 	// description (string) search options
@@ -190,6 +271,8 @@ type HTTPWhereClause struct {
 	DueDateIn     *[]time.Time `json:"dueDateIn,omitempty"`
 	DueDateNin    *[]time.Time `json:"dueDateNin,omitempty"`
 	DueDateExists *bool        `json:"dueDateExists,omitempty"`
+	// latestComment (TaskComment) search options
+	LatestComment *task_comment.HTTPWhereClause `json:"latestComment,omitempty"`
 	// priority (TaskPriority) search options
 	PriorityEq     *enum_task_priority.Value   `json:"priorityEq,omitempty"`
 	PriorityNe     *enum_task_priority.Value   `json:"priorityNe,omitempty"`
@@ -200,6 +283,33 @@ type HTTPWhereClause struct {
 	PriorityIn     *[]enum_task_priority.Value `json:"priorityIn,omitempty"`
 	PriorityNin    *[]enum_task_priority.Value `json:"priorityNin,omitempty"`
 	PriorityExists *bool                       `json:"priorityExists,omitempty"`
+	// requiredTags (List<string>) search options
+	RequiredTagsEq     *string   `json:"requiredTagsEq,omitempty"`
+	RequiredTagsNe     *string   `json:"requiredTagsNe,omitempty"`
+	RequiredTagsGt     *string   `json:"requiredTagsGt,omitempty"`
+	RequiredTagsGte    *string   `json:"requiredTagsGte,omitempty"`
+	RequiredTagsLt     *string   `json:"requiredTagsLt,omitempty"`
+	RequiredTagsLte    *string   `json:"requiredTagsLte,omitempty"`
+	RequiredTagsIn     *[]string `json:"requiredTagsIn,omitempty"`
+	RequiredTagsNin    *[]string `json:"requiredTagsNin,omitempty"`
+	RequiredTagsExists *bool     `json:"requiredTagsExists,omitempty"`
+	RequiredTagsLike   *string   `json:"requiredTagsLike,omitempty"`
+	RequiredTagsNlike  *string   `json:"requiredTagsNlike,omitempty"`
+	RequiredTagsEmpty  *bool     `json:"requiredTagsEmpty,omitempty"`
+	// reservation (TaskReservation) search options
+	Reservation *task_reservation.HTTPWhereClause `json:"reservation,omitempty"`
+	// restrictedNote (string) search options
+	RestrictedNoteEq     *string   `json:"restrictedNoteEq,omitempty"`
+	RestrictedNoteNe     *string   `json:"restrictedNoteNe,omitempty"`
+	RestrictedNoteGt     *string   `json:"restrictedNoteGt,omitempty"`
+	RestrictedNoteGte    *string   `json:"restrictedNoteGte,omitempty"`
+	RestrictedNoteLt     *string   `json:"restrictedNoteLt,omitempty"`
+	RestrictedNoteLte    *string   `json:"restrictedNoteLte,omitempty"`
+	RestrictedNoteIn     *[]string `json:"restrictedNoteIn,omitempty"`
+	RestrictedNoteNin    *[]string `json:"restrictedNoteNin,omitempty"`
+	RestrictedNoteExists *bool     `json:"restrictedNoteExists,omitempty"`
+	RestrictedNoteLike   *string   `json:"restrictedNoteLike,omitempty"`
+	RestrictedNoteNlike  *string   `json:"restrictedNoteNlike,omitempty"`
 	// status (TaskStatus) search options
 	StatusEq     *enum_task_status.Value   `json:"statusEq,omitempty"`
 	StatusNe     *enum_task_status.Value   `json:"statusNe,omitempty"`
@@ -337,6 +447,94 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 		elemcommentsEmpty0 := o.CommentsEmpty
 		to.CommentsEmpty = elemcommentsEmpty0
 	}
+	if o.Counter32Eq != nil {
+		elemcounter32Eq0 := o.Counter32Eq
+		to.Counter32Eq = elemcounter32Eq0
+	}
+	if o.Counter32Ne != nil {
+		elemcounter32Ne0 := o.Counter32Ne
+		to.Counter32Ne = elemcounter32Ne0
+	}
+	if o.Counter32Gt != nil {
+		elemcounter32Gt0 := o.Counter32Gt
+		to.Counter32Gt = elemcounter32Gt0
+	}
+	if o.Counter32Gte != nil {
+		elemcounter32Gte0 := o.Counter32Gte
+		to.Counter32Gte = elemcounter32Gte0
+	}
+	if o.Counter32Lt != nil {
+		elemcounter32Lt0 := o.Counter32Lt
+		to.Counter32Lt = elemcounter32Lt0
+	}
+	if o.Counter32Lte != nil {
+		elemcounter32Lte0 := o.Counter32Lte
+		to.Counter32Lte = elemcounter32Lte0
+	}
+	if o.Counter32In != nil {
+		elemcounter32In0 := make([]int32, 0)
+		for _, ocounter32In0 := range *o.Counter32In {
+			elemcounter32In1 := ocounter32In0
+			elemcounter32In0 = append(elemcounter32In0, elemcounter32In1)
+		}
+		to.Counter32In = &elemcounter32In0
+	}
+	if o.Counter32Nin != nil {
+		elemcounter32Nin0 := make([]int32, 0)
+		for _, ocounter32Nin0 := range *o.Counter32Nin {
+			elemcounter32Nin1 := ocounter32Nin0
+			elemcounter32Nin0 = append(elemcounter32Nin0, elemcounter32Nin1)
+		}
+		to.Counter32Nin = &elemcounter32Nin0
+	}
+	if o.Counter32Exists != nil {
+		elemcounter32Exists0 := o.Counter32Exists
+		to.Counter32Exists = elemcounter32Exists0
+	}
+	if o.Counter64Eq != nil {
+		elemcounter64Eq0 := o.Counter64Eq
+		to.Counter64Eq = elemcounter64Eq0
+	}
+	if o.Counter64Ne != nil {
+		elemcounter64Ne0 := o.Counter64Ne
+		to.Counter64Ne = elemcounter64Ne0
+	}
+	if o.Counter64Gt != nil {
+		elemcounter64Gt0 := o.Counter64Gt
+		to.Counter64Gt = elemcounter64Gt0
+	}
+	if o.Counter64Gte != nil {
+		elemcounter64Gte0 := o.Counter64Gte
+		to.Counter64Gte = elemcounter64Gte0
+	}
+	if o.Counter64Lt != nil {
+		elemcounter64Lt0 := o.Counter64Lt
+		to.Counter64Lt = elemcounter64Lt0
+	}
+	if o.Counter64Lte != nil {
+		elemcounter64Lte0 := o.Counter64Lte
+		to.Counter64Lte = elemcounter64Lte0
+	}
+	if o.Counter64In != nil {
+		elemcounter64In0 := make([]int64, 0)
+		for _, ocounter64In0 := range *o.Counter64In {
+			elemcounter64In1 := ocounter64In0
+			elemcounter64In0 = append(elemcounter64In0, elemcounter64In1)
+		}
+		to.Counter64In = &elemcounter64In0
+	}
+	if o.Counter64Nin != nil {
+		elemcounter64Nin0 := make([]int64, 0)
+		for _, ocounter64Nin0 := range *o.Counter64Nin {
+			elemcounter64Nin1 := ocounter64Nin0
+			elemcounter64Nin0 = append(elemcounter64Nin0, elemcounter64Nin1)
+		}
+		to.Counter64Nin = &elemcounter64Nin0
+	}
+	if o.Counter64Exists != nil {
+		elemcounter64Exists0 := o.Counter64Exists
+		to.Counter64Exists = elemcounter64Exists0
+	}
 	if o.Created != nil {
 		elemcreated0, err := o.Created.ToWhereClause()
 		if err != nil {
@@ -440,6 +638,13 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 		elemdueDateExists0 := o.DueDateExists
 		to.DueDateExists = elemdueDateExists0
 	}
+	if o.LatestComment != nil {
+		elemlatestComment0, err := o.LatestComment.ToWhereClause()
+		if err != nil {
+			return to, err
+		}
+		to.LatestComment = &elemlatestComment0
+	}
 	if o.PriorityEq != nil {
 		elempriorityEq0 := o.PriorityEq
 		to.PriorityEq = elempriorityEq0
@@ -483,6 +688,121 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 	if o.PriorityExists != nil {
 		elempriorityExists0 := o.PriorityExists
 		to.PriorityExists = elempriorityExists0
+	}
+	if o.RequiredTagsEq != nil {
+		elemrequiredTagsEq0 := o.RequiredTagsEq
+		to.RequiredTagsEq = elemrequiredTagsEq0
+	}
+	if o.RequiredTagsNe != nil {
+		elemrequiredTagsNe0 := o.RequiredTagsNe
+		to.RequiredTagsNe = elemrequiredTagsNe0
+	}
+	if o.RequiredTagsGt != nil {
+		elemrequiredTagsGt0 := o.RequiredTagsGt
+		to.RequiredTagsGt = elemrequiredTagsGt0
+	}
+	if o.RequiredTagsGte != nil {
+		elemrequiredTagsGte0 := o.RequiredTagsGte
+		to.RequiredTagsGte = elemrequiredTagsGte0
+	}
+	if o.RequiredTagsLt != nil {
+		elemrequiredTagsLt0 := o.RequiredTagsLt
+		to.RequiredTagsLt = elemrequiredTagsLt0
+	}
+	if o.RequiredTagsLte != nil {
+		elemrequiredTagsLte0 := o.RequiredTagsLte
+		to.RequiredTagsLte = elemrequiredTagsLte0
+	}
+	if o.RequiredTagsIn != nil {
+		elemrequiredTagsIn0 := make([]string, 0)
+		for _, orequiredTagsIn0 := range *o.RequiredTagsIn {
+			elemrequiredTagsIn1 := orequiredTagsIn0
+			elemrequiredTagsIn0 = append(elemrequiredTagsIn0, elemrequiredTagsIn1)
+		}
+		to.RequiredTagsIn = &elemrequiredTagsIn0
+	}
+	if o.RequiredTagsNin != nil {
+		elemrequiredTagsNin0 := make([]string, 0)
+		for _, orequiredTagsNin0 := range *o.RequiredTagsNin {
+			elemrequiredTagsNin1 := orequiredTagsNin0
+			elemrequiredTagsNin0 = append(elemrequiredTagsNin0, elemrequiredTagsNin1)
+		}
+		to.RequiredTagsNin = &elemrequiredTagsNin0
+	}
+	if o.RequiredTagsExists != nil {
+		elemrequiredTagsExists0 := o.RequiredTagsExists
+		to.RequiredTagsExists = elemrequiredTagsExists0
+	}
+	if o.RequiredTagsLike != nil {
+		elemrequiredTagsLike0 := o.RequiredTagsLike
+		to.RequiredTagsLike = elemrequiredTagsLike0
+	}
+	if o.RequiredTagsNlike != nil {
+		elemrequiredTagsNlike0 := o.RequiredTagsNlike
+		to.RequiredTagsNlike = elemrequiredTagsNlike0
+	}
+	if o.RequiredTagsEmpty != nil {
+		elemrequiredTagsEmpty0 := o.RequiredTagsEmpty
+		to.RequiredTagsEmpty = elemrequiredTagsEmpty0
+	}
+	if o.Reservation != nil {
+		elemreservation0, err := o.Reservation.ToWhereClause()
+		if err != nil {
+			return to, err
+		}
+		to.Reservation = &elemreservation0
+	}
+	if o.RestrictedNoteEq != nil {
+		elemrestrictedNoteEq0 := o.RestrictedNoteEq
+		to.RestrictedNoteEq = elemrestrictedNoteEq0
+	}
+	if o.RestrictedNoteNe != nil {
+		elemrestrictedNoteNe0 := o.RestrictedNoteNe
+		to.RestrictedNoteNe = elemrestrictedNoteNe0
+	}
+	if o.RestrictedNoteGt != nil {
+		elemrestrictedNoteGt0 := o.RestrictedNoteGt
+		to.RestrictedNoteGt = elemrestrictedNoteGt0
+	}
+	if o.RestrictedNoteGte != nil {
+		elemrestrictedNoteGte0 := o.RestrictedNoteGte
+		to.RestrictedNoteGte = elemrestrictedNoteGte0
+	}
+	if o.RestrictedNoteLt != nil {
+		elemrestrictedNoteLt0 := o.RestrictedNoteLt
+		to.RestrictedNoteLt = elemrestrictedNoteLt0
+	}
+	if o.RestrictedNoteLte != nil {
+		elemrestrictedNoteLte0 := o.RestrictedNoteLte
+		to.RestrictedNoteLte = elemrestrictedNoteLte0
+	}
+	if o.RestrictedNoteIn != nil {
+		elemrestrictedNoteIn0 := make([]string, 0)
+		for _, orestrictedNoteIn0 := range *o.RestrictedNoteIn {
+			elemrestrictedNoteIn1 := orestrictedNoteIn0
+			elemrestrictedNoteIn0 = append(elemrestrictedNoteIn0, elemrestrictedNoteIn1)
+		}
+		to.RestrictedNoteIn = &elemrestrictedNoteIn0
+	}
+	if o.RestrictedNoteNin != nil {
+		elemrestrictedNoteNin0 := make([]string, 0)
+		for _, orestrictedNoteNin0 := range *o.RestrictedNoteNin {
+			elemrestrictedNoteNin1 := orestrictedNoteNin0
+			elemrestrictedNoteNin0 = append(elemrestrictedNoteNin0, elemrestrictedNoteNin1)
+		}
+		to.RestrictedNoteNin = &elemrestrictedNoteNin0
+	}
+	if o.RestrictedNoteExists != nil {
+		elemrestrictedNoteExists0 := o.RestrictedNoteExists
+		to.RestrictedNoteExists = elemrestrictedNoteExists0
+	}
+	if o.RestrictedNoteLike != nil {
+		elemrestrictedNoteLike0 := o.RestrictedNoteLike
+		to.RestrictedNoteLike = elemrestrictedNoteLike0
+	}
+	if o.RestrictedNoteNlike != nil {
+		elemrestrictedNoteNlike0 := o.RestrictedNoteNlike
+		to.RestrictedNoteNlike = elemrestrictedNoteNlike0
 	}
 	if o.StatusEq != nil {
 		elemstatusEq0 := o.StatusEq
@@ -654,10 +974,13 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 }
 
 type HTTPSortParams struct {
-	AssigneeId *int8 `json:"assigneeId,omitempty"`
-	CreatedAt  *int8 `json:"createdAt,omitempty"`
-	Status     *int8 `json:"status,omitempty"`
-	UpdatedAt  *int8 `json:"updatedAt,omitempty"`
+	AssigneeId       *int8 `json:"assigneeId,omitempty"`
+	CreatedActorId   *int8 `json:"createdActorId,omitempty"`
+	CreatedActorType *int8 `json:"createdActorType,omitempty"`
+	CreatedAt        *int8 `json:"createdAt,omitempty"`
+	Status           *int8 `json:"status,omitempty"`
+	Title            *int8 `json:"title,omitempty"`
+	UpdatedAt        *int8 `json:"updatedAt,omitempty"`
 }
 
 func (s HTTPSortParams) ToSortParams() SortParams {
@@ -665,11 +988,20 @@ func (s HTTPSortParams) ToSortParams() SortParams {
 	if s.AssigneeId != nil {
 		to.AssigneeId = *s.AssigneeId
 	}
+	if s.CreatedActorId != nil {
+		to.CreatedActorId = *s.CreatedActorId
+	}
+	if s.CreatedActorType != nil {
+		to.CreatedActorType = *s.CreatedActorType
+	}
 	if s.CreatedAt != nil {
 		to.CreatedAt = *s.CreatedAt
 	}
 	if s.Status != nil {
 		to.Status = *s.Status
+	}
+	if s.Title != nil {
+		to.Title = *s.Title
 	}
 	if s.UpdatedAt != nil {
 		to.UpdatedAt = *s.UpdatedAt

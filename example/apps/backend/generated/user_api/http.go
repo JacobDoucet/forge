@@ -2,6 +2,8 @@ package user_api
 
 import (
 	"errors"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/account"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/group"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/user"
 )
 
@@ -49,6 +51,8 @@ func ToHTTPDeleteResult(id string) HTTPDeleteResult {
 
 type HTTPModel struct {
 	user.HTTPRecord `json:"user"`
+	Account         *account.HTTPRecord `json:"account,omitempty"`
+	Group           *group.HTTPRecord   `json:"group,omitempty"`
 }
 
 type HTTPModelList []HTTPModel
@@ -57,6 +61,20 @@ func (r *HTTPModel) ToDomainModel() (Model, error) {
 	m := Model{}
 	var err error
 	m.Model, err = r.ToModel()
+	if r.Account != nil {
+		val, toModelErr := r.Account.ToModel()
+		if toModelErr != nil {
+			err = errors.Join(err, toModelErr)
+		}
+		m.Account = &val
+	}
+	if r.Group != nil {
+		val, toModelErr := r.Group.ToModel()
+		if toModelErr != nil {
+			err = errors.Join(err, toModelErr)
+		}
+		m.Group = &val
+	}
 	return m, err
 }
 
@@ -77,6 +95,22 @@ func ToHTTPModel(r Model, projection Projection) (HTTPModel, error) {
 	m := HTTPModel{}
 	var err error
 	m.HTTPRecord, err = r.ToHTTPRecord(projection.Projection)
+	if r.Account != nil && projection.Account != nil {
+		refProjection := *projection.Account
+		val, toHTTPRecordErr := r.Account.ToHTTPRecord(refProjection)
+		if toHTTPRecordErr != nil {
+			err = errors.Join(err, toHTTPRecordErr)
+		}
+		m.Account = &val
+	}
+	if r.Group != nil && projection.Group != nil {
+		refProjection := *projection.Group
+		val, toHTTPRecordErr := r.Group.ToHTTPRecord(refProjection)
+		if toHTTPRecordErr != nil {
+			err = errors.Join(err, toHTTPRecordErr)
+		}
+		m.Group = &val
+	}
 	return m, err
 }
 

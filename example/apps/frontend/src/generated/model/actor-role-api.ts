@@ -13,4 +13,16 @@ export type ActorRoleSearchQuery = {
     roleIn?: Role[];
     roleNin?: Role[];
     roleExists?: boolean;
+    // tenantId (string) search options
+    tenantIdEq?: string;
+    tenantIdNe?: string;
+    tenantIdGt?: string;
+    tenantIdGte?: string;
+    tenantIdLt?: string;
+    tenantIdLte?: string;
+    tenantIdIn?: string[];
+    tenantIdNin?: string[];
+    tenantIdExists?: boolean;
+    tenantIdLike?: string;
+    tenantIdNlike?: string;
 }

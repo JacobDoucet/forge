@@ -118,3 +118,68 @@ func FromMongoQueryResultDataList(dbRecords []task_mongo.Model) ([]Model, error)
 	}
 	return ms, err
 }
+
+func (m *mongoClient) Aggregate(ctx context.Context, where WhereClause, options AggregateOptions) (AggregateResult, error) {
+	mongoWhereClause, err := where.Task.ToMongoWhereClause()
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	// Convert API aggregate options to mongo aggregate options
+	mongoAggFields := make([]task_mongo.AggregateFieldSpec, len(options.Fields))
+	for i, f := range options.Fields {
+		mongoAggFields[i] = task_mongo.AggregateFieldSpec{
+			Field:  string(f.Field),
+			Method: task_mongo.AggregateMethod(f.Method),
+			Alias:  f.Alias,
+		}
+	}
+
+	// Convert group-by fields to strings
+	mongoGroupBy := make([]string, len(options.GroupBy))
+	for i, g := range options.GroupBy {
+		mongoGroupBy[i] = string(g)
+	}
+
+	mongoAggOptions := task_mongo.AggregateOptions{
+		Fields:  mongoAggFields,
+		GroupBy: mongoGroupBy,
+	}
+
+	result, err := task_mongo.Aggregate(
+		ctx,
+		m.db,
+		task_mongo.WhereClause{
+			Task: mongoWhereClause,
+		},
+		mongoAggOptions,
+	)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	// Convert mongo result to API result
+	apiResults := make([]AggregateResultRow, len(result.Data))
+	for i, r := range result.Data {
+		row := AggregateResultRow{
+			// Copy metadata
+			GroupKeys:     r.GroupKeys,
+			AggregateKeys: r.AggregateKeys,
+		}
+		// Copy group-by fields (with type conversion for refs)
+		row.AssigneeId = r.AssigneeId
+		row.Counter32 = r.Counter32
+		row.Counter64 = r.Counter64
+		row.Description = r.Description
+		row.DueDate = r.DueDate
+		row.RestrictedNote = r.RestrictedNote
+		row.Title = r.Title
+		// Copy aggregate fields (only those not in group-by)
+		apiResults[i] = row
+	}
+
+	return AggregateResult{
+		Data:  apiResults,
+		Total: result.Total,
+	}, nil
+}

@@ -32,12 +32,40 @@ func HasWritePermissions(m Model, actor permissions.Actor) bool {
 }
 
 func ProjectReadPermissions(p Projection, actor permissions.Actor) Projection {
+    roleMap := actor.GetRoleMap()
+    if hasSuper, _ := roleMap[enum_role.Super]; hasSuper {
+        return p
+    }
+    if !hasRestrictedNoteReadPermission(actor, roleMap) {
+        p.RestrictedNote = false
+    }
     return p
 }
 
 func ProjectWritePermissions(p Projection, actor permissions.Actor) Projection {
+    roleMap := actor.GetRoleMap()
+    if hasSuper, _ := roleMap[enum_role.Super]; hasSuper {
+        return p
+    }
+    if !hasRestrictedNoteWritePermission(actor, roleMap) {
+        p.RestrictedNote = false
+    }
     return p
 }
+func hasRestrictedNoteReadPermission(actor permissions.Actor, roleMap permissions.RoleMap) bool {
+    if roleMap[enum_role.Admin] {
+      return true
+    }
+    return false
+}
+
+func hasRestrictedNoteWritePermission(actor permissions.Actor, roleMap permissions.RoleMap) bool {
+    if roleMap[enum_role.Admin] {
+      return true
+    }
+    return false
+}
+
 
 // Permissions on query
 

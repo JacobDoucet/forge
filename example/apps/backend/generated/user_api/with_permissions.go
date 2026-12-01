@@ -2,9 +2,11 @@ package user_api
 
 import (
 	"context"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/account"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_trace"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/coded_error"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_role"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/group"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/user"
 	"strings"
@@ -70,10 +72,20 @@ func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Ac
 	if err != nil {
 		return QueryResult{}, Projection{}, err
 	}
+	whereAccount, err := account.ApplyActorReadPermissionsToWhereClause(actor, account.WhereClause{})
+	if err != nil {
+		projection.Account = nil
+	}
+	whereGroup, err := group.ApplyActorReadPermissionsToWhereClause(actor, group.WhereClause{})
+	if err != nil {
+		projection.Group = nil
+	}
 
 	options.Projection = &projection
 	result, err := c.client.Search(ctx, WhereClause{
-		User: where,
+		User:    where,
+		Account: whereAccount,
+		Group:   whereGroup,
 	}, options)
 
 	for _, hook := range c.hooks {
@@ -381,4 +393,21 @@ func (c *clientWithPermissions) PaginateAll(ctx context.Context, actor permissio
 	}()
 
 	return modelCh, errCh
+}
+
+func (c *clientWithPermissions) Aggregate(ctx context.Context, actor permissions.Actor, query user.WhereClause, options AggregateOptions) (AggregateResult, error) {
+	// Apply read permissions to the where clause
+	where, err := user.ApplyActorReadPermissionsToWhereClause(actor, query)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	result, err := c.client.Aggregate(ctx, WhereClause{
+		User: where,
+	}, options)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+
+	return result, nil
 }

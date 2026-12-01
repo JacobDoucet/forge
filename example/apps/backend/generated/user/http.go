@@ -3,20 +3,27 @@ package user
 import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_role"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_trace"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/capability_ceiling"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_role"
 )
 
 type HTTPRecord struct {
-	Id            *string                  `json:"id,omitempty"`
-	ActorRoles    *[]actor_role.HTTPRecord `json:"actorRoles,omitempty"`
-	Created       *actor_trace.HTTPRecord  `json:"created,omitempty"`
-	Email         *string                  `json:"email,omitempty"`
-	FirstName     *string                  `json:"firstName,omitempty"`
-	Language      *string                  `json:"language,omitempty"`
-	LastName      *string                  `json:"lastName,omitempty"`
-	Role          *enum_role.Value         `json:"role,omitempty"`
-	Updated       *actor_trace.HTTPRecord  `json:"updated,omitempty"`
-	UpdatedByUser *actor_trace.HTTPRecord  `json:"updatedByUser,omitempty"`
+	Id                *string                        `json:"id,omitempty"`
+	AccountId         *string                        `json:"accountId,omitempty"`
+	ActorRoles        *[]actor_role.HTTPRecord       `json:"actorRoles,omitempty"`
+	AllowedScopes     *[]string                      `json:"allowedScopes,omitempty"`
+	AuthorityRevision *int64                         `json:"authorityRevision,omitempty"`
+	Ceiling           *capability_ceiling.HTTPRecord `json:"ceiling,omitempty"`
+	Created           *actor_trace.HTTPRecord        `json:"created,omitempty"`
+	Email             *string                        `json:"email,omitempty"`
+	FirstName         *string                        `json:"firstName,omitempty"`
+	GroupId           *string                        `json:"groupId,omitempty"`
+	Language          *string                        `json:"language,omitempty"`
+	LastName          *string                        `json:"lastName,omitempty"`
+	Role              *enum_role.Value               `json:"role,omitempty"`
+	TenantId          *string                        `json:"tenantId,omitempty"`
+	Updated           *actor_trace.HTTPRecord        `json:"updated,omitempty"`
+	UpdatedByUser     *actor_trace.HTTPRecord        `json:"updatedByUser,omitempty"`
 }
 
 func (r *HTTPRecord) ToModel() (Model, error) {
@@ -24,6 +31,10 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 	if r.Id != nil {
 		elemid0 := r.Id
 		m.Id = *elemid0
+	}
+	if r.AccountId != nil {
+		elemaccountId0 := r.AccountId
+		m.AccountId = *elemaccountId0
 	}
 	if r.ActorRoles != nil {
 		elemactorRoles0 := make([]actor_role.Model, 0)
@@ -35,6 +46,25 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 			elemactorRoles0 = append(elemactorRoles0, elemactorRoles1)
 		}
 		m.ActorRoles = elemactorRoles0
+	}
+	if r.AllowedScopes != nil {
+		elemallowedScopes0 := make([]string, 0)
+		for _, rallowedScopes0 := range *r.AllowedScopes {
+			elemallowedScopes1 := rallowedScopes0
+			elemallowedScopes0 = append(elemallowedScopes0, elemallowedScopes1)
+		}
+		m.AllowedScopes = elemallowedScopes0
+	}
+	if r.AuthorityRevision != nil {
+		elemauthorityRevision0 := r.AuthorityRevision
+		m.AuthorityRevision = *elemauthorityRevision0
+	}
+	if r.Ceiling != nil {
+		elemceiling0, err := r.Ceiling.ToModel()
+		if err != nil {
+			return m, err
+		}
+		m.Ceiling = elemceiling0
 	}
 	if r.Created != nil {
 		elemcreated0, err := r.Created.ToModel()
@@ -51,6 +81,10 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 		elemfirstName0 := r.FirstName
 		m.FirstName = *elemfirstName0
 	}
+	if r.GroupId != nil {
+		elemgroupId0 := r.GroupId
+		m.GroupId = *elemgroupId0
+	}
 	if r.Language != nil {
 		elemlanguage0 := r.Language
 		m.Language = *elemlanguage0
@@ -62,6 +96,10 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 	if r.Role != nil {
 		elemrole0 := r.Role
 		m.Role = *elemrole0
+	}
+	if r.TenantId != nil {
+		elemtenantId0 := r.TenantId
+		m.TenantId = *elemtenantId0
 	}
 	if r.Updated != nil {
 		elemupdated0, err := r.Updated.ToModel()
@@ -85,9 +123,22 @@ func (r *HTTPRecord) ToProjection() (Projection, error) {
 	if r.Id != nil {
 		p.Id = true
 	}
+	if r.AccountId != nil {
+		p.AccountId = true
+	}
 	if r.ActorRoles != nil {
 		p.ActorRoles = true
 		p.ActorRolesFields = actor_role.NewProjection(true)
+	}
+	if r.AllowedScopes != nil {
+		p.AllowedScopes = true
+	}
+	if r.AuthorityRevision != nil {
+		p.AuthorityRevision = true
+	}
+	if r.Ceiling != nil {
+		p.Ceiling = true
+		p.CeilingFields = capability_ceiling.NewProjection(true)
 	}
 	if r.Created != nil {
 		p.Created = true
@@ -99,6 +150,9 @@ func (r *HTTPRecord) ToProjection() (Projection, error) {
 	if r.FirstName != nil {
 		p.FirstName = true
 	}
+	if r.GroupId != nil {
+		p.GroupId = true
+	}
 	if r.Language != nil {
 		p.Language = true
 	}
@@ -107,6 +161,9 @@ func (r *HTTPRecord) ToProjection() (Projection, error) {
 	}
 	if r.Role != nil {
 		p.Role = true
+	}
+	if r.TenantId != nil {
+		p.TenantId = true
 	}
 	if r.Updated != nil {
 		p.Updated = true
@@ -132,9 +189,39 @@ type HTTPWhereClause struct {
 	IdIn     *[]string `json:"idIn,omitempty"`
 	IdNin    *[]string `json:"idNin,omitempty"`
 	IdExists *bool     `json:"idExists,omitempty"`
+	// accountId (Ref<Account>) search options
+	AccountIdEq     *string   `json:"accountIdEq,omitempty"`
+	AccountIdIn     *[]string `json:"accountIdIn,omitempty"`
+	AccountIdNin    *[]string `json:"accountIdNin,omitempty"`
+	AccountIdExists *bool     `json:"accountIdExists,omitempty"`
 	// actorRoles (List<ActorRole>) search options
 	ActorRoles      *actor_role.HTTPWhereClause `json:"actorRoles,omitempty"`
 	ActorRolesEmpty *bool                       `json:"actorRolesEmpty,omitempty"`
+	// allowedScopes (List<string>) search options
+	AllowedScopesEq     *string   `json:"allowedScopesEq,omitempty"`
+	AllowedScopesNe     *string   `json:"allowedScopesNe,omitempty"`
+	AllowedScopesGt     *string   `json:"allowedScopesGt,omitempty"`
+	AllowedScopesGte    *string   `json:"allowedScopesGte,omitempty"`
+	AllowedScopesLt     *string   `json:"allowedScopesLt,omitempty"`
+	AllowedScopesLte    *string   `json:"allowedScopesLte,omitempty"`
+	AllowedScopesIn     *[]string `json:"allowedScopesIn,omitempty"`
+	AllowedScopesNin    *[]string `json:"allowedScopesNin,omitempty"`
+	AllowedScopesExists *bool     `json:"allowedScopesExists,omitempty"`
+	AllowedScopesLike   *string   `json:"allowedScopesLike,omitempty"`
+	AllowedScopesNlike  *string   `json:"allowedScopesNlike,omitempty"`
+	AllowedScopesEmpty  *bool     `json:"allowedScopesEmpty,omitempty"`
+	// authorityRevision (int64) search options
+	AuthorityRevisionEq     *int64   `json:"authorityRevisionEq,omitempty"`
+	AuthorityRevisionNe     *int64   `json:"authorityRevisionNe,omitempty"`
+	AuthorityRevisionGt     *int64   `json:"authorityRevisionGt,omitempty"`
+	AuthorityRevisionGte    *int64   `json:"authorityRevisionGte,omitempty"`
+	AuthorityRevisionLt     *int64   `json:"authorityRevisionLt,omitempty"`
+	AuthorityRevisionLte    *int64   `json:"authorityRevisionLte,omitempty"`
+	AuthorityRevisionIn     *[]int64 `json:"authorityRevisionIn,omitempty"`
+	AuthorityRevisionNin    *[]int64 `json:"authorityRevisionNin,omitempty"`
+	AuthorityRevisionExists *bool    `json:"authorityRevisionExists,omitempty"`
+	// ceiling (CapabilityCeiling) search options
+	Ceiling *capability_ceiling.HTTPWhereClause `json:"ceiling,omitempty"`
 	// created (ActorTrace) search options
 	Created *actor_trace.HTTPWhereClause `json:"created,omitempty"`
 	// email (string) search options
@@ -161,6 +248,11 @@ type HTTPWhereClause struct {
 	FirstNameExists *bool     `json:"firstNameExists,omitempty"`
 	FirstNameLike   *string   `json:"firstNameLike,omitempty"`
 	FirstNameNlike  *string   `json:"firstNameNlike,omitempty"`
+	// groupId (Ref<Group>) search options
+	GroupIdEq     *string   `json:"groupIdEq,omitempty"`
+	GroupIdIn     *[]string `json:"groupIdIn,omitempty"`
+	GroupIdNin    *[]string `json:"groupIdNin,omitempty"`
+	GroupIdExists *bool     `json:"groupIdExists,omitempty"`
 	// language (string) search options
 	LanguageEq     *string   `json:"languageEq,omitempty"`
 	LanguageNe     *string   `json:"languageNe,omitempty"`
@@ -195,6 +287,18 @@ type HTTPWhereClause struct {
 	RoleIn     *[]enum_role.Value `json:"roleIn,omitempty"`
 	RoleNin    *[]enum_role.Value `json:"roleNin,omitempty"`
 	RoleExists *bool              `json:"roleExists,omitempty"`
+	// tenantId (string) search options
+	TenantIdEq     *string   `json:"tenantIdEq,omitempty"`
+	TenantIdNe     *string   `json:"tenantIdNe,omitempty"`
+	TenantIdGt     *string   `json:"tenantIdGt,omitempty"`
+	TenantIdGte    *string   `json:"tenantIdGte,omitempty"`
+	TenantIdLt     *string   `json:"tenantIdLt,omitempty"`
+	TenantIdLte    *string   `json:"tenantIdLte,omitempty"`
+	TenantIdIn     *[]string `json:"tenantIdIn,omitempty"`
+	TenantIdNin    *[]string `json:"tenantIdNin,omitempty"`
+	TenantIdExists *bool     `json:"tenantIdExists,omitempty"`
+	TenantIdLike   *string   `json:"tenantIdLike,omitempty"`
+	TenantIdNlike  *string   `json:"tenantIdNlike,omitempty"`
 	// updated (ActorTrace) search options
 	Updated *actor_trace.HTTPWhereClause `json:"updated,omitempty"`
 	// updatedByUser (ActorTrace) search options
@@ -240,6 +344,30 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 		elemidExists0 := o.IdExists
 		to.IdExists = elemidExists0
 	}
+	if o.AccountIdEq != nil {
+		elemaccountIdEq0 := o.AccountIdEq
+		to.AccountIdEq = elemaccountIdEq0
+	}
+	if o.AccountIdIn != nil {
+		elemaccountIdIn0 := make([]string, 0)
+		for _, oaccountIdIn0 := range *o.AccountIdIn {
+			elemaccountIdIn1 := oaccountIdIn0
+			elemaccountIdIn0 = append(elemaccountIdIn0, elemaccountIdIn1)
+		}
+		to.AccountIdIn = &elemaccountIdIn0
+	}
+	if o.AccountIdNin != nil {
+		elemaccountIdNin0 := make([]string, 0)
+		for _, oaccountIdNin0 := range *o.AccountIdNin {
+			elemaccountIdNin1 := oaccountIdNin0
+			elemaccountIdNin0 = append(elemaccountIdNin0, elemaccountIdNin1)
+		}
+		to.AccountIdNin = &elemaccountIdNin0
+	}
+	if o.AccountIdExists != nil {
+		elemaccountIdExists0 := o.AccountIdExists
+		to.AccountIdExists = elemaccountIdExists0
+	}
 	if o.ActorRoles != nil {
 		elemactorRoles0, err := o.ActorRoles.ToWhereClause()
 		if err != nil {
@@ -250,6 +378,113 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 	if o.ActorRolesEmpty != nil {
 		elemactorRolesEmpty0 := o.ActorRolesEmpty
 		to.ActorRolesEmpty = elemactorRolesEmpty0
+	}
+	if o.AllowedScopesEq != nil {
+		elemallowedScopesEq0 := o.AllowedScopesEq
+		to.AllowedScopesEq = elemallowedScopesEq0
+	}
+	if o.AllowedScopesNe != nil {
+		elemallowedScopesNe0 := o.AllowedScopesNe
+		to.AllowedScopesNe = elemallowedScopesNe0
+	}
+	if o.AllowedScopesGt != nil {
+		elemallowedScopesGt0 := o.AllowedScopesGt
+		to.AllowedScopesGt = elemallowedScopesGt0
+	}
+	if o.AllowedScopesGte != nil {
+		elemallowedScopesGte0 := o.AllowedScopesGte
+		to.AllowedScopesGte = elemallowedScopesGte0
+	}
+	if o.AllowedScopesLt != nil {
+		elemallowedScopesLt0 := o.AllowedScopesLt
+		to.AllowedScopesLt = elemallowedScopesLt0
+	}
+	if o.AllowedScopesLte != nil {
+		elemallowedScopesLte0 := o.AllowedScopesLte
+		to.AllowedScopesLte = elemallowedScopesLte0
+	}
+	if o.AllowedScopesIn != nil {
+		elemallowedScopesIn0 := make([]string, 0)
+		for _, oallowedScopesIn0 := range *o.AllowedScopesIn {
+			elemallowedScopesIn1 := oallowedScopesIn0
+			elemallowedScopesIn0 = append(elemallowedScopesIn0, elemallowedScopesIn1)
+		}
+		to.AllowedScopesIn = &elemallowedScopesIn0
+	}
+	if o.AllowedScopesNin != nil {
+		elemallowedScopesNin0 := make([]string, 0)
+		for _, oallowedScopesNin0 := range *o.AllowedScopesNin {
+			elemallowedScopesNin1 := oallowedScopesNin0
+			elemallowedScopesNin0 = append(elemallowedScopesNin0, elemallowedScopesNin1)
+		}
+		to.AllowedScopesNin = &elemallowedScopesNin0
+	}
+	if o.AllowedScopesExists != nil {
+		elemallowedScopesExists0 := o.AllowedScopesExists
+		to.AllowedScopesExists = elemallowedScopesExists0
+	}
+	if o.AllowedScopesLike != nil {
+		elemallowedScopesLike0 := o.AllowedScopesLike
+		to.AllowedScopesLike = elemallowedScopesLike0
+	}
+	if o.AllowedScopesNlike != nil {
+		elemallowedScopesNlike0 := o.AllowedScopesNlike
+		to.AllowedScopesNlike = elemallowedScopesNlike0
+	}
+	if o.AllowedScopesEmpty != nil {
+		elemallowedScopesEmpty0 := o.AllowedScopesEmpty
+		to.AllowedScopesEmpty = elemallowedScopesEmpty0
+	}
+	if o.AuthorityRevisionEq != nil {
+		elemauthorityRevisionEq0 := o.AuthorityRevisionEq
+		to.AuthorityRevisionEq = elemauthorityRevisionEq0
+	}
+	if o.AuthorityRevisionNe != nil {
+		elemauthorityRevisionNe0 := o.AuthorityRevisionNe
+		to.AuthorityRevisionNe = elemauthorityRevisionNe0
+	}
+	if o.AuthorityRevisionGt != nil {
+		elemauthorityRevisionGt0 := o.AuthorityRevisionGt
+		to.AuthorityRevisionGt = elemauthorityRevisionGt0
+	}
+	if o.AuthorityRevisionGte != nil {
+		elemauthorityRevisionGte0 := o.AuthorityRevisionGte
+		to.AuthorityRevisionGte = elemauthorityRevisionGte0
+	}
+	if o.AuthorityRevisionLt != nil {
+		elemauthorityRevisionLt0 := o.AuthorityRevisionLt
+		to.AuthorityRevisionLt = elemauthorityRevisionLt0
+	}
+	if o.AuthorityRevisionLte != nil {
+		elemauthorityRevisionLte0 := o.AuthorityRevisionLte
+		to.AuthorityRevisionLte = elemauthorityRevisionLte0
+	}
+	if o.AuthorityRevisionIn != nil {
+		elemauthorityRevisionIn0 := make([]int64, 0)
+		for _, oauthorityRevisionIn0 := range *o.AuthorityRevisionIn {
+			elemauthorityRevisionIn1 := oauthorityRevisionIn0
+			elemauthorityRevisionIn0 = append(elemauthorityRevisionIn0, elemauthorityRevisionIn1)
+		}
+		to.AuthorityRevisionIn = &elemauthorityRevisionIn0
+	}
+	if o.AuthorityRevisionNin != nil {
+		elemauthorityRevisionNin0 := make([]int64, 0)
+		for _, oauthorityRevisionNin0 := range *o.AuthorityRevisionNin {
+			elemauthorityRevisionNin1 := oauthorityRevisionNin0
+			elemauthorityRevisionNin0 = append(elemauthorityRevisionNin0, elemauthorityRevisionNin1)
+		}
+		to.AuthorityRevisionNin = &elemauthorityRevisionNin0
+	}
+	if o.AuthorityRevisionExists != nil {
+		elemauthorityRevisionExists0 := o.AuthorityRevisionExists
+		to.AuthorityRevisionExists = elemauthorityRevisionExists0
+	}
+	if o.Ceiling != nil {
+		elemceiling0, err := o.Ceiling.ToWhereClause()
+		if err != nil {
+			return to, err
+		}
+		to.Ceiling = &elemceiling0
 	}
 	if o.Created != nil {
 		elemcreated0, err := o.Created.ToWhereClause()
@@ -361,6 +596,30 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 	if o.FirstNameNlike != nil {
 		elemfirstNameNlike0 := o.FirstNameNlike
 		to.FirstNameNlike = elemfirstNameNlike0
+	}
+	if o.GroupIdEq != nil {
+		elemgroupIdEq0 := o.GroupIdEq
+		to.GroupIdEq = elemgroupIdEq0
+	}
+	if o.GroupIdIn != nil {
+		elemgroupIdIn0 := make([]string, 0)
+		for _, ogroupIdIn0 := range *o.GroupIdIn {
+			elemgroupIdIn1 := ogroupIdIn0
+			elemgroupIdIn0 = append(elemgroupIdIn0, elemgroupIdIn1)
+		}
+		to.GroupIdIn = &elemgroupIdIn0
+	}
+	if o.GroupIdNin != nil {
+		elemgroupIdNin0 := make([]string, 0)
+		for _, ogroupIdNin0 := range *o.GroupIdNin {
+			elemgroupIdNin1 := ogroupIdNin0
+			elemgroupIdNin0 = append(elemgroupIdNin0, elemgroupIdNin1)
+		}
+		to.GroupIdNin = &elemgroupIdNin0
+	}
+	if o.GroupIdExists != nil {
+		elemgroupIdExists0 := o.GroupIdExists
+		to.GroupIdExists = elemgroupIdExists0
 	}
 	if o.LanguageEq != nil {
 		elemlanguageEq0 := o.LanguageEq
@@ -509,6 +768,58 @@ func (o HTTPWhereClause) ToWhereClause() (WhereClause, error) {
 	if o.RoleExists != nil {
 		elemroleExists0 := o.RoleExists
 		to.RoleExists = elemroleExists0
+	}
+	if o.TenantIdEq != nil {
+		elemtenantIdEq0 := o.TenantIdEq
+		to.TenantIdEq = elemtenantIdEq0
+	}
+	if o.TenantIdNe != nil {
+		elemtenantIdNe0 := o.TenantIdNe
+		to.TenantIdNe = elemtenantIdNe0
+	}
+	if o.TenantIdGt != nil {
+		elemtenantIdGt0 := o.TenantIdGt
+		to.TenantIdGt = elemtenantIdGt0
+	}
+	if o.TenantIdGte != nil {
+		elemtenantIdGte0 := o.TenantIdGte
+		to.TenantIdGte = elemtenantIdGte0
+	}
+	if o.TenantIdLt != nil {
+		elemtenantIdLt0 := o.TenantIdLt
+		to.TenantIdLt = elemtenantIdLt0
+	}
+	if o.TenantIdLte != nil {
+		elemtenantIdLte0 := o.TenantIdLte
+		to.TenantIdLte = elemtenantIdLte0
+	}
+	if o.TenantIdIn != nil {
+		elemtenantIdIn0 := make([]string, 0)
+		for _, otenantIdIn0 := range *o.TenantIdIn {
+			elemtenantIdIn1 := otenantIdIn0
+			elemtenantIdIn0 = append(elemtenantIdIn0, elemtenantIdIn1)
+		}
+		to.TenantIdIn = &elemtenantIdIn0
+	}
+	if o.TenantIdNin != nil {
+		elemtenantIdNin0 := make([]string, 0)
+		for _, otenantIdNin0 := range *o.TenantIdNin {
+			elemtenantIdNin1 := otenantIdNin0
+			elemtenantIdNin0 = append(elemtenantIdNin0, elemtenantIdNin1)
+		}
+		to.TenantIdNin = &elemtenantIdNin0
+	}
+	if o.TenantIdExists != nil {
+		elemtenantIdExists0 := o.TenantIdExists
+		to.TenantIdExists = elemtenantIdExists0
+	}
+	if o.TenantIdLike != nil {
+		elemtenantIdLike0 := o.TenantIdLike
+		to.TenantIdLike = elemtenantIdLike0
+	}
+	if o.TenantIdNlike != nil {
+		elemtenantIdNlike0 := o.TenantIdNlike
+		to.TenantIdNlike = elemtenantIdNlike0
 	}
 	if o.Updated != nil {
 		elemupdated0, err := o.Updated.ToWhereClause()

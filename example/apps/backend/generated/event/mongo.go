@@ -119,22 +119,30 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 	if o.IdEq != nil {
 		query := bson.M{}
 		query["_id"] = o.IdEq
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.IdIn != nil {
 		query := bson.M{}
 		query["_id"] = bson.M{"$in": o.IdIn}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.IdNin != nil {
 		query := bson.M{}
 		query["_id"] = bson.M{"$nin": o.IdNin}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.IdExists != nil {
 		query := bson.M{}
 		query["_id"] = bson.M{"$exists": *o.IdExists}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.Created != nil {
 		query := bson.M{}
@@ -147,11 +155,11 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 			if !ok {
 				continue
 			}
-			for k, v := range partAsBsonM {
-				query["created."+k] = v
-			}
+			and = append(and, prefixNestedQuery("created.", partAsBsonM))
 		}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.Subjects != nil {
 		query := bson.M{}
@@ -164,11 +172,11 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 			if !ok {
 				continue
 			}
-			for k, v := range partAsBsonM {
-				query["subjects."+k] = v
-			}
+			and = append(and, prefixNestedQuery("subjects.", partAsBsonM))
 		}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.SubjectsEmpty != nil {
 		query := bson.M{}
@@ -185,52 +193,72 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 				"$exists": true,
 			}
 		}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeEq != nil {
 		query := bson.M{}
 		query["type"] = o.TypeEq
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeNe != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$ne": o.TypeNe}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeGt != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$gt": o.TypeGt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeGte != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$gte": o.TypeGte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeLt != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$lt": o.TypeLt}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeLte != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$lte": o.TypeLte}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeIn != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$in": o.TypeIn}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeNin != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$nin": o.TypeNin}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.TypeExists != nil {
 		query := bson.M{}
 		query["type"] = bson.M{"$exists": *o.TypeExists}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.Updated != nil {
 		query := bson.M{}
@@ -243,11 +271,11 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 			if !ok {
 				continue
 			}
-			for k, v := range partAsBsonM {
-				query["updated."+k] = v
-			}
+			and = append(and, prefixNestedQuery("updated.", partAsBsonM))
 		}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	if o.UpdatedByUser != nil {
 		query := bson.M{}
@@ -260,13 +288,36 @@ func (o MongoWhereClause) GetQueryParts() (bson.A, error) {
 			if !ok {
 				continue
 			}
-			for k, v := range partAsBsonM {
-				query["updatedByUser."+k] = v
-			}
+			and = append(and, prefixNestedQuery("updatedByUser.", partAsBsonM))
 		}
-		and = append(and, query)
+		if len(query) > 0 {
+			and = append(and, query)
+		}
 	}
 	return and, nil
+}
+
+// prefixNestedQuery preserves independent predicates on the same leaf and
+// recursively prefixes logical clauses, never the operators themselves.
+func prefixNestedQuery(prefix string, query bson.M) bson.M {
+	result := bson.M{}
+	for key, value := range query {
+		switch key {
+		case "$and", "$or", "$nor":
+			if clauses, ok := value.(bson.A); ok {
+				next := bson.A{}
+				for _, clause := range clauses {
+					if item, ok := clause.(bson.M); ok {
+						next = append(next, prefixNestedQuery(prefix, item))
+					}
+				}
+				result[key] = next
+			}
+		default:
+			result[prefix+key] = value
+		}
+	}
+	return result
 }
 
 type MongoSortParams struct {

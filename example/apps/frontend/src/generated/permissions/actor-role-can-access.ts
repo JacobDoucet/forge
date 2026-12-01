@@ -6,6 +6,7 @@ import { ActorCanAccessFunc } from './actor';
 type canAccessActorRole<T = ActorRole> = ActorCanAccessFunc<T> & {
     field: {
         role: ActorCanAccessFunc<ActorRole>;
+        tenantId: ActorCanAccessFunc<ActorRole>;
     }
 };
 
@@ -29,6 +30,7 @@ export function NewCanReadActorRole<T = ActorRole>(canAccessObj: ActorCanAccessF
         {
             field: {
                 role: (_actorRoles: ActorRole[], _obj?: ActorRole) =>  true,
+                tenantId: (_actorRoles: ActorRole[], _obj?: ActorRole) =>  true,
             },
         },
     );
@@ -42,6 +44,7 @@ export function NewCanWriteActorRole<T = ActorRole>(canAccessObj: ActorCanAccess
         {
             field: {
                 role: (_actorRoles: ActorRole[], _obj?: ActorRole) =>  true,
+                tenantId: (_actorRoles: ActorRole[], _obj?: ActorRole) =>  true,
             },
         },
     );

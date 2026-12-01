@@ -14,10 +14,10 @@ const (
 	CodeNotFound            Code = "NOT_FOUND"
 	CodeMethodNotAllowed    Code = "METHOD_NOT_ALLOWED"
 	CodeEntityAlreadyExists Code = "ENTITY_ALREADY_EXISTS"
-	CodeInvalidTaskStatus   Code = "INVALID_TASK_STATUS"
-	CodeProjectNotFound     Code = "PROJECT_NOT_FOUND"
 	CodeUnexpected          Code = "UNEXPECTED"
+	CodeProjectNotFound     Code = "PROJECT_NOT_FOUND"
 	CodeTaskNotFound        Code = "TASK_NOT_FOUND"
+	CodeInvalidTaskStatus   Code = "INVALID_TASK_STATUS"
 )
 
 type customError struct {
@@ -112,12 +112,12 @@ func NewInvalidTaskStatusError(message ...string) error {
 	return newCustomError(CodeInvalidTaskStatus, 500, msg)
 }
 
-func NewProjectNotFoundError(message ...string) error {
-	msg := "The requested project was not found"
+func NewTaskNotFoundError(message ...string) error {
+	msg := "The requested task was not found"
 	if len(message) > 0 {
 		msg = msg + ": " + strings.Join(message, ". ")
 	}
-	return newCustomError(CodeProjectNotFound, 500, msg)
+	return newCustomError(CodeTaskNotFound, 500, msg)
 }
 
 func NewUnexpectedError(message ...string) error {
@@ -128,10 +128,10 @@ func NewUnexpectedError(message ...string) error {
 	return newCustomError(CodeUnexpected, 500, msg)
 }
 
-func NewTaskNotFoundError(message ...string) error {
-	msg := "The requested task was not found"
+func NewProjectNotFoundError(message ...string) error {
+	msg := "The requested project was not found"
 	if len(message) > 0 {
 		msg = msg + ": " + strings.Join(message, ". ")
 	}
-	return newCustomError(CodeTaskNotFound, 500, msg)
+	return newCustomError(CodeProjectNotFound, 500, msg)
 }
