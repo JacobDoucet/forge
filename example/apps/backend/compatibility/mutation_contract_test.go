@@ -2,10 +2,13 @@ package compatibility
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/core"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/mongocompiler"
 )
 
 func TestMutationContract(t *testing.T) {
@@ -133,4 +136,44 @@ func TestStructuredMutationContract(t *testing.T) {
 	protected.Protected=true
 	schema["attempt"]=protected
 	if err:=schema.Validate(mutation.Request{ID:"action",Operations:mutation.New(r.Set(next))});!errors.Is(err,mutation.ErrInvalid){t.Fatalf("protected leaf replacement accepted: %v",err)}
+}
+
+func TestAuthorityMutationContract(t *testing.T) {
+	tenant := mutation.FieldSpec{Model:"Agent",Name:"tenantId",Path:"tenantId",BSONType:"string",Protected:true,Authority:true,Encode:mutation.EncodeScalar[string]}
+	email := mutation.FieldSpec{Model:"Agent",Name:"email",Path:"email",Writable:true,Encode:mutation.EncodeScalar[string]}
+	rev := mutation.FieldSpec{Model:"Agent",Name:"rev",Path:"rev",BSONType:"long",Numeric:true,Ordered:true,Protected:true,Revision:true,Encode:mutation.EncodeScalar[int64]}
+	schema := mutation.Schema{"tenantId":tenant,"email":email,"rev":rev}
+	tenantField := mutation.NewField[string](tenant)
+	emailField := mutation.NewField[string](email)
+	revField := mutation.NewField[int64](rev)
+	authority := func(expected int64) *mutation.Authority {return &mutation.Authority{ExpectedRevision:expected}}
+	cases:=[]struct{
+		name string
+		req mutation.Request
+		valid bool
+	}{
+		{"authority field",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(tenantField.Set("t")),Authority:authority(0)},true},
+		{"authority field without authority mode",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(tenantField.Set("t"))},false},
+		{"ordinary field in authority mode",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(emailField.Set("e")),Authority:authority(0)},false},
+		{"mixed fields in authority mode",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(tenantField.Set("t"),emailField.Set("e")),Authority:authority(0)},false},
+		{"revision assignment",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(revField.Set(5)),Authority:authority(0)},false},
+		{"revision increment",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(revField.Increment(1)),Authority:authority(0)},false},
+		{"negative expected revision",mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(tenantField.Set("t")),Authority:authority(-1)},false},
+	}
+	for _,c:=range cases {t.Run(c.name,func(t *testing.T){
+		err:=schema.Validate(c.req)
+		if c.valid && err!=nil {t.Fatal(err)}
+		if !c.valid && !errors.Is(err,mutation.ErrInvalid){t.Fatalf("expected ErrInvalid, got %v",err)}
+		if !c.valid {
+			if _,err:=mongocompiler.Compile(schema,c.req);err==nil {t.Fatal("compiled an invalid authority request")}
+		}
+	})}
+	// A schema lacking a revision cannot be used for authority requests.
+	noRev := mutation.Schema{"tenantId":tenant}
+	if err:=noRev.Validate(mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(tenantField.Set("t")),Authority:authority(0)});!errors.Is(err,mutation.ErrInvalid){t.Fatalf("authority request accepted without revision: %v",err)}
+
+	plan,err:=mongocompiler.Compile(schema,mutation.Request{ID:"0123456789abcdef01234567",Operations:mutation.New(tenantField.Set("t")),Authority:authority(4)})
+	if err!=nil {t.Fatal(err)}
+	if got:=fmt.Sprint(plan.Filter);!strings.Contains(got,"rev") {t.Fatalf("revision guard missing from filter: %s",got)}
+	if got:=fmt.Sprint(plan.Pipeline);!strings.Contains(got,"$add") {t.Fatalf("revision increment missing from update: %s",got)}
 }
