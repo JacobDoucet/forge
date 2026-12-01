@@ -13,6 +13,13 @@ type Field struct {
 	Immutable   bool              `yaml:"immutable"`
 	Required    bool              `yaml:"required"`
 	Values      []string          `yaml:"values"` // Only applicable to Enums
+
+	// ReferencingField is set only on the generated reverse (to-many)
+	// reference field. It names the field on the referring object that holds
+	// this object's id, which is what a reverse lookup joins on. It is not
+	// derived from the object names because a reference field need not be
+	// named after its target (for example delegatedByUserId: Ref<User>).
+	ReferencingField string `yaml:"-"`
 }
 
 type FieldType string

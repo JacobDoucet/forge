@@ -102,7 +102,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
             {Key: "$lookup", Value: bson.D{
                 // TODO get actual collection name
                 {Key: "from", Value: "{{ . | GetRefFieldCollection }}"},
-                {Key: "localField", Value: "{{ . | GetFieldRootType | LCC }}Id"},
+                {Key: "localField", Value: "{{ .Name | LCC }}"},
                 {Key: "foreignField", Value: "_id"},
                 {Key: "as", Value: "{{ .Name | UCC | TrimIdSuffix }}"},
                 {Key: "pipeline", Value: bson.A{objectPipeline}},
@@ -137,7 +137,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
             {Key: "$lookup", Value: bson.D{
                 {Key: "from", Value: "{{ . | GetFieldCollectionName }}"},
                 {Key: "localField", Value: "_id"},
-                {Key: "foreignField", Value: "{{ $object.Name | LCC }}Id"},
+                {Key: "foreignField", Value: "{{ .ReferencingField | LCC }}"},
                 {Key: "as", Value: "{{ .Name | UCC }}"},
                 {Key: "pipeline", Value: bson.A{objectPipeline}},
             }},
