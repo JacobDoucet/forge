@@ -17,6 +17,26 @@ objects:
       - name: tenantId
         type: string
 
+      # Authority fields: protected by default, writable only through the
+      # opt-in `authority` block below (see docs/authority-mutations.md).
+      - name: accountId
+        type: Ref<Account>
+      - name: groupId
+        type: Ref<Group>
+      - name: allowedScopes
+        type: List<string>
+      # Field-level permissions still apply to authority writes: only Super
+      # may change the ceiling, even though Admin holds the authority grant.
+      - name: ceiling
+        type: CapabilityCeiling
+        permissions:
+          read:
+            - rbac: Admin
+          write:
+            - rbac: Super
+      - name: authorityRevision
+        type: int64
+
     abac:
       - name: TenantId
         field: tenantId
@@ -48,5 +68,30 @@ objects:
       read:
         - rbac: Admin
         - rbac: User
+        - rbac: TenantMember
+          abac: [TenantId]
       write:
         - rbac: Admin
+        - rbac: TenantMember
+          abac: [TenantId]
+
+    authority:
+      write:
+        - rbac: Admin
+      revision: authorityRevision
+      fields:
+        - actorRoles
+        - tenantId
+        - accountId
+        - groupId
+        - allowedScopes
+        - ceiling
+
+  - name: CapabilityCeiling
+    fields:
+      - name: maxLevel
+        type: int
+      - name: regions
+        type: List<string>
+      - name: label
+        type: string
