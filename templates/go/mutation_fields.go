@@ -20,7 +20,7 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 	g.imports["typed"]=registry.GetGoPkgRoot()+"mutation"
 	modelType:=g.modelAlias(root)+".Model"
 	g.imports["fmt"]="fmt"
-	if err:=g.walk(root,"","",false,map[string]bool{});err!=nil{return nil,err}
+	if err:=g.walk(root,"","",false,false,map[string]bool{});err!=nil{return nil,err}
 	var body bytes.Buffer
 	fmt.Fprintln(&body,"func Schema() mutation.Schema { return mutation.Schema{")
 	for _,f:=range g.fields {fmt.Fprintf(&body,"%q: spec%s(),\n",f.name,f.accessor)}
@@ -37,8 +37,20 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 			fmt.Fprintf(&body,"func SetProjected_%s(v %s,p %s) typed.Operation[%s] {return %s().SetProjected(v,p)}\n",strings.TrimPrefix(f.accessor,"Field_"),f.goType,f.projectionType,modelType,f.accessor)
 		}
 		fmt.Fprintf(&body,"func %s() typed.%s[%s] { return typed.New%s[%s](spec%s()) }\n",f.accessor,descriptor,args,descriptor,args,f.accessor)
-		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,ElementShape:%s,Array:%t,Object:%t,Writable:%t,Protected:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s,EncodeProjected:%s} }\n",
-			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.shape,f.array,f.object,!f.protected,f.protected,f.required,f.numeric,f.ordered,f.encode,f.validate,f.projected)
+		// Opted-in authority fields get a distinct writable descriptor whose model
+		// marker is typed.Authority[Model]; it cannot be used in ordinary requests.
+		if f.authority&&f.top&&!f.revision&&!protected[f.name]{
+			authorityName:="Authority"+f.accessor
+			authorityArgs:="typed.Authority["+modelType+"],"+f.goType
+			if f.object&&!f.array{authorityArgs+=","+f.projectionType}
+			authorityDescriptor:=mutationCapability(f,false)
+			if f.projectionType!=""&&!f.array{
+				fmt.Fprintf(&body,"func AuthoritySetProjected_%s(v %s,p %s) typed.Operation[typed.Authority[%s]] {return %s().SetProjected(v,p)}\n",strings.TrimPrefix(f.accessor,"Field_"),f.goType,f.projectionType,modelType,authorityName)
+			}
+			fmt.Fprintf(&body,"func %s() typed.%s[%s] { return typed.New%s[%s](spec%s()) }\n",authorityName,authorityDescriptor,authorityArgs,authorityDescriptor,authorityArgs,f.accessor)
+		}
+		fmt.Fprintf(&body,"func spec%s() mutation.FieldSpec { return mutation.FieldSpec{Model:%q,Name:%q,Path:%q,TypeKey:%q,BSONType:%q,ElementShape:%s,Array:%t,Object:%t,Writable:%t,Protected:%t,Authority:%t,Revision:%t,Required:%t,Numeric:%t,Ordered:%t,Encode:%s,ValidateWrite:%s,EncodeProjected:%s} }\n",
+			f.accessor,root.Name,f.name,f.path,f.typeKey,f.bsonType,f.shape,f.array,f.object,!f.protected,f.protected,f.authority,f.revision,f.required,f.numeric,f.ordered,f.encode,f.validate,f.projected)
 	}
 	// Emit validators for structured values, discovering nested types as needed.
 	done:=map[string]bool{}
@@ -66,6 +78,9 @@ func genMutationFields(root types.Object, registry types.Registry) ([]byte,error
 type mutationGeneratedField struct {
 	name,path,accessor,goType,typeKey,bsonType,descriptor,encode,validate,shape,projected,projectionType string
 	array,object,protected,required,numeric,ordered bool
+	// authority marks opted-in authority fields and their descendants; top
+	// marks root-level fields; revision marks the compare-and-set token.
+	authority,top,revision bool
 }
 
 type mutationFieldGenerator struct {
@@ -95,11 +110,14 @@ func mutationJoin(prefix,field string) string {
 }
 func mutationProtected(o types.Object,f types.Field) bool {
 	if f.Immutable || f.Name=="id" || (o.IsActor && f.Name=="actorRoles") {return true}
+	// Opted-in authority fields and their revision token are writable only
+	// through an authority request, never through ordinary mutations.
+	if o.IsAuthorityField(f.Name) || o.IsAuthorityRevision(f.Name) {return true}
 	if o.HasCollection() && (f.Name=="created" || f.Name=="updated" || strings.HasPrefix(f.Name,"updatedBy")) {return true}
 	for _,abac:=range o.Abac {if abac.Field==f.Name{return true}}
 	return false
 }
-func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,inherited bool,ancestors map[string]bool) error {
+func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,inherited,authorityInherited bool,ancestors map[string]bool) error {
 	if ancestors[o.Name] {return nil}
 	ancestors[o.Name]=true
 	defer delete(ancestors,o.Name)
@@ -116,6 +134,11 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 		if g.names[accessor]{return fmt.Errorf("mutation descriptor name collision: %s",name)}
 		g.names[accessor]=true
 		d:=mutationGeneratedField{name:name,path:path,accessor:accessor,array:array,protected:inherited||mutationProtected(o,field),required:field.Required,descriptor:"Field",validate:"nil",projected:"nil"}
+		d.top=prefix==""
+		d.revision=d.top&&g.root.IsAuthorityRevision(field.Name)
+		// Authority membership never extends to children that are protected
+		// for another reason (for example immutable descendants).
+		d.authority=(d.top&&g.root.IsAuthorityField(field.Name))||(authorityInherited&&!mutationProtected(o,field))
 		if array{d.descriptor="ArrayField"}
 		d.typeKey=f.Type
 		switch {
@@ -165,7 +188,7 @@ func (g *mutationFieldGenerator) walk(o types.Object,prefix,pathPrefix string,in
 		g.fields=append(g.fields,d)
 		if d.object && !array {
 			embedded,_:=g.registry.Get(f.Type)
-			if err:=g.walk(embedded,name,path,d.protected,ancestors);err!=nil{return err}
+			if err:=g.walk(embedded,name,path,d.protected,d.authority,ancestors);err!=nil{return err}
 		}
 	}
 	return nil

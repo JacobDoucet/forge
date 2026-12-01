@@ -70,6 +70,20 @@ func Compile(schema mutation.Schema,r mutation.Request) (Plan,error) {
 		sets=append(sets,bson.E{Key:f.Path,Value:next})
 		changes=append(changes,changed("$"+f.Path,next))
 	}
+	if r.Authority!=nil{
+		// Compare-and-set and advance the revision inside the same single-document
+		// update. A missing revision is generation zero. Guards are evaluated on
+		// the original document, so a competing writer at the same revision
+		// matches at most once.
+		rev,err:=schema.AuthorityRevision(r.Operations[0].Model());if err!=nil{return Plan{},err}
+		v:="$"+rev.Path
+		current:=cond(isType(v,"missing"),literal(int64(0)),v)
+		c.guards=append(c.guards,and(or(isType(v,"missing"),compatible(v,rev.BSONType)),binary("$eq",current,literal(r.Authority.ExpectedRevision))))
+		next,guard:=increment(rev,v,literal(int64(1)))
+		c.guards=append(c.guards,guard)
+		sets=append(sets,bson.E{Key:rev.Path,Value:next})
+		changes=append(changes,changed(v,next))
+	}
 	return Plan{
 		Filter:bson.D{{Key:"_id",Value:id},{Key:"$expr",Value:and(c.guards...)}},
 		Pipeline:mongo.Pipeline{expr("$set",sets)},
@@ -214,22 +228,29 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 		cmp:="$gt";if o.Kind()==mutation.Min{cmp="$lt"}
 		return cond(absent(v),x,cond(binary(cmp,x,v),x,keep(v))),shape,nil
 	case mutation.Increment:
-		// Decimal addition avoids int64 overflow promotion to double. Guard
-		// representability before converting to the persisted integer type.
-		valid:=or(isType(v,"missing"),compatible(v,f.BSONType))
-		base:=cond(isType(v,"missing"),literal(int64(0)),v)
-		sum:=binary("$add",expr("$toDecimal",base),expr("$toDecimal",x))
-		var min,max int64=-9223372036854775808,9223372036854775807
-		target:="long"
-		if f.BSONType=="int"{min,max=-2147483648,2147483647;target="int"}
-		inRange:=and(binary("$gte",sum,literal(min)),binary("$lte",sum,literal(max)))
-		converted:=expr("$convert",bson.D{{Key:"input",Value:sum},{Key:"to",Value:target}})
-		if f.BSONType=="integer"{
-			converted=cond(and(isType(v,"int"),binary("$gte",sum,literal(int64(-2147483648))),binary("$lte",sum,literal(int64(2147483647)))),expr("$convert",bson.D{{Key:"input",Value:sum},{Key:"to",Value:"int"}}),converted)
-		}
-		return converted,cond(valid,inRange,literal(false)),nil
+		next,guard:=increment(f,v,x)
+		return next,guard,nil
 	default:return nil,nil,bad("unsupported operation")
 	}
+}
+
+// increment builds the original-state addition shared by caller increments and
+// the authority revision advance. x is an already encoded literal operand.
+func increment(f mutation.FieldSpec,v string,x any)(next any,guard any){
+	// Decimal addition avoids int64 overflow promotion to double. Guard
+	// representability before converting to the persisted integer type.
+	valid:=or(isType(v,"missing"),compatible(v,f.BSONType))
+	base:=cond(isType(v,"missing"),literal(int64(0)),v)
+	sum:=binary("$add",expr("$toDecimal",base),expr("$toDecimal",x))
+	var min,max int64=-9223372036854775808,9223372036854775807
+	target:="long"
+	if f.BSONType=="int"{min,max=-2147483648,2147483647;target="int"}
+	inRange:=and(binary("$gte",sum,literal(min)),binary("$lte",sum,literal(max)))
+	converted:=expr("$convert",bson.D{{Key:"input",Value:sum},{Key:"to",Value:target}})
+	if f.BSONType=="integer"{
+		converted=cond(and(isType(v,"int"),binary("$gte",sum,literal(int64(-2147483648))),binary("$lte",sum,literal(int64(2147483647)))),expr("$convert",bson.D{{Key:"input",Value:sum},{Key:"to",Value:"int"}}),converted)
+	}
+	return converted,cond(valid,inRange,literal(false))
 }
 
 // WithAudit adds trusted document-level traces to the existing single stage.
