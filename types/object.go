@@ -17,6 +17,7 @@ type Object struct {
 	Fields          []Field              `yaml:"fields"`
 	Permissions     ObjectPermissions    `yaml:"permissions"`
 	Abac            []AbacImpl           `yaml:"abac"`
+	Authority       *ObjectAuthority     `yaml:"authority"`
 	IsActor         bool                 `yaml:"-"`
 	Actor           Actor                `yaml:"actor"`
 	Aggregation     ObjectAggregationDef `yaml:"aggregation"`
@@ -113,6 +114,10 @@ func (o *Object) Validate(registry Registry) error {
 	}
 	if permErr := o.validatePermissions(registry); permErr != nil {
 		err = errors.Join(err, permErr)
+	}
+
+	if authErr := o.validateAuthority(registry); authErr != nil {
+		err = errors.Join(err, authErr)
 	}
 
 	if indexErr := o.validateIndexes(registry); indexErr != nil {
