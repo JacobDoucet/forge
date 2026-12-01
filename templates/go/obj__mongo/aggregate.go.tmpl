@@ -202,7 +202,7 @@ func executeAggregation(ctx context.Context, where WhereClause, collection *mong
             {Key: "$lookup", Value: bson.D{
                 {Key: "from", Value: "{{ . | GetFieldCollectionName }}"},
                 {Key: "localField", Value: "_id"},
-                {Key: "foreignField", Value: "{{ $object.Name | LCC }}Id"},
+                {Key: "foreignField", Value: "{{ .ReferencingField | LCC }}"},
                 {Key: "as", Value: "{{ .Name | LCC }}"},
                 {Key: "pipeline", Value: bson.A{objectPipeline}},
             }},

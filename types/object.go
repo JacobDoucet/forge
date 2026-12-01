@@ -657,7 +657,7 @@ func (o *Object) acceptRef(refField Field, refObj Object, registry Registry) err
 		return fmt.Errorf("object %s already has ref %s", o.Name, refObj.Name)
 	}
 	o.refObjects[refObj.Name] = refObj
-	field := Field{Name: refObj.Name + "s", Type: fmt.Sprintf("List<Ref<%s>>", refObj.Name)}
+	field := Field{Name: refObj.Name + "s", Type: fmt.Sprintf("List<Ref<%s>>", refObj.Name), ReferencingField: refField.Name}
 	o.refFields = append(o.refFields, field)
 	o.toManyRefFields = append(o.toManyRefFields, field)
 
