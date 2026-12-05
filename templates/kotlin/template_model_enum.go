@@ -3,6 +3,7 @@ package model_template_kotlin
 import (
 	"bytes"
 	_ "embed"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -32,13 +33,18 @@ func NewModelEnumKotlinGenerator(registry types.Registry) (templates.KotlinGenFu
 				if e.Type == types.FieldTypeString {
 					return "String"
 				}
+				if e.Type == types.FieldTypeInt64 {
+					return "Long"
+				}
 				return "Int"
 			},
+			"IsStringEnum": func(e types.Enum) bool { return e.Type == types.FieldTypeString },
+			"IsLongEnum":   func(e types.Enum) bool { return e.Type == types.FieldTypeInt64 },
 			"FmtEnumValue": func(e types.Enum, v string) string {
 				return fmtKotlinEnumValue(e, v)
 			},
 			"FmtEnumValueName": func(e types.Enum, v string) string {
-				if e.Type == types.FieldTypeInt {
+				if e.Type != types.FieldTypeString {
 					nameSplit := strings.Split(string(v), "=")
 					return utils.UCC(strings.TrimSpace(nameSplit[0]))
 				}
@@ -56,11 +62,18 @@ func NewModelEnumKotlinGenerator(registry types.Registry) (templates.KotlinGenFu
 
 func fmtKotlinEnumValue(e types.Enum, v string) string {
 	if e.Type == types.FieldTypeString {
-		return "\"" + v + "\""
+		return strings.ReplaceAll(strconv.Quote(v), "$", "\\$")
 	}
-	if e.Type == types.FieldTypeInt {
+	if e.Type != types.FieldTypeString {
 		nameSplit := strings.Split(v, "=")
-		return strings.TrimSpace(nameSplit[len(nameSplit)-1])
+		value := strings.TrimSpace(nameSplit[len(nameSplit)-1])
+		if e.Type == types.FieldTypeInt64 {
+			if value == "-9223372036854775808" {
+				return "Long.MIN_VALUE"
+			}
+			return value + "L"
+		}
+		return value
 	}
 	return v
 }

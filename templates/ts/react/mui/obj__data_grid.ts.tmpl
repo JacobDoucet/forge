@@ -4,7 +4,7 @@ import { GridFilterModel, GridSortModel, GridColDef, GridColumnVisibilityModel }
 import { {{ UCC $object.Name }}Projection, {{ UCC .Name }}SortParams } from '../../model/{{ GetObjModelFilename $object }}';
 import { {{ UCC $object.Name }}WithRefs } from '../../model/{{ GetObjApiFilename $object }}';
 {{- range ListRefFieldObjects $object }}
- {{- if not (eq .Name $object.Name) }}
+ {{- if and (not (eq .Name $object.Name)) (HasHTTPMethod . "GET") }}
 import { {{ UCC .Name }} } from '../../model/{{ GetObjModelFilename . }}';
 import { useSearch{{ UCC .Name }}s } from '../tanstack-query/{{ KC .Name }}-queries';
     {{- end }}
@@ -149,7 +149,7 @@ type {{ UCC $object.Name }}{{ UCC .Name }}DataGridColumnOptions = {
     getValue{{ if not (IsFieldRef .) }}?{{ end }}: (obj: {{ UCC $object.Name }}WithRefs | undefined) => {{ GetColumnTSType . }};
     renderCell?: GridColDef<{{ $object.Name | UCC }}WithRefs>['renderCell'];
     {{- if IsFieldRef . }} {{ $refObj := GetRefFieldObject . }} 
-        {{- if not (eq $refObj.Name $object.Name) }}
+        {{- if and (not (eq $refObj.Name $object.Name)) (HasHTTPMethod $refObj "GET") }}
     optionLabelField: keyof {{ UCC $refObj.Name }};
         {{- end }} 
     {{- else if IsFieldEnum . }}
@@ -165,7 +165,7 @@ export const {{ UCC $object.Name }}{{ UCC .Name }}DataGridColumnKey = '{{ LCC .N
 
 export function use{{ UCC $object.Name }}{{ UCC .Name }}DataGridColumn(options: {{ UCC $object.Name }}{{ UCC .Name }}DataGridColumnOptions) {
     {{- if IsFieldRef . }} {{ $refObj := GetRefFieldObject . }}
-        {{- if not (eq $refObj.Name $object.Name) }}
+        {{- if and (not (eq $refObj.Name $object.Name)) (HasHTTPMethod $refObj "GET") }}
     const {{ LCC $refObj.Name }}s = useSearch{{ UCC $refObj.Name }}s({
         queryKey: ['{{ LCC $refObj.Name }}-data-grid-options'],
         query: {},
@@ -201,7 +201,7 @@ export function use{{ UCC $object.Name }}{{ UCC .Name }}DataGridColumn(options: 
             {{- end }}
         },
         {{- if IsFieldRef . }} {{ $refObj := GetRefFieldObject . }}
-            {{- if not (eq $refObj.Name $object.Name) }}
+            {{- if and (not (eq $refObj.Name $object.Name)) (HasHTTPMethod $refObj "GET") }}
         type: 'singleSelect',
         valueOptions: {{ LCC $refObj.Name }}s.data?.data?.map((obj) => ({
             value: obj.{{ LCC $refObj.Name }}.id,
