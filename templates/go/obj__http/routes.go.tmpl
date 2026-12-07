@@ -4,25 +4,38 @@ func formatEndpoint(rootPath, endpoint string) string {
 }
 
 func RegisterRoutes(handlerProps HandlerProps) (*http.ServeMux, error) {
+    return RegisterRoutesWithMiddleware(handlerProps, nil)
+}
+
+// RegisterRoutesWithMiddleware optionally wraps each endpoint using its
+// registered route pattern, before parsing input or resolving an actor.
+func RegisterRoutesWithMiddleware(handlerProps HandlerProps, wrap func(pattern string, handler http.Handler) http.Handler) (*http.ServeMux, error) {
     if err := handlerProps.Validate(); err != nil {
         return nil, err
     }
 
     routes := http.NewServeMux()
+    register := func(pattern string, handler http.HandlerFunc) {
+        if wrap == nil {
+            routes.HandleFunc(pattern, handler)
+            return
+        }
+        routes.Handle(pattern, wrap(pattern, handler))
+    }
 
     {{ if HasHTTPMethod $object "GET" }}
     searchHandler, err := GetSearchHandler(handlerProps)
     if err != nil {
         return nil, err
     }
-    routes.HandleFunc("/search", searchHandler)
+    register("/search", searchHandler)
 
     {{ range ListIndexes $object }} {{ if .Unique }}
     selectBy{{ .Name | UCC }}Handler, err := GetSelectBy{{ .Name | UCC }}Handler(handlerProps)
     if err != nil {
         return nil, err
     }
-    routes.HandleFunc("/{{ FormatParam . }}", selectBy{{ .Name | UCC }}Handler)
+    register("/{{ FormatParam . }}", selectBy{{ .Name | UCC }}Handler)
     {{ end}} {{ end }}
     {{ end }}
 
@@ -31,7 +44,7 @@ func RegisterRoutes(handlerProps HandlerProps) (*http.ServeMux, error) {
     if err != nil {
         return nil, err
     }
-    routes.HandleFunc("/create", createHandler)
+    register("/create", createHandler)
     {{ end }}
 
     {{ if HasHTTPMethod $object "PATCH" }}
@@ -39,7 +52,7 @@ func RegisterRoutes(handlerProps HandlerProps) (*http.ServeMux, error) {
     if err != nil {
         return nil, err
     }
-    routes.HandleFunc("/update", updateHandler)
+    register("/update", updateHandler)
     {{ end }}
 
     {{ if HasHTTPMethod $object "DELETE" }}
@@ -47,7 +60,7 @@ func RegisterRoutes(handlerProps HandlerProps) (*http.ServeMux, error) {
     if err != nil {
         return nil, err
     }
-    routes.HandleFunc("/delete/{id}", deleteHandler)
+    register("/delete/{id}", deleteHandler)
     {{ end }}
 
     {{ if HasAggregation $object }}
@@ -55,7 +68,7 @@ func RegisterRoutes(handlerProps HandlerProps) (*http.ServeMux, error) {
     if err != nil {
         return nil, err
     }
-    routes.HandleFunc("/aggregate", aggregateHandler)
+    register("/aggregate", aggregateHandler)
     {{ end }}
 
     return routes, nil
