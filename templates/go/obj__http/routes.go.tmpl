@@ -9,33 +9,32 @@ func RegisterRoutes(handlerProps HandlerProps) (*http.ServeMux, error) {
 
 // RegisterRoutesWithMiddleware optionally wraps each endpoint using its
 // registered route pattern, before parsing input or resolving an actor.
+// A nil wrap preserves the original handler. A non-nil wrap must return a
+// non-nil handler. Unmatched paths and automatic mux redirects are not wrapped.
 func RegisterRoutesWithMiddleware(handlerProps HandlerProps, wrap func(pattern string, handler http.Handler) http.Handler) (*http.ServeMux, error) {
     if err := handlerProps.Validate(); err != nil {
         return nil, err
     }
 
     routes := http.NewServeMux()
-    register := func(pattern string, handler http.HandlerFunc) {
-        if wrap == nil {
-            routes.HandleFunc(pattern, handler)
-            return
-        }
-        routes.Handle(pattern, wrap(pattern, handler))
-    }
 
     {{ if HasHTTPMethod $object "GET" }}
     searchHandler, err := GetSearchHandler(handlerProps)
     if err != nil {
         return nil, err
     }
-    register("/search", searchHandler)
+    if err := registerRoute(routes, wrap, "/search", searchHandler); err != nil {
+        return nil, err
+    }
 
     {{ range ListIndexes $object }} {{ if .Unique }}
     selectBy{{ .Name | UCC }}Handler, err := GetSelectBy{{ .Name | UCC }}Handler(handlerProps)
     if err != nil {
         return nil, err
     }
-    register("/{{ FormatParam . }}", selectBy{{ .Name | UCC }}Handler)
+    if err := registerRoute(routes, wrap, "/{{ FormatParam . }}", selectBy{{ .Name | UCC }}Handler); err != nil {
+        return nil, err
+    }
     {{ end}} {{ end }}
     {{ end }}
 
@@ -44,7 +43,9 @@ func RegisterRoutesWithMiddleware(handlerProps HandlerProps, wrap func(pattern s
     if err != nil {
         return nil, err
     }
-    register("/create", createHandler)
+    if err := registerRoute(routes, wrap, "/create", createHandler); err != nil {
+        return nil, err
+    }
     {{ end }}
 
     {{ if HasHTTPMethod $object "PATCH" }}
@@ -52,7 +53,9 @@ func RegisterRoutesWithMiddleware(handlerProps HandlerProps, wrap func(pattern s
     if err != nil {
         return nil, err
     }
-    register("/update", updateHandler)
+    if err := registerRoute(routes, wrap, "/update", updateHandler); err != nil {
+        return nil, err
+    }
     {{ end }}
 
     {{ if HasHTTPMethod $object "DELETE" }}
@@ -60,7 +63,9 @@ func RegisterRoutesWithMiddleware(handlerProps HandlerProps, wrap func(pattern s
     if err != nil {
         return nil, err
     }
-    register("/delete/{id}", deleteHandler)
+    if err := registerRoute(routes, wrap, "/delete/{id}", deleteHandler); err != nil {
+        return nil, err
+    }
     {{ end }}
 
     {{ if HasAggregation $object }}
@@ -68,8 +73,25 @@ func RegisterRoutesWithMiddleware(handlerProps HandlerProps, wrap func(pattern s
     if err != nil {
         return nil, err
     }
-    register("/aggregate", aggregateHandler)
+    if err := registerRoute(routes, wrap, "/aggregate", aggregateHandler); err != nil {
+        return nil, err
+    }
     {{ end }}
 
     return routes, nil
+}
+
+// registerRoute is a package helper so models without emitted leaf routes do
+// not have an unused local registration function.
+func registerRoute(routes *http.ServeMux, wrap func(string, http.Handler) http.Handler, pattern string, handler http.HandlerFunc) error {
+    if wrap == nil {
+        routes.HandleFunc(pattern, handler)
+        return nil
+    }
+    wrapped := wrap(pattern, handler)
+    if wrapped == nil {
+        return fmt.Errorf("{{ $object.Name }} route %q: middleware returned nil handler", pattern)
+    }
+    routes.Handle(pattern, wrapped)
+    return nil
 }
