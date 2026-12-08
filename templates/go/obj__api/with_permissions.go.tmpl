@@ -59,7 +59,15 @@ func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Ac
         }
     }
 
+    {{- if HasMongoCollection .Object }}
+    roleMap := actor.GetRoleMap()
+    if !{{ $modelPkg }}.CanReadSearchFields(query, options.Sort, roleMap) {
+        return QueryResult{}, Projection{}, coded_error.NewUnauthorizedError("no read permissions for nested search field")
+    }
+    projection := projectSearchReadPermissions(roleMap, options.GetProjection())
+    {{- else }}
     projection := projectReadPermissions(actor, options.GetProjection())
+    {{- end }}
     where, err := {{ $modelPkg }}.ApplyActorReadPermissionsToWhereClause(actor, query)
     if err != nil {
         return QueryResult{}, Projection{}, err

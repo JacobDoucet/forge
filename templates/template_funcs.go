@@ -150,6 +150,9 @@ func NewTemplateFuncs(registry types.Registry, customFuncs template.FuncMap) tem
 			}
 			return fields
 		},
+		"HasMongoCollection": func(obj types.Object) bool {
+			return obj.HasCollectionType(types.CollectionTypeMongo)
+		},
 		"IsFieldEmbeddedObject": func(field types.Field) bool {
 			rootFieldType, rootFieldClass, _ := field.ResolveRootType(registry)
 			if rootFieldClass != types.RootFieldTypeObject {

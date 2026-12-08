@@ -95,13 +95,20 @@ func HasWritePermissions(m Model, actor permissions.Actor) bool {
 
 func ProjectReadPermissions(p Projection, actor permissions.Actor) Projection {
     {{- if HasRbacFieldReadPermissions .Object }}
-    roleMap := actor.GetRoleMap()
+    return projectDirectReadPermissions(p, actor.GetRoleMap())
+    {{- else }}
+    return p
+    {{- end }}
+}
+
+func projectDirectReadPermissions(p Projection, roleMap permissions.RoleMap) Projection {
+    {{- if HasRbacFieldReadPermissions .Object }}
     if hasSuper, _ := roleMap[enum_role.Super]; hasSuper {
         return p
     }
     {{- end }}
     {{- range ListFields .Object }}{{$field := .}}{{- if HasRBACFieldReadRoles $field }}
-    if !has{{ $field.Name | UCC }}ReadPermission(actor, roleMap) {
+    if !has{{ $field.Name | UCC }}ReadPermission(roleMap) {
         p.{{ $field.Name | UCC }} = false
         {{- if IsFieldEmbeddedObject $field }}{{ $embeddedObj := GetRefFieldObj $field }}
         p.{{ $field.Name | UCC }}Fields = {{ $embeddedObj | GetModelPackageName }}.NewProjection(false)
@@ -130,7 +137,7 @@ func ProjectWritePermissions(p Projection, actor permissions.Actor) Projection {
 }
 
 {{- range ListFields .Object }}{{$field := .}}{{- if HasRBACFieldReadRoles $field }}
-func has{{ $field.Name | UCC }}ReadPermission(actor permissions.Actor, roleMap permissions.RoleMap) bool {
+func has{{ $field.Name | UCC }}ReadPermission(roleMap permissions.RoleMap) bool {
     {{- range ListRBACFieldReadRoles $field }}
     if roleMap[enum_role.{{ . | UCC }}] {
       return true

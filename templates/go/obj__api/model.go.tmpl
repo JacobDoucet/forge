@@ -91,15 +91,24 @@ func NewProjection(defaultVal bool) Projection {
     }
 }
 
+{{ if HasMongoCollection .Object }}
+func projectSearchReadPermissions(roleMap permissions.RoleMap, projection Projection) Projection {
+    projection.Projection = {{ $modelPkg }}.ProjectSearchReadPermissions(projection.Projection, roleMap)
+{{ else }}
 func projectReadPermissions(actor permissions.Actor, projection Projection) Projection {
     projection.Projection = {{ $modelPkg }}.ProjectReadPermissions(projection.Projection, actor)
+{{ end }}
     {{- range ListRefFields .Object }}
     {{- $refObf := . | GetRefFieldObj }}
     {{- $refModelPkg := $refObf | GetModelPackageName }}
     {{- $projVar := .Name | LCC | TrimIdSuffix }}
     {{- $projField := .Name | UCC | TrimIdSuffix }}
     if projection.{{ $projField }} != nil {
+        {{- if HasMongoCollection $object }}
+        {{ $projField | LCC }}Projection := {{ $refModelPkg }}.ProjectSearchReadPermissions(*projection.{{ $projField }}, roleMap)
+        {{- else }}
         {{ $projField | LCC }}Projection := {{ $refModelPkg }}.ProjectReadPermissions(*projection.{{ $projField }}, actor)
+        {{- end }}
         projection.{{ $projField }} = &{{ $projField | LCC }}Projection
     }
     {{- end }}
