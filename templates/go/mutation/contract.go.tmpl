@@ -217,6 +217,9 @@ func (s Schema) resolve(model,name string) (FieldSpec,error) {
 }
 func (s Schema) Resolve(model,name string) (FieldSpec,error) {return s.resolve(model,name)}
 // ValidatePredicate validates a standalone predicate using the same limits as a mutation.
+// MaxPredicateOperands bounds the number of values in a membership condition.
+const MaxPredicateOperands = 256
+
 func (s Schema) ValidatePredicate(p Predicate) error {
 	budget:=512
 	return s.validatePredicate(p,0,&budget)
@@ -303,7 +306,7 @@ func (s Schema) validatePredicate(p Predicate,depth int,budget *int) error {
 	default:return invalid("unknown predicate")
 	}
 	switch p.kind {case IsArray,IsEmptyObject,LengthEq,LengthLt,LengthLte,LengthGt,LengthGte:return invalid("invalid shape predicate")}
-	if len(p.values)==0 || len(p.values)>256 || (p.kind!=In && p.kind!=NotIn && len(p.values)!=1){return invalid("invalid operand count")}
+	if len(p.values)==0 || len(p.values)>MaxPredicateOperands || (p.kind!=In && p.kind!=NotIn && len(p.values)!=1){return invalid("invalid operand count")}
 	if f.Encode==nil{return invalid("missing encoder")}
 	for _,v:=range p.values {if _,err:=f.Encode(v);err!=nil{return invalid(f.Name+": "+err.Error())}}
 	return nil
