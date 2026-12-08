@@ -319,3 +319,70 @@ func TestGeneratedPostgresCompoundUniqueLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedPostgresPresenceScopedUniqueLookup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "presence_lookup", trace)[record.StoreName]
+	table := store.Table(record.TableName)
+	const present = "000000000000000000000001"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+`
+        (id,label,"tenantId","lookupCode","counter32") VALUES
+        ($1,'present','alpha','',0),
+        ('000000000000000000000002','missing code','alpha',NULL,0),
+        ('000000000000000000000003','missing counter','alpha','',NULL),
+        ('000000000000000000000004','other counter','alpha','',1),
+        ('000000000000000000000005','another missing code','alpha',NULL,0)`, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,label,"tenantId","lookupCode","counter32") VALUES
+        ('000000000000000000000006','duplicate','beta','',0)`)
+	var violation *pgconn.PgError
+	if !errors.As(err, &violation) || violation.Code != "23505" {
+		t.Fatalf("expected partial unique constraint to reject the repeated present key: %v", err)
+	}
+	var predicate string
+	err = store.Executor().QueryRow(ctx, `SELECT pg_catalog.pg_get_expr(i.indpred, i.indrelid)
+        FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = pg_catalog.to_regclass($1) AND c.relname = $2 AND i.indisunique`,
+		table, violation.ConstraintName).Scan(&predicate)
+	if err != nil || strings.ReplaceAll(predicate, `"`, "") != "((lookupCode IS NOT NULL) AND (counter32 IS NOT NULL))" {
+		t.Fatalf("unexpected partial uniqueness predicate: %s, %v", predicate, err)
+	}
+
+	actor := &fixtureActor{role: enum_role.TenantUser, tenant: "alpha"}
+	projection := NewProjection(false)
+	projection.Id, projection.Label = true, true
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := create_record.SelectByByPresentLookupCodeQuery{LookupCode: "", Counter32: 0}
+	row, selected, err := client.SelectByByPresentLookupCode(ctx, actor, query, projection)
+	if err != nil || row.Id != present || row.Label != "present" || selected != projection ||
+		!slices.Equal(trace.Arguments, []any{1, int64(0), "alpha", int32(0), ""}) {
+		t.Fatalf("present lookup returned %+v, %+v, %v, args %v", row, selected, err, trace.Arguments)
+	}
+	query.LookupCode = "missing"
+	row, selected, err = client.SelectByByPresentLookupCode(ctx, actor, query, projection)
+	if row != (Model{}) || selected != (Projection{}) || coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+		t.Fatalf("missing lookup returned %+v, %+v, %v", row, selected, err)
+	}
+
+	client, err = newPostgresMutationClient(store, MutationHooks{}, Hooks{
+		OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where create_record.WhereClause, options QueryOptions) (create_record.WhereClause, QueryOptions, error) {
+			empty := ""
+			where.LookupCodeEq = &empty
+			return where, options, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, selected, err = client.SelectByByPresentLookupCode(ctx, actor, query, projection)
+	if err != nil || row.Id != present || selected != projection {
+		t.Fatalf("rewritten present lookup returned %+v, %+v, %v", row, selected, err)
+	}
+}

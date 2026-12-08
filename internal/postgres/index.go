@@ -24,6 +24,19 @@ type IndexKey struct {
 	Descending bool
 }
 
+// EqualityOnKeysImpliesPredicate reports whether a non-null equality on
+// every index key guarantees that the row satisfies the index predicate.
+func (i Index) EqualityOnKeysImpliesPredicate() bool {
+	for _, predicate := range i.Predicates {
+		if predicate.Operator != opPresent || !slices.ContainsFunc(i.Keys, func(key IndexKey) bool {
+			return key.Column == predicate.Column
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 func planIndexes(table Identifier, columns []Column, declared []types.Index) ([]Index, error) {
 	if len(declared) == 0 {
 		return nil, nil

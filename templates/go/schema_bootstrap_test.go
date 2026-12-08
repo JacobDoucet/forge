@@ -37,8 +37,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	var modelFound bool
 	for _, file := range files {
 		if file.Path == "generated/create_record_api/legacy_lookup.go" {
-			if bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) SelectByByPartialLabel(")) {
-				t.Error("generated unsupported PostgreSQL lookup on a partial unique index")
+			for _, method := range []string{"SelectByByPartialLabel", "SelectByByMissingLookupCode", "SelectByByFixedLookupCode"} {
+				if bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) "+method+"(")) {
+					t.Errorf("generated unsupported PostgreSQL lookup %s", method)
+				}
 			}
 		}
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
@@ -426,16 +428,41 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "profiles", Type: "List<Ref<NestedCollectionRecord>>"}},
 		Collection: []types.Collection{{Name: "junction_owners", Store: "work"}},
 	}
-	var partialLookupIndex types.Index
+	var partialLookupIndexes []types.Index
 	if err := yaml.Unmarshal([]byte(`
-name: by_partial_label
-unique: true
-fields:
-  - name: label
-where:
-  - field: privateKey
-    op: present
-`), &partialLookupIndex); err != nil {
+- name: by_partial_label
+  unique: true
+  fields:
+    - name: label
+  where:
+    - field: privateKey
+      op: present
+- name: by_present_lookup_code
+  unique: true
+  fields:
+    - name: lookupCode
+    - name: counter32
+  where:
+    - field: lookupCode
+      op: present
+    - field: counter32
+      op: present
+- name: by_missing_lookup_code
+  unique: true
+  fields:
+    - name: lookupCode
+  where:
+    - field: lookupCode
+      op: missing
+- name: by_fixed_lookup_code
+  unique: true
+  fields:
+    - name: lookupCode
+  where:
+    - field: lookupCode
+      op: eq
+      value: fixed
+`), &partialLookupIndexes); err != nil {
 		t.Fatal(err)
 	}
 	createRecord := types.Object{
@@ -451,6 +478,7 @@ where:
 			{Name: "guarded", Type: "string", Permissions: types.ObjectPermissions{Write: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "writeOnly", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "privateKey", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+			{Name: "lookupCode", Type: "string"},
 		},
 		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		Collection: []types.Collection{{Name: "create_records", Store: "work"}},
@@ -458,7 +486,6 @@ where:
 			{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}},
 			{Name: "by_counters", Unique: true, Fields: []types.IndexField{{Name: "counter32"}, {Name: "counter64"}}},
 			{Name: "by_label_and_private_key", Unique: true, Fields: []types.IndexField{{Name: "label"}, {Name: "privateKey"}}},
-			partialLookupIndex,
 			{Name: "by_private_key", Unique: true, Fields: []types.IndexField{{Name: "privateKey"}}},
 			{Name: "by_counter32", Fields: []types.IndexField{{Name: "counter32"}}},
 			{Name: "by_guarded", Fields: []types.IndexField{{Name: "guarded"}}},
@@ -469,6 +496,7 @@ where:
 			Write: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}, {Rbac: "CreateOnly", Abac: []string{"TenantId"}}},
 		},
 	}
+	createRecord.Indexes = append(createRecord.Indexes, partialLookupIndexes...)
 	scopedPatch := types.Object{
 		Name: "ScopedPatch",
 		Fields: []types.Field{

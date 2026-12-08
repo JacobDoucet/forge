@@ -134,3 +134,28 @@ func partialIndexRegistry(t *testing.T, where string) types.Registry {
 	}
 	return registry
 }
+
+func TestIndexEqualityOnKeysImpliesPredicate(t *testing.T) {
+	first := Identifier{name: "first"}
+	second := Identifier{name: "second"}
+	other := Identifier{name: "other"}
+	for _, tc := range []struct {
+		name       string
+		predicates []indexPredicate
+		want       bool
+	}{
+		{"unconditional", nil, true},
+		{"one key present", []indexPredicate{{Column: first, Operator: opPresent}}, true},
+		{"both keys present", []indexPredicate{{Column: first, Operator: opPresent}, {Column: second, Operator: opPresent}}, true},
+		{"key missing", []indexPredicate{{Column: first, Operator: opMissing}}, false},
+		{"key equals literal", []indexPredicate{{Column: first, Operator: opEqual}}, false},
+		{"nonkey present", []indexPredicate{{Column: first, Operator: opPresent}, {Column: other, Operator: opPresent}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			index := Index{Keys: []IndexKey{{Column: first}, {Column: second}}, Predicates: tc.predicates}
+			if got := index.EqualityOnKeysImpliesPredicate(); got != tc.want {
+				t.Fatalf("got %t, want %t for %+v", got, tc.want, index)
+			}
+		})
+	}
+}
