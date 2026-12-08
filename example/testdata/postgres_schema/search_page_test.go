@@ -93,6 +93,7 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 		{WriteOnlyIn: searchValue([]string{})},
 		{WriteOnlyNin: searchValue([]string{})},
 		{WriteOnlyNe: searchValue("sensitive")},
+		{WriteOnlyGt: searchValue("s")},
 	} {
 		result, visible, err = readPostgresSearchPage(ctx, store, actor, forbidden, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 1})
 		if result.Data != nil || result.Total != 0 || result.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) || len(probe.Queries()) != before {

@@ -30,12 +30,15 @@ func TestLegacyMongoScalarSearchFilter(t *testing.T) {
 	const missing = "00000000000000000000000d"
 	const explicitNull = "00000000000000000000000e"
 	const text = "O'Reilly $1"
+	start := time.Date(2026, time.December, 8, 9, 14, 2, 123000000, time.FixedZone("fixture", -5*60*60))
+	end := start.Add(time.Millisecond)
+
 	fixtures := []any{
-		bson.M{"_id": searchObjectID(t, first), "description": text, "counter32": int32(2)},
-		bson.M{"_id": searchObjectID(t, second), "description": strings.ToLower(text), "counter32": int32(2)},
+		bson.M{"_id": searchObjectID(t, first), "description": text, "counter32": int32(2), "dueDate": start},
+		bson.M{"_id": searchObjectID(t, second), "description": strings.ToLower(text), "counter32": int32(2), "dueDate": end},
 		bson.M{"_id": searchObjectID(t, empty), "description": "", "counter32": int32(0)},
 		bson.M{"_id": searchObjectID(t, missing)},
-		bson.M{"_id": searchObjectID(t, explicitNull), "description": nil, "counter32": nil},
+		bson.M{"_id": searchObjectID(t, explicitNull), "description": nil, "counter32": nil, "dueDate": nil},
 	}
 	if _, err := col.InsertMany(ctx, fixtures); err != nil {
 		t.Fatal(err)
@@ -63,6 +66,11 @@ func TestLegacyMongoScalarSearchFilter(t *testing.T) {
 		{"nil slice negative membership", task.WhereClause{DescriptionNin: &nilMembers}, []string{first, second, empty, missing, explicitNull}},
 		{"canonical ID negative membership", task.WhereClause{IdNin: scalarSearchValue([]string{strings.ToUpper(first), missing})}, []string{second, empty, explicitNull}},
 		{"negative conjunction on one field", task.WhereClause{DescriptionNe: scalarSearchValue(text), DescriptionIn: scalarSearchValue([]string{text, ""})}, []string{empty}},
+
+		{"inclusive zero and exclusive upper bound", task.WhereClause{Counter32Gte: scalarSearchValue(int32(0)), Counter32Lt: scalarSearchValue(int32(2))}, []string{empty}},
+		{"exclusive zero and inclusive upper bound", task.WhereClause{Counter32Gt: scalarSearchValue(int32(0)), Counter32Lte: scalarSearchValue(int32(2))}, []string{first, second}},
+		{"binary text order", task.WhereClause{DescriptionGt: scalarSearchValue(""), DescriptionLt: scalarSearchValue("o'")}, []string{first}},
+		{"normalized timestamp range", task.WhereClause{DueDateGt: scalarSearchValue(start.Add(900 * time.Microsecond)), DueDateLte: scalarSearchValue(end.Add(900 * time.Microsecond))}, []string{second}},
 		{"same field conjunction", task.WhereClause{DescriptionEq: scalarSearchValue(text), DescriptionIn: scalarSearchValue([]string{""})}, nil},
 		{"conjunction", task.WhereClause{DescriptionIn: scalarSearchValue([]string{text, ""}), Counter32Eq: scalarSearchValue(int32(0))}, []string{empty}},
 	} {
