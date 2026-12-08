@@ -123,24 +123,46 @@ func TakeWith[T any](fields Object, name string, required bool, decode func([]by
     return Present(value), nil
 }
 
+// ProjectedMember describes an authorized leaf and the ancestors present in storage.
+type ProjectedMember[T any] struct {
+    Parents int
+    NullParent bool
+    Value Field[T]
+}
+
 // DecodeProjectedMember decodes the envelope for a single authorized member.
-func DecodeProjectedMember[T any](data []byte, required bool, normalize func(*T) (*T, error)) (Field[T], bool, error) {
+func DecodeProjectedMember[T any](data []byte, parents []bool, required bool, normalize func(*T) (*T, error)) (ProjectedMember[T], error) {
     if data == nil {
-        return Field[T]{}, false, nil
+        return ProjectedMember[T]{}, nil
     }
-    var members []json.RawMessage
-    if err := json.Unmarshal(data, &members); err != nil || members == nil || len(members) > 1 {
-        return Field[T]{}, false, fmt.Errorf("invalid projected JSONB member")
+    var parts []json.RawMessage
+    invalid := fmt.Errorf("invalid projected JSONB member")
+    if err := json.Unmarshal(data, &parts); err != nil || len(parts) < 1 || len(parts) > 2 {
+        return ProjectedMember[T]{}, invalid
+    }
+    var reached int
+    depth := len(parents) + 1
+    if err := json.Unmarshal(parts[0], &reached); err != nil || reached < 1 || reached > depth {
+        return ProjectedMember[T]{}, invalid
+    }
+    result := ProjectedMember[T]{Parents: reached}
+    if reached < depth {
+        if parents[reached-1] || (len(parts) == 2 && !bytes.Equal(parts[1], []byte("null"))) {
+            return ProjectedMember[T]{}, invalid
+        }
+        result.NullParent = len(parts) == 2
+        return result, nil
     }
     fields := Object{}
-    if len(members) == 1 {
-        fields["member"] = members[0]
+    if len(parts) == 2 {
+        fields["member"] = parts[1]
     }
     value, err := Take(fields, "member", required, normalize)
     if err != nil {
-        return Field[T]{}, false, fmt.Errorf("invalid projected JSONB member")
+        return ProjectedMember[T]{}, invalid
     }
-    return value, true, nil
+    result.Value = value
+    return result, nil
 }
 
 func RejectUnknown(fields Object) error {

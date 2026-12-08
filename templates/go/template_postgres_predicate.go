@@ -26,8 +26,16 @@ type postgresPredicateField struct {
 	Ordered, Writable, Required, RequiredText              bool
 }
 
+type postgresPageParent struct {
+	Accessor          string
+	Previous, Reached int
+	Required          bool
+}
+
 type postgresPageMember struct {
 	Name, Root, Accessor, StorageType, Normalize string
+	Parents                                      []postgresPageParent
+	Depth                                        int
 	Required                                     bool
 }
 
@@ -43,6 +51,7 @@ type postgresPredicatePlan struct {
 	SearchDocumentLists     []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
 	PageMembers             []postgresPageMember
+	HasPageParents          bool
 	SearchArrayText         bool
 	SearchDocumentNormalize bool
 	SearchDocumentImports   []string

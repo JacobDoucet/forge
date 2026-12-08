@@ -135,7 +135,7 @@ func TestGeneratedJSONBTextSearch(t *testing.T) {
 		selection []string
 		sort      []postgres_read.SortTerm
 	}{
-		{selection: []string{fieldName}},
+		{selection: []string{"body.attached.document.unknown"}},
 		{sort: []postgres_read.SortTerm{{Field: fieldName}}},
 	} {
 		rows, fields, total, err := nested_record.ReadSearchPage(ctx, store, actor, &predicate, tc.selection, tc.sort, postgres_read.PageBounds{Limit: 10})
