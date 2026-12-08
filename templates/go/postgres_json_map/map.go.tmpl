@@ -17,8 +17,8 @@ func Encode[T any](value map[string]*T, normalize func(*T) (*T, error)) ([]byte,
     if value == nil {
         return nil, nil
     }
-    normalized := maps.Clone(value)
-    if err := normalizeEntries(normalized, normalize); err != nil {
+    normalized, err := normalizeEntries(value, normalize)
+    if err != nil {
         return nil, err
     }
     return json.Marshal(normalized)
@@ -26,6 +26,52 @@ func Encode[T any](value map[string]*T, normalize func(*T) (*T, error)) ([]byte,
 
 // Decode reads a typed object from pgx without converting integers to floats.
 func Decode[T any](data []byte, normalize func(*T) (*T, error)) (map[string]*T, error) {
+    decoded, err := parse[T](data)
+    if err != nil {
+        return nil, err
+    }
+    return normalizeEntries(decoded, normalize)
+}
+
+func EncodeDocuments[T any](value map[string]*T, encode func(*T) ([]byte, error)) ([]byte, error) {
+    if value == nil {
+        return nil, nil
+    }
+    documents, err := transformEntries(value, func(element *T) (*json.RawMessage, error) {
+        data, err := encode(element)
+        if err != nil {
+            return nil, err
+        }
+        if data == nil {
+            return nil, fmt.Errorf("present map value requires a JSONB object")
+        }
+        document := json.RawMessage(data)
+        return &document, nil
+    })
+    if err != nil {
+        return nil, err
+    }
+    return json.Marshal(documents)
+}
+
+func DecodeDocuments[T any](data []byte, decode func([]byte) (*T, error)) (map[string]*T, error) {
+    documents, err := parse[json.RawMessage](data)
+    if err != nil {
+        return nil, err
+    }
+    return transformEntries(documents, func(document *json.RawMessage) (*T, error) {
+        value, err := decode(*document)
+        if err != nil {
+            return nil, err
+        }
+        if value == nil {
+            return nil, fmt.Errorf("present map value requires a JSONB object")
+        }
+        return value, nil
+    })
+}
+
+func parse[T any](data []byte) (map[string]*T, error) {
     if data == nil {
         return nil, nil
     }
@@ -39,26 +85,37 @@ func Decode[T any](data []byte, normalize func(*T) (*T, error)) (map[string]*T, 
     if decoded == nil {
         return nil, fmt.Errorf("expected a PostgreSQL JSONB object")
     }
-    if err := normalizeEntries(decoded, normalize); err != nil {
-        return nil, err
-    }
     return decoded, nil
 }
 
-func normalizeEntries[T any](value map[string]*T, normalize func(*T) (*T, error)) error {
+func normalizeEntries[T any](value map[string]*T, normalize func(*T) (*T, error)) (map[string]*T, error) {
+    return transformEntries(value, func(element *T) (*T, error) {
+        if normalize == nil {
+            return element, nil
+        }
+        return normalize(element)
+    })
+}
+
+func transformEntries[S, T any](value map[string]*S, transform func(*S) (*T, error)) (map[string]*T, error) {
+    if value == nil {
+        return nil, nil
+    }
+    result := make(map[string]*T, len(value))
     for _, key := range slices.Sorted(maps.Keys(value)) {
         if _, err := postgres_value.Text(&key); err != nil {
-            return fmt.Errorf("map key %q: %w", key, err)
+            return nil, fmt.Errorf("map key %q: %w", key, err)
         }
         element := value[key]
-        if element == nil || normalize == nil {
+        if element == nil {
+            result[key] = nil
             continue
         }
-        checked, err := normalize(element)
+        checked, err := transform(element)
         if err != nil {
-            return fmt.Errorf("map key %q: %w", key, err)
+            return nil, fmt.Errorf("map key %q: %w", key, err)
         }
-        value[key] = checked
+        result[key] = checked
     }
-    return nil
+    return result, nil
 }

@@ -18,7 +18,7 @@ const Columns = {{ quote .Columns }}
 type Row struct {
     Id string
     {{- range .Fields }}
-    {{ .GoName }} {{ if .Array }}[]{{ else if .Map }}map[string]*{{ else }}*{{ end }}{{ .Type }}
+    {{ .GoName }} {{ if or .Array .DocumentList }}[]{{ else if .Map }}map[string]*{{ else }}*{{ end }}{{ .Type }}
     {{- end }}
 }
 
@@ -29,8 +29,12 @@ func Args(row Row) ([]any, error) {
         return nil, err
     }
     {{- range .Fields }}
-    {{- if .Map }}
+    {{- if and .Map .DocumentPackage }}
+    json{{ .GoName }}, err := postgres_json_map.EncodeDocuments(row.{{ .GoName }}, {{ .DocumentPackage }}.Encode)
+    {{- else if .Map }}
     json{{ .GoName }}, err := postgres_json_map.Encode(row.{{ .GoName }}, {{ template "mapNormalizer" . }})
+    {{- else if .DocumentList }}
+    json{{ .GoName }}, err := postgres_document.EncodeList(row.{{ .GoName }}, {{ .DocumentPackage }}.Encode)
     {{- else if .DocumentPackage }}
     json{{ .GoName }}, err := {{ .DocumentPackage }}.Encode(row.{{ .GoName }})
     {{- end }}
@@ -78,8 +82,12 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     {{- range .Fields }}
     {{- if .Array }}
     row.{{ .GoName }}, err = array{{ .GoName }}.Values()
+    {{- else if and .Map .DocumentPackage }}
+    row.{{ .GoName }}, err = postgres_json_map.DecodeDocuments(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
     {{- else if .Map }}
     row.{{ .GoName }}, err = postgres_json_map.Decode[{{ .Type }}](json{{ .GoName }}, {{ template "mapNormalizer" . }})
+    {{- else if .DocumentList }}
+    row.{{ .GoName }}, err = postgres_document.DecodeList(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
     {{- else if .DocumentPackage }}
     row.{{ .GoName }}, err = {{ .DocumentPackage }}.Decode(json{{ .GoName }})
     {{- end }}

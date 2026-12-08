@@ -99,3 +99,49 @@ func RejectUnknown(fields Object) error {
     }
     return nil
 }
+
+func EncodeList[T any](values []T, encode func(*T) ([]byte, error)) ([]byte, error) {
+    if values == nil {
+        return nil, nil
+    }
+    documents := make([]json.RawMessage, len(values))
+    for index := range values {
+        data, err := encode(&values[index])
+        if err != nil {
+            return nil, fmt.Errorf("encode JSONB list element %d: %w", index, err)
+        }
+        if data == nil {
+            return nil, fmt.Errorf("JSONB list element %d requires an object", index)
+        }
+        documents[index] = data
+    }
+    return json.Marshal(documents)
+}
+
+func DecodeList[T any](data []byte, decode func([]byte) (*T, error)) ([]T, error) {
+    if data == nil {
+        return nil, nil
+    }
+    if !utf8.Valid(data) {
+        return nil, fmt.Errorf("PostgreSQL JSONB list must be valid UTF-8")
+    }
+    var documents []json.RawMessage
+    if err := json.Unmarshal(data, &documents); err != nil {
+        return nil, fmt.Errorf("decode PostgreSQL JSONB list: %w", err)
+    }
+    if documents == nil {
+        return nil, fmt.Errorf("expected a PostgreSQL JSONB array")
+    }
+    values := make([]T, len(documents))
+    for index, document := range documents {
+        value, err := decode(document)
+        if err != nil {
+            return nil, fmt.Errorf("decode JSONB list element %d: %w", index, err)
+        }
+        if value == nil {
+            return nil, fmt.Errorf("JSONB list element %d requires an object", index)
+        }
+        values[index] = *value
+    }
+    return values, nil
+}
