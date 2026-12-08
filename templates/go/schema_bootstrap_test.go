@@ -151,6 +151,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/nested_collection_record_api/nested_list_empty_test.go":          "nested_list_empty_test.go",
 			"generated/nested_record_api/nested_search_client_test.go":                  "nested_search_client_test.go",
 			"generated/nested_record_api/nested_where_test.go":                          "nested_where_test.go",
+			"generated/internal/postgres_read/document_list_expression_test.go":         "document_list_expression_test.go",
 			"generated/document_group_api/document_list_where_test.go":                  "document_list_where_test.go",
 			"generated/collection_search_record_api/embedded_collection_search_test.go": "embedded_collection_search_test.go",
 			"generated/document_search_record_api/document_search_client_test.go":       "document_search_client_test.go",
@@ -232,6 +233,34 @@ func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
 				t.Fatalf("map projection emitted incorrect decoder or value imports for %s", tc.mapType)
 			}
 		})
+	}
+}
+
+func TestDocumentListProjectionAccessRules(t *testing.T) {
+	registry := types.NewRegistryWithStores("example.com/list-projection/", "", nil)
+	permissions := func(role string) types.ObjectPermissions {
+		return types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: role}}}
+	}
+	element := types.Object{
+		Name:        "ListElement",
+		Permissions: permissions("ElementReader"),
+		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenant"}},
+		Fields: []types.Field{
+			{Name: "count", Type: "int64", Permissions: permissions("CountReader")},
+			{Name: "tenant", Type: "string"},
+		},
+	}
+	if err := registry.RegisterObject(element); err != nil {
+		t.Fatal(err)
+	}
+	field := types.Field{Name: "items", Type: "List<ListElement>", Permissions: permissions("ListReader")}
+	got := documentListProjectionFields(field, []postgresSearchDocumentField{
+		{Name: "items.count", Path: []string{"count"}, StorageType: "int64"},
+		{Name: "items.sub.ranked", Path: []string{"sub", "ranked"}, StorageType: "int64"},
+	}, registry)
+	if len(got) != 1 || !got[0].ListElements || !got[0].ProjectionOnly ||
+		mutationGroupLiteral(got[0].Read) != `[][]string{{"ListReader",},{"ElementReader",},{},{"CountReader",},}` {
+		t.Fatalf("projected list member lost its read requirements: %+v", got)
 	}
 }
 

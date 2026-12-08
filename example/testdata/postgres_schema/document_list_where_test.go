@@ -98,7 +98,7 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 		sort      []postgres_read.SortTerm
 	}{
 		{selection: []string{"unsupported"}},
-		{selection: []string{"profiles.privateText"}},
+		{selection: []string{"profiles.unknown"}},
 		{sort: []postgres_read.SortTerm{{Field: "profiles"}}},
 	} {
 		rows, fields, total, err := record.ReadSearchPage(ctx, store, privileged, nil, tc.selection, tc.sort, postgres_read.PageBounds{Limit: 2})
@@ -197,5 +197,98 @@ func TestGeneratedWholeDocumentCollectionProjection(t *testing.T) {
 				t.Fatalf("malformed collection exposed a partial page: %+v, %v, %d, %v", rows, fields, total, err)
 			}
 		})
+	}
+}
+
+func TestGeneratedDocumentListMemberProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_members", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const missing = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	const malformed = "000000000000000000000004"
+	const count = "profiles.count"
+	const text = "profiles.nullableText"
+	const restricted = "profiles.privateText"
+	const secret = "private fixture value"
+	const precise = int64(9007199254740993)
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,profiles) VALUES
+        ($1,NULL), ($2,'[]'),
+        ($3,'[{"count":9007199254740993,"nullableText":"first","privateText":"private fixture value","size":"unselected malformed value"},
+              {"count":-2,"nullableText":null},
+              {"count":0},
+              {"count":9007199254740993,"nullableText":"first","privateText":"private fixture value"}]')`,
+		missing, empty, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bounds := postgres_read.PageBounds{Limit: 3}
+	selection := []string{text, restricted, count, text}
+	rows, fields, total, err := record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	args := []any{bounds.Limit, int64(bounds.Offset), []string{"nullableText"}, []string{"count"}}
+	if err != nil || total != 3 || len(rows) != 3 || !slices.Equal(fields, []string{text, count}) ||
+		!reflect.DeepEqual(trace.Arguments, args) || strings.Contains(trace.Statement, `candidate."profiles"`) ||
+		strings.Contains(trace.Statement, secret) {
+		t.Fatalf("partial list projection returned %+v, %v, %d, %v, SQL %q, args %v", rows, fields, total, err, trace.Statement, trace.Arguments)
+	}
+	first := embedded.Record{
+		Count:        postgres_document.Present(documentListFilterValue(precise)),
+		NullableText: postgres_document.Present(documentListFilterValue("first")),
+	}
+	want := []embedded.Record{
+		first,
+		{Count: postgres_document.Present(documentListFilterValue(int64(-2))), NullableText: postgres_document.Present[string](nil)},
+		{Count: postgres_document.Present(documentListFilterValue(int64(0)))},
+		first,
+	}
+	if rows[0].Id != missing || rows[0].Profiles != nil || rows[1].Id != empty || rows[1].Profiles == nil ||
+		len(rows[1].Profiles) != 0 || rows[2].Id != present || !reflect.DeepEqual(rows[2].Profiles, want) {
+		t.Fatalf("returned list lost order, duplicates or nullability: %+v", rows)
+	}
+
+	for _, field := range []string{"profiles", restricted} {
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, worker, nil, []string{field}, nil, bounds)
+		if err != nil || total != 3 || len(rows) != 3 || len(fields) != 0 || rows[2].Profiles != nil || len(trace.Arguments) != 2 {
+			t.Fatalf("protected projection returned %+v, %v, %d, %v, args %v", rows, fields, total, err, trace.Arguments)
+		}
+	}
+	super := permissions.NewSuperActor()
+	rows, fields, total, err = record.ReadSearchPage(ctx, store, super, nil, []string{restricted}, nil, bounds)
+	if err != nil || total != 3 || len(rows) != 3 || !slices.Equal(fields, []string{restricted}) || len(rows[2].Profiles) != 4 {
+		t.Fatalf("privileged projection returned %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	privateValue, _ := rows[2].Profiles[0].PrivateText.Value()
+	if privateValue == nil || *privateValue != secret {
+		t.Fatalf("privileged reader lost selected list member: %+v", rows[2].Profiles[0])
+	}
+
+	for _, request := range [][]string{{"profiles", count}, {"entries.count"}, {"profiles.unknown"}} {
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, super, nil, request, nil, bounds)
+		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("unsupported projection %v returned %+v, %v, %d, %v", request, rows, fields, total, err)
+		}
+	}
+
+	id := core.NewField[string](core.FieldSpec{Model: "DocumentGroup", Name: "id"})
+	predicate := core.Where(id.In(present, malformed))
+	for _, tc := range []struct{ payload, field string }{
+		{`[{"count":1},{"privateText":"private fixture value"}]`, count},
+		{`[{"count":1},{"count":9223372036854775808}]`, count},
+		{`[{"count":1,"nullableText":{"value":"private fixture value"}}]`, text},
+	} {
+		_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+" (id,profiles) VALUES ($1,$2::pg_catalog.jsonb) ON CONFLICT (id) DO UPDATE SET profiles=excluded.profiles", malformed, tc.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, worker, predicate, []string{tc.field}, nil, bounds)
+		if rows != nil || fields != nil || total != 0 || err == nil ||
+			!strings.Contains(err.Error(), "invalid projected JSONB list member") || strings.Contains(err.Error(), secret) {
+			t.Fatalf("malformed list returned %+v, %v, %d, %v", rows, fields, total, err)
+		}
 	}
 }

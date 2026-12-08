@@ -11,7 +11,8 @@ import (
 type postgresSearchDocumentField struct {
 	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
 	Path, EnumValues                                             []string
-	Required, PublicInt, JSONList, ProjectionOnly                bool
+	Required, PublicInt, JSONList, ProjectionOnly, ListElements  bool
+	Read                                                         [][]string
 	Parents                                                      []postgresPageParent
 }
 
@@ -29,13 +30,49 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 	for _, column := range table.Columns {
 		columns[column.Name.String()] = column.Name.SQL()
 	}
+	model, _ := registry.Get(table.Model)
 	var fields []postgresSearchDocumentField
 	for _, field := range record.Fields {
-		if field.DocumentPackage == "" || field.DocumentList || field.Map {
+		if field.DocumentPackage == "" || field.Map {
 			continue
 		}
-		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil, nil, registry)
+		document := byPackage[field.DocumentPackage]
+		leaves := searchDocumentLeaves(document, byPackage, field.Name, columns[field.Name], nil, nil, registry)
+		if field.DocumentList {
+			logical, ok := model.GetField(field.Name)
+			if ok {
+				fields = append(fields, documentListProjectionFields(logical, leaves, registry)...)
+			}
+			continue
+		}
 		fields = appendSearchDocumentBranch(fields, field.Name, leaves)
+	}
+	return fields
+}
+
+// A list member is readable with the field, element object and leaf grants.
+// Whole-list selection retains the broader all-descendant read policy.
+func documentListProjectionFields(field types.Field, leaves []postgresSearchDocumentField, registry types.Registry) []postgresSearchDocumentField {
+	element, ok := mutationEmbedded(field, registry)
+	if !ok {
+		return nil
+	}
+	read := mutationMergeGroups(mutationRoleGroups(field.Permissions.Read), mutationRoleGroups(element.Permissions.Read))
+	if len(element.Abac) > 0 {
+		read = append(read, []string{})
+	}
+	var fields []postgresSearchDocumentField
+	for _, leaf := range leaves {
+		if len(leaf.Path) != 1 || leaf.StorageType == "" || leaf.JSONList || leaf.ProjectionOnly {
+			continue
+		}
+		member, ok := element.GetField(leaf.Path[0])
+		if !ok {
+			continue
+		}
+		leaf.ProjectionOnly, leaf.ListElements = true, true
+		leaf.Read = mutationMergeGroups(read, mutationRoleGroups(member.Permissions.Read))
+		fields = append(fields, leaf)
 	}
 	return fields
 }

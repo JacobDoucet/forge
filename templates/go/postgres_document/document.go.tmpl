@@ -165,6 +165,27 @@ func DecodeProjectedMember[T any](data []byte, parents []bool, required bool, de
     return result, nil
 }
 
+// DecodeProjectedListMember reads one redacted scalar envelope per list element.
+func DecodeProjectedListMember[T any](data []byte, required bool, decode func([]byte) (*T, error)) ([]Field[T], error) {
+    if data == nil {
+        return nil, nil
+    }
+    var elements []json.RawMessage
+    invalid := fmt.Errorf("invalid projected JSONB list member")
+    if err := json.Unmarshal(data, &elements); err != nil || elements == nil {
+        return nil, invalid
+    }
+    result := make([]Field[T], len(elements))
+    for i, element := range elements {
+        projected, err := DecodeProjectedMember(element, nil, required, decode)
+        if err != nil || projected.Parents != 1 {
+            return nil, invalid
+        }
+        result[i] = projected.Value
+    }
+    return result, nil
+}
+
 func RejectUnknown(fields Object) error {
     if len(fields) != 0 {
         return fmt.Errorf("unexpected JSONB object keys %q", slices.Sorted(maps.Keys(fields)))

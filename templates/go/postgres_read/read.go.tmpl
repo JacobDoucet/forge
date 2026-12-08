@@ -171,6 +171,8 @@ type projectedFields struct {
 type PageMember struct {
     SQL, Kind string
     Path []string
+    ListElements bool
+    Read [][]string
 }
 
 func (authority Authority) projection(selection []string, includeExtra bool, members map[string]PageMember) (projectedFields, error) {
@@ -201,7 +203,11 @@ func (authority Authority) projection(selection []string, includeExtra bool, mem
             }
         }
         seen[name] = true
-        if !authority.canRead(name) {
+        allowed := authority.canRead(name)
+        if partialMember && member.ListElements {
+            allowed = authority.identity.Allows(member.Read)
+        }
+        if !allowed {
             continue
         }
         if partialMember {
@@ -215,7 +221,7 @@ func (authority Authority) projection(selection []string, includeExtra bool, mem
                 }
             }
             projected.args = append(projected.args, slices.Clone(member.Path))
-            quoted = addMemberProjection(&projected, usedAliases, member.SQL, member.Kind, len(member.Path))
+            quoted = addMemberProjection(&projected, usedAliases, member)
         } else {
             projected.inner = append(projected.inner, quoted)
         }
@@ -225,7 +231,7 @@ func (authority Authority) projection(selection []string, includeExtra bool, mem
     return projected, nil
 }
 
-func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, source, kind string, depth int) string {
+func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, member PageMember) string {
     alias, index := "", len(projected.args)
     for {
         alias = fmt.Sprintf(`"__forge_projected_%d"`, index)
@@ -236,6 +242,26 @@ func addMemberProjection(projected *projectedFields, usedAliases map[string]bool
     }
     usedAliases[alias] = true
     path := fmt.Sprintf("$%d::pg_catalog.text[]", 2+len(projected.args))
+    var expression string
+    if member.ListElements {
+        expression = projectedListMemberExpression(member.SQL, path, member.Kind)
+    } else {
+        expression = projectedMemberExpression(member.SQL, path, member.Kind, len(member.Path))
+    }
+    projected.inner = append(projected.inner, expression + " AS " + alias)
+    return alias
+}
+
+func projectedListMemberExpression(source, path, kind string) string {
+    element := projectedMemberExpression("item.element", path, kind, 1)
+    return fmt.Sprintf(`CASE WHEN %s IS NULL THEN NULL
+        WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.<>) 'array' THEN 'null'::pg_catalog.jsonb
+        ELSE (SELECT COALESCE(pg_catalog.jsonb_agg(%s ORDER BY item.ordinal), '[]'::pg_catalog.jsonb)
+            FROM pg_catalog.jsonb_array_elements(%s) WITH ORDINALITY AS item(element, ordinal))
+        END`, source, source, element, source)
+}
+
+func projectedMemberExpression(source, path, kind string, depth int) string {
     leaf := "(" + source + " OPERATOR(pg_catalog.#>) " + path + ")"
     // The envelope records the number of existing object ancestors, and
     // optionally either a JSON null or the authorized leaf. Malformed
@@ -251,9 +277,8 @@ func addMemberProjection(projected *projectedFields, usedAliases map[string]bool
     }
     fmt.Fprintf(&expression, "WHEN %s IS NULL THEN pg_catalog.jsonb_build_array(%d) ", leaf, depth)
     fmt.Fprintf(&expression, "WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) ANY (ARRAY['%s', 'null']::pg_catalog.text[]) THEN pg_catalog.jsonb_build_array(%d, %s) ", leaf, kind, depth, leaf)
-    fmt.Fprintf(&expression, "ELSE 'null'::pg_catalog.jsonb END AS %s", alias)
-    projected.inner = append(projected.inner, expression.String())
-    return alias
+    expression.WriteString("ELSE 'null'::pg_catalog.jsonb END")
+    return expression.String()
 }
 
 const observation = "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)"
