@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/JacobDoucet/forge/types"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,6 +19,9 @@ type Config struct {
 
 	// SpecDir is the directory containing YAML spec files
 	SpecDir string `yaml:"specDir"`
+
+	// Persistence declares opt-in logical store metadata.
+	Persistence *types.PersistenceTopology `yaml:"persistence,omitempty"`
 
 	// Go output configuration
 	Go *GoConfig `yaml:"go,omitempty"`

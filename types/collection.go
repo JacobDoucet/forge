@@ -13,11 +13,15 @@ const (
 )
 
 type Collection struct {
-	Type string `yaml:"type"`
-	Name string `yaml:"name"`
+	Type  string `yaml:"type"`
+	Name  string `yaml:"name"`
+	Store string `yaml:"store,omitempty"`
 }
 
 func (c *Collection) Validate(registry Registry) error {
+	if c.Store != "" {
+		return fmt.Errorf("named collection store %q requires explicit persistence configuration", c.Store)
+	}
 	if c.Name == "" {
 		return errors.New("collection name is required")
 	}
