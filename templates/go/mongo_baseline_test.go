@@ -157,7 +157,7 @@ func TestMongoModelGenerationBoundary(t *testing.T) {
 	}
 }
 
-func TestMutationEmissionDependsOnMongoModel(t *testing.T) {
+func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		withMongo bool
@@ -205,6 +205,8 @@ func TestMutationEmissionDependsOnMongoModel(t *testing.T) {
 				}
 			}
 			for _, path := range []string{
+				"api/mongo.go", "note/mongo.go", "note/projection_mongo.go",
+				"actor_trace/mongo.go", "actor_trace/projection_mongo.go",
 				"mutation/core/projected.go", "mutation/mongocompiler/authorize.go",
 				"mutation/mongocompiler/compiler.go", "mutation/mongocompiler/execute.go",
 				"mutation/mongocompiler/lookup.go", "event_api/mutation.go",
