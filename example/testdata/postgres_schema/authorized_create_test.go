@@ -2,7 +2,6 @@ package create_record_api
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"os"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_binding"
 	postgres_record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/create_record"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
@@ -167,15 +167,8 @@ func createFixtureStores(t *testing.T, ctx context.Context, trace ...pgx.QueryTr
 	schemaBindings := make(postgres_schema.StoreBindings)
 	runtimeBindings := make(map[string]postgres_binding.Binding)
 	for _, name := range []string{"work", "audit"} {
-		var token [8]byte
-		if _, err := rand.Read(token[:]); err != nil {
-			t.Fatal(err)
-		}
-		schema := fmt.Sprintf("forge_authorized_create_%s_%x", name, token)
+		schema := postgres_search_fixture.CreateSchema(t, ctx, admin, "forge_authorized_create_"+name)
 		qualified := pgx.Identifier{schema}.Sanitize()
-		if _, err := admin.Exec(ctx, "CREATE SCHEMA "+qualified); err != nil {
-			t.Fatal(err)
-		}
 		config, err := pgxpool.ParseConfig(dsn)
 		if err != nil {
 			t.Fatal(err)
