@@ -26,6 +26,6 @@ fi
 PGPASSWORD=forge_test psql -X -w -v ON_ERROR_STOP=1 --dbname="$conn" -c 'SELECT 1' >/dev/null
 echo "Host connectivity and password authentication verified."
 
-echo "Testing rendered PostgreSQL scalar schema"
+echo "Testing rendered PostgreSQL schema"
 cd "$root"
-FORGE_TEST_SCALAR_POSTGRES_PORT="$port" go test -count=1 -run '^TestPostgresScalarDDL$' ./internal/postgres
+FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" go test -count=1 -run '^TestPostgres(Scalar|Array)DDL$' ./internal/postgres

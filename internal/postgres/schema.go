@@ -58,6 +58,7 @@ const (
 type Column struct {
 	Name       Identifier
 	Kind       ColumnKind
+	Array      bool
 	Required   bool
 	EnumValues []string
 }
@@ -131,41 +132,62 @@ func planColumns(registry types.Registry, fields []types.Field) ([]Column, error
 
 func planColumn(registry types.Registry, name Identifier, field types.Field) (Column, error) {
 	column := Column{Name: name, Required: field.Required}
-	switch types.FieldType(field.Type) {
-	case types.FieldTypeBool:
-		column.Kind = Boolean
-	case types.FieldTypeString:
-		column.Kind = Text
-	case types.FieldTypeInt32:
-		column.Kind = Int32
-	case types.FieldTypeInt, types.FieldTypeInt64:
-		column.Kind = Int64
-	case types.FieldTypeTimestamp:
-		column.Kind = Timestamp
-	default:
-		if obj, ok := registry.Get(field.Type); ok {
-			if obj.Name != "ActorTrace" || obj.HasCollection() {
-				return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
-			}
-			column.Kind = ActorTrace
-			return column, nil
-		}
-		enum, ok := registry.GetEnum(field.Type)
-		if !ok || enum.Type != types.FieldTypeString {
+	if element, isArray := field.ParseList(); isArray {
+		kind := primitiveKind(element)
+		if !kind.supportsArray() {
 			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
 		}
-		if err := enum.Validate(); err != nil {
-			return Column{}, fmt.Errorf("enum %q: %w", enum.Name, err)
-		}
-		seen := make(map[string]bool, len(enum.Values))
-		for _, value := range enum.Values {
-			if !utf8.ValidString(value) || strings.ContainsRune(value, '\x00') || seen[value] {
-				return Column{}, fmt.Errorf("enum %q has an invalid or repeated PostgreSQL value %q", enum.Name, value)
-			}
-			seen[value] = true
-		}
-		column.Kind = TextEnum
-		column.EnumValues = slices.Clone(enum.Values)
+		column.Kind = kind
+		column.Array = true
+		return column, nil
 	}
+	if kind := primitiveKind(field.Type); kind != 0 {
+		column.Kind = kind
+		return column, nil
+	}
+	if obj, ok := registry.Get(field.Type); ok {
+		if obj.Name != "ActorTrace" || obj.HasCollection() {
+			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+		}
+		column.Kind = ActorTrace
+		return column, nil
+	}
+	enum, ok := registry.GetEnum(field.Type)
+	if !ok || enum.Type != types.FieldTypeString {
+		return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+	}
+	if err := enum.Validate(); err != nil {
+		return Column{}, fmt.Errorf("enum %q: %w", enum.Name, err)
+	}
+	seen := make(map[string]bool, len(enum.Values))
+	for _, value := range enum.Values {
+		if !utf8.ValidString(value) || strings.ContainsRune(value, '\x00') || seen[value] {
+			return Column{}, fmt.Errorf("enum %q has an invalid or repeated PostgreSQL value %q", enum.Name, value)
+		}
+		seen[value] = true
+	}
+	column.Kind = TextEnum
+	column.EnumValues = slices.Clone(enum.Values)
 	return column, nil
+}
+
+func primitiveKind(fieldType string) ColumnKind {
+	switch types.FieldType(fieldType) {
+	case types.FieldTypeBool:
+		return Boolean
+	case types.FieldTypeString:
+		return Text
+	case types.FieldTypeInt32:
+		return Int32
+	case types.FieldTypeInt, types.FieldTypeInt64:
+		return Int64
+	case types.FieldTypeTimestamp:
+		return Timestamp
+	default:
+		return 0
+	}
+}
+
+func (kind ColumnKind) supportsArray() bool {
+	return kind == Boolean || kind == Text || kind == Int32 || kind == Int64
 }
