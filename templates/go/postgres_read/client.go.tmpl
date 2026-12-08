@@ -99,49 +99,150 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
 
 const defaultPostgresSearchPageSize = 100
 
-func readPostgresSearchOptions(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
+{{- if .SupportsSearch }}
+func (client *postgresMutationClient) Search(ctx context.Context, actor permissions.Actor, where model.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
+    authority, err := record.AuthorizeSearch(ctx, client.store, actor)
+    if err != nil {
+        return QueryResult{}, Projection{}, postgresSearchError(err)
+    }
+    page, err := preparePostgresSearchOptions(ctx, authority, where, options)
+    if err != nil {
+        return QueryResult{}, Projection{}, postgresSearchError(err)
+    }
+    for _, hook := range client.lookupHooks {
+        if hook.OnBeforeSearch == nil {
+            continue
+        }
+        where, options, err = hook.OnBeforeSearch(ctx, actor, where, options)
+        if err != nil {
+            return QueryResult{}, Projection{}, err
+        }
+        if !authority.SameActor(actor) {
+            return QueryResult{}, Projection{}, postgresSearchError(mutation.ErrUnauthorized)
+        }
+        page, err = preparePostgresSearchOptions(ctx, authority, where, options)
+        if err != nil {
+            return QueryResult{}, Projection{}, postgresSearchError(err)
+        }
+    }
+
+    result, projection, err := page.read(ctx)
+    if err != nil {
+        err = postgresSearchError(err)
+    }
+    for _, hook := range client.lookupHooks {
+        if hook.OnSearch == nil {
+            continue
+        }
+        observed := result
+        // Scalar models contain value fields, so a new slice isolates each callback.
+        observed.Data = slices.Clone(result.Data)
+        if hookErr := hook.OnSearch(ctx, actor, observed, projection, err); hookErr != nil {
+            return QueryResult{}, Projection{}, errors.Join(err, hookErr)
+        }
+        if !authority.SameActor(actor) {
+            return QueryResult{}, Projection{}, errors.Join(err, postgresSearchError(mutation.ErrUnauthorized))
+        }
+    }
+    return result, projection, err
+}
+
+func postgresSearchError(err error) error {
+    switch {
+    case errors.Is(err, mutation.ErrUnsupported):
+        return errors.Join(coded_error.NewInvalidRequestError("unsupported PostgreSQL search request"), mutation.ErrUnsupported)
+    case errors.Is(err, mutation.ErrInvalid):
+        return coded_error.NewInvalidRequestError("invalid PostgreSQL search request")
+    case errors.Is(err, mutation.ErrUnauthorized):
+        return coded_error.NewUnauthorizedError("no read permissions")
+    case errors.Is(err, context.Canceled):
+        return context.Canceled
+    case errors.Is(err, context.DeadlineExceeded):
+        return context.DeadlineExceeded
+    default:
+        return coded_error.NewUnexpectedError("PostgreSQL search failed")
+    }
+}
+{{- end }}
+
+type postgresSearchPage struct {
+    prepared record.PreparedSearch
+    request Projection
+    skip int
+}
+
+func preparePostgresSearchOptions(ctx context.Context, authority record.SearchAuthority, where model.WhereClause, options QueryOptions) (postgresSearchPage, error) {
     limit := options.Limit
     if limit <= 0 {
         limit = defaultPostgresSearchPageSize
     }
     bounds := postgres_read.PageBounds{Limit: limit, Offset: max(options.Skip, 0)}
-    result, projection, err := readPostgresSearchPage(ctx, store, actor, where, options.GetProjection(), options.Sort, bounds)
+    page, err := preparePostgresSearchPage(ctx, authority, where, options.GetProjection(), options.Sort, bounds)
+    page.skip = options.Skip
+    return page, err
+}
+
+func readPostgresSearchOptions(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
+    authority, err := record.AuthorizeSearch(ctx, store, actor)
     if err != nil {
         return QueryResult{}, Projection{}, err
     }
-    result.Skip = options.Skip
-    return result, projection, nil
+    page, err := preparePostgresSearchOptions(ctx, authority, where, options)
+    if err != nil {
+        return QueryResult{}, Projection{}, err
+    }
+    return page.read(ctx)
 }
 
 func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, sort model.SortParams, bounds postgres_read.PageBounds) (QueryResult, Projection, error) {
-    predicate, err := postgresSearchPredicate(where)
+    authority, err := record.AuthorizeSearch(ctx, store, actor)
     if err != nil {
         return QueryResult{}, Projection{}, err
+    }
+    page, err := preparePostgresSearchPage(ctx, authority, where, projection, sort, bounds)
+    if err != nil {
+        return QueryResult{}, Projection{}, err
+    }
+    return page.read(ctx)
+}
+
+func preparePostgresSearchPage(ctx context.Context, authority record.SearchAuthority, where model.WhereClause, projection Projection, sort model.SortParams, bounds postgres_read.PageBounds) (postgresSearchPage, error) {
+    predicate, err := postgresSearchPredicate(where)
+    if err != nil {
+        return postgresSearchPage{}, err
     }
     order, err := postgresSearchOrder(sort)
     if err != nil {
-        return QueryResult{}, Projection{}, err
+        return postgresSearchPage{}, err
     }
-    rows, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), order, bounds)
+    prepared, err := authority.Prepare(ctx, predicate, postgresLookupFields(projection), order, bounds)
+    if err != nil {
+        return postgresSearchPage{}, err
+    }
+    return postgresSearchPage{prepared: prepared, request: projection, skip: bounds.Offset}, nil
+}
+
+func (page postgresSearchPage) read(ctx context.Context) (QueryResult, Projection, error) {
+    rows, selected, total, err := page.prepared.Read(ctx)
     if err != nil {
         return QueryResult{}, Projection{}, err
     }
     if total < 0 || int64(int(total)) != total {
         return QueryResult{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search total exceeds the supported integer range")
     }
-    _, visible, err := postgresLookupModel(record.FullRow{}, selected, projection)
+    _, visible, err := postgresLookupModel(record.FullRow{}, selected, page.request)
     if err != nil {
         return QueryResult{}, Projection{}, err
     }
     values := make([]Model, 0, len(rows))
     for _, row := range rows {
-        value, _, err := postgresLookupModel(row, selected, projection)
+        value, _, err := postgresLookupModel(row, selected, page.request)
         if err != nil {
             return QueryResult{}, Projection{}, err
         }
         values = append(values, value)
     }
-    return QueryResult{Data: values, Total: int(total), Skip: bounds.Offset}, visible, nil
+    return QueryResult{Data: values, Total: int(total), Skip: page.skip}, visible, nil
 }
 
 func postgresIDSearchShape(where model.WhereClause, options QueryOptions) error {

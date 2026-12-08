@@ -219,8 +219,13 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if supportsLookup {
 			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
 				postgresPredicatePlan
-				Resource string
-			}{postgresPredicatePlan: predicatePlan, Resource: utils.LCC(table.Model)})
+				Resource       string
+				SupportsSearch bool
+			}{
+				postgresPredicatePlan: predicatePlan,
+				Resource:              utils.LCC(table.Model),
+				SupportsSearch:        len(model.ListRefFields()) == 0,
+			})
 			if err != nil {
 				return nil, fmt.Errorf("model %q ID lookup client: %w", table.Model, err)
 			}
