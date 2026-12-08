@@ -36,7 +36,7 @@ type postgresPageMember struct {
 	Name, Root, Accessor, StorageType, Normalize string
 	Parents                                      []postgresPageParent
 	Depth                                        int
-	Required                                     bool
+	Required, PublicInt                          bool
 }
 
 type postgresPredicatePlan struct {

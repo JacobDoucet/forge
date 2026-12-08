@@ -11,7 +11,7 @@ import (
 type postgresSearchDocumentField struct {
 	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
 	Path, EnumValues                                             []string
-	Required                                                     bool
+	Required, PublicInt                                          bool
 	Parents                                                      []postgresPageParent
 }
 
@@ -64,7 +64,7 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		}
 		leaf := postgresSearchDocumentField{
 			Name: name, SQL: column, Path: current, Required: member.Required,
-			StorageType: member.Type, Normalize: "nil", Parents: parents,
+			StorageType: member.Type, Normalize: "nil", Parents: parents, PublicInt: member.LogicalType == string(types.FieldTypeInt),
 		}
 		switch {
 		case member.Codec == "Text" && member.Type == "string":
