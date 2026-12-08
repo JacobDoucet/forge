@@ -94,7 +94,7 @@ func TestPlanRejectsUnsupportedSchema(t *testing.T) {
 		{name: "case collision", field: types.Field{Name: "STATE", Type: "string"}, want: `collides with PostgreSQL column "state"`},
 		{name: "nested array", field: types.Field{Name: "tags", Type: "List<List<string>>"}, want: `field "tags": unsupported PostgreSQL storage type`},
 		{name: "timestamp array", field: types.Field{Name: "times", Type: "List<timestamp>"}, want: `field "times": unsupported PostgreSQL storage type`},
-		{name: "enum array", field: types.Field{Name: "priorities", Type: "List<Priority>"}, want: `field "priorities": unsupported PostgreSQL storage type`},
+		{name: "enum array", field: types.Field{Name: "states", Type: "List<State>"}, want: `field "states": unsupported PostgreSQL storage type`},
 		{name: "reference array", field: types.Field{Name: "ownerIds", Type: "List<Ref<User>>"}, want: `field "ownerIds": unsupported PostgreSQL storage type`},
 		{name: "reference", field: types.Field{Name: "ownerId", Type: "Ref<User>"}, want: `field "ownerId": unsupported PostgreSQL storage type`},
 		{name: "numeric enum", field: types.Field{Name: "priority", Type: "Priority"}, want: `field "priority": unsupported PostgreSQL storage type`},
@@ -103,6 +103,7 @@ func TestPlanRejectsUnsupportedSchema(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := schemaRegistry(t)
 			for _, enum := range []types.Enum{
+				{Name: "State", Type: types.FieldTypeString, Values: []string{"active"}},
 				{Name: "Priority", Type: types.FieldTypeInt32, Values: []string{"1"}},
 				{Name: "Bad", Type: types.FieldTypeString, Values: []string{"bad\x00value"}},
 			} {

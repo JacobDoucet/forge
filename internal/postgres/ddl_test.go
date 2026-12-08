@@ -188,11 +188,13 @@ BEGIN
   INSERT INTO array_records (id, flags) VALUES ('0123456789abcdef01234567', ARRAY[true]);
   INSERT INTO array_records (id, labels, flags) VALUES ('0123456789abcdef01234568', ARRAY[]::text[], ARRAY[false]);
   INSERT INTO array_records (id, labels, flags, priorities, counts, ordinals)
-    VALUES ('0123456789abcdef01234569', ARRAY['b', 'a', 'b'], ARRAY[false, true, false],
+    VALUES ('0123456789abcdef01234569', ARRAY['b', 'a', 'a'], ARRAY[false, false, true],
             ARRAY[-2147483648, 2147483647], ARRAY[7, 8], ARRAY[9223372036854775807]);
   IF NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234567' AND labels IS NULL) OR
      NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234568' AND cardinality(labels) = 0) OR
-     NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234569' AND labels = ARRAY['b', 'a', 'b'] AND flags = ARRAY[false, true, false]) THEN
+     NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234569' AND labels = ARRAY['b', 'a', 'a']
+       AND flags = ARRAY[false, false, true] AND priorities = ARRAY[-2147483648, 2147483647]
+       AND counts = ARRAY[7, 8]::bigint[] AND ordinals = ARRAY[9223372036854775807]) THEN
     RAISE EXCEPTION 'array presence, order or duplicates were lost';
   END IF;
 
