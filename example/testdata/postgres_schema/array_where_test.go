@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/array_record"
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/array_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
@@ -257,5 +258,116 @@ func TestGeneratedNativeArrayProjectionRejectsMalformedRows(t *testing.T) {
 	rows, fields, total, err = record.ReadSearchPage(ctx, store, actor, nil, []string{"texts"}, nil, bounds)
 	if err == nil || !strings.Contains(err.Error(), "NULL PostgreSQL array element at index 0") || rows != nil || fields != nil || total != 0 {
 		t.Fatalf("malformed second row exposed partial results: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+}
+
+type arraySearchActor struct {
+	postgres_search_fixture.Worker
+	id string
+}
+
+func (actor *arraySearchActor) GetActorId() string { return actor.id }
+
+func TestGeneratedNativeArraySearchClient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "array_search_client", trace)[record.StoreName]
+	actor := &arraySearchActor{id: "worker:array-search"}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,bits,texts,counters,ranks,sizes)
+        VALUES ($1,'{}',NULL,NULL,'{1}',NULL),
+               ($2,'{false}','{}','{}','{1}','{}'),
+               ($3,'{true,false}','{"match","match",""}','{0,500}', '{1}', '{-7,0,9}')`, absent, empty, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	mode := ""
+	client, err := newPostgresMutationClient(store, MutationHooks{},
+		Hooks{
+			OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where array_record.WhereClause, options QueryOptions) (array_record.WhereClause, QueryOptions, error) {
+				calls = append(calls, "before")
+				switch mode {
+				case "rewrite":
+					where.TextsEq = arrayFilterValue("match")
+					selection := NewProjection(false)
+					selection.Texts, selection.Sizes, selection.Ranks = true, true, true
+					options.Projection = &selection
+					options.Skip = -2
+				case "actor changed":
+					actor.id = "worker:changed"
+				}
+				return where, options, nil
+			},
+			OnSearch: func(_ context.Context, _ permissions.Actor, found QueryResult, visible Projection, err error) error {
+				calls = append(calls, "after first")
+				if err != nil || visible.Ranks || len(found.Data) == 0 {
+					t.Fatalf("first hook saw the wrong response: %+v, %+v, %v", found, visible, err)
+				}
+				row := &found.Data[len(found.Data)-1]
+				if row.Ranks != nil || len(row.Texts) != 3 || len(row.Sizes) != 3 {
+					t.Fatalf("first hook got unexpected arrays: %+v", row)
+				}
+				row.Texts[0], row.Sizes[0] = "overwritten", 999
+				if len(row.Bits) > 0 {
+					row.Bits[0] = false
+				}
+				return nil
+			},
+		}, Hooks{
+			OnSearch: func(_ context.Context, _ permissions.Actor, found QueryResult, _ Projection, _ error) error {
+				calls = append(calls, "after second")
+				row := found.Data[len(found.Data)-1]
+				if !slices.Equal(row.Texts, []string{"match", "match", ""}) || !slices.Equal(row.Sizes, []int{-7, 0, 9}) ||
+					len(row.Bits) > 0 && !row.Bits[0] {
+					t.Fatalf("hooks shared mutable arrays: %+v", row)
+				}
+				return nil
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, visible, err := client.Search(ctx, actor, array_record.WhereClause{}, QueryOptions{})
+	if err != nil || result.Total != 3 || len(result.Data) != 3 || result.Skip != 0 || visible.Ranks || !visible.Texts ||
+		!visible.Bits || !visible.Sizes || !visible.Counters || strings.Contains(trace.Statement, `"ranks"`) ||
+		!slices.Equal(calls, []string{"before", "after first", "after second"}) {
+		t.Fatalf("default projected Search returned %+v, %+v, %v, hooks %v, SQL %q", result, visible, err, calls, trace.Statement)
+	}
+	if result.Data[0].Id != absent || result.Data[0].Texts != nil || result.Data[0].Sizes != nil || result.Data[0].Bits == nil ||
+		result.Data[1].Id != empty || result.Data[1].Texts == nil || len(result.Data[1].Texts) != 0 || result.Data[1].Sizes == nil || len(result.Data[1].Sizes) != 0 ||
+		result.Data[2].Id != present || !slices.Equal(result.Data[2].Texts, []string{"match", "match", ""}) ||
+		!slices.Equal(result.Data[2].Sizes, []int{-7, 0, 9}) || !slices.Equal(result.Data[2].Bits, []bool{true, false}) ||
+		!slices.Equal(result.Data[2].Counters, []int64{0, 500}) {
+		t.Fatalf("client lost an array state or shared arrays with hooks: %+v", result.Data)
+	}
+	mode, calls = "rewrite", nil
+	result, visible, err = client.Search(ctx, actor, array_record.WhereClause{}, QueryOptions{})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != present || result.Skip != -2 ||
+		!visible.Texts || !visible.Sizes || visible.Ranks || visible.Bits || result.Data[0].Bits != nil ||
+		!slices.Equal(result.Data[0].Texts, []string{"match", "match", ""}) || !slices.Equal(result.Data[0].Sizes, []int{-7, 0, 9}) ||
+		!slices.Equal(calls, []string{"before", "after first", "after second"}) {
+		t.Fatalf("rewritten Search returned %+v, %+v, %v, hooks %v", result, visible, err, calls)
+	}
+
+	for _, tc := range []struct {
+		mode  string
+		where array_record.WhereClause
+		hooks []string
+	}{
+		{"preflight denied", array_record.WhereClause{RanksEq: arrayFilterValue(int32(1))}, nil},
+		{"actor changed", array_record.WhereClause{}, []string{"before"}},
+	} {
+		mode, calls, trace.Statement = tc.mode, nil, ""
+		result, visible, err = client.Search(ctx, actor, tc.where, QueryOptions{})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Data != nil || result.Total != 0 ||
+			visible != (Projection{}) || !slices.Equal(calls, tc.hooks) || trace.Statement != "" {
+			t.Fatalf("denied Search returned %+v, %+v, %v, hooks %v, SQL %q", result, visible, err, calls, trace.Statement)
+		}
 	}
 }
