@@ -15,6 +15,8 @@ type StoreDDL struct {
 	Statements []string
 }
 
+const maxTableColumns = 1600
+
 // RenderScalarDDL creates one set of statements per resolved PostgreSQL store.
 // Applying the statements requires a clean target schema.
 func RenderScalarDDL(registry types.Registry) ([]StoreDDL, error) {
@@ -50,6 +52,9 @@ func RenderScalarDDL(registry types.Registry) ([]StoreDDL, error) {
 }
 
 func renderTable(table Table, pk Identifier) (string, error) {
+	if len(table.Columns) > maxTableColumns {
+		return "", fmt.Errorf("PostgreSQL table has %d columns, exceeding the %d-column limit", len(table.Columns), maxTableColumns)
+	}
 	columns := make([]string, 0, len(table.Columns))
 	constraints := []string{"CONSTRAINT " + pk.SQL() + ` PRIMARY KEY ("id")`}
 	names := map[Identifier]bool{pk: true}
@@ -90,7 +95,7 @@ func columnSQL(column Column) (sqlType, check string, err error) {
 	case Int64:
 		return "pg_catalog.int8", "", nil
 	case Timestamp:
-		return "pg_catalog.timestamptz", fmt.Sprintf("pg_catalog.isfinite(%s) AND pg_catalog.date_trunc('milliseconds', %s) = %s", name, name, name), nil
+		return "pg_catalog.timestamptz", fmt.Sprintf("pg_catalog.isfinite(%s) AND pg_catalog.date_trunc('milliseconds', %s) OPERATOR(pg_catalog.=) %s", name, name, name), nil
 	case TextEnum:
 		if len(column.EnumValues) == 0 {
 			return "", "", fmt.Errorf("missing enum values")
@@ -99,9 +104,9 @@ func columnSQL(column Column) (sqlType, check string, err error) {
 		for _, value := range column.EnumValues {
 			values = append(values, quoteText(value))
 		}
-		return comparableText, name + " IN (" + strings.Join(values, ", ") + ")", nil
+		return comparableText, name + " OPERATOR(pg_catalog.=) ANY (ARRAY[" + strings.Join(values, ", ") + "]::pg_catalog.text[])", nil
 	case ActorTrace:
-		return "pg_catalog.jsonb", "pg_catalog.jsonb_typeof(" + name + ") = 'object'", nil
+		return "pg_catalog.jsonb", "pg_catalog.jsonb_typeof(" + name + ") OPERATOR(pg_catalog.=) 'object'", nil
 	default:
 		return "", "", fmt.Errorf("unsupported schema column kind %d", column.Kind)
 	}

@@ -45,6 +45,20 @@ func TestRenderScalarDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T
 	}
 }
 
+func TestRenderScalarDDLIncludesGeneratedColumnsInLimit(t *testing.T) {
+	registry := schemaRegistry(t)
+	fields := make([]types.Field, maxTableColumns-2)
+	for i := range fields {
+		fields[i] = types.Field{Name: fmt.Sprintf("field_%d", i), Type: "string"}
+	}
+	if err := registry.RegisterObject(postgresModel("TooWide", "work", "too_wide", fields)); err != nil {
+		t.Fatal(err)
+	}
+	if stores, err := RenderScalarDDL(registry); err == nil || !strings.Contains(err.Error(), "1601 columns, exceeding the 1600-column limit") || stores != nil {
+		t.Fatalf("DDL for an oversized table = %+v, err = %v", stores, err)
+	}
+}
+
 func TestPostgresScalarDDL(t *testing.T) {
 	port := os.Getenv("FORGE_TEST_SCALAR_POSTGRES_PORT")
 	if port == "" {
