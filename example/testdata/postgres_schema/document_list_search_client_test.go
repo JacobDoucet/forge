@@ -278,7 +278,7 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 	}
 
 	field := core.NewField[string](core.FieldSpec{Model: "DocumentListSearchRecord", Name: "profiles.nullableText"})
-	unsupported := field.Exists()
+	unsupported := field.IsNull()
 	filter, args, err = record.AuthorizeSearchFilter(ctx, store, worker, &unsupported, 0)
 	if filter != "" || args != nil || !errors.Is(err, core.ErrUnsupported) {
 		t.Fatalf("unsupported internal member predicate reached SQL: %q, %v, %v", filter, args, err)
@@ -689,5 +689,110 @@ func TestGeneratedDocumentListEnumMemberFilters(t *testing.T) {
 			visible != (Projection{}) || trace.Statement != "" {
 			t.Fatalf("protected enum filter reached PostgreSQL: %+v, %+v, %v", result, visible, err)
 		}
+	}
+}
+
+func TestGeneratedDocumentListMemberPresence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_member_presence", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const omitted = "000000000000000000000003"
+	const explicitNull = "000000000000000000000004"
+	const present = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const malformedLeaf = "000000000000000000000007"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
+		($1,'absent',NULL),($2,'empty','[]'),($3,'omitted','[{"count":1}]'),
+		($4,'null','[{"count":1,"state":null}]'),($5,'present','[{"count":1,"state":"draft"}]'),
+		($6,'mixed','[{"count":1},{"count":2,"state":"ready","privateState":null},{"count":3}]'),
+		($7,'malformed leaf','[{"count":1,"state":{"invalid":true}}]')`,
+		absent, empty, omitted, explicitNull, present, mixed, malformedLeaf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := NewProjection(false)
+	projection.Id = true
+	for _, tc := range []struct {
+		name   string
+		exists bool
+		want   []string
+	}{
+		{"present", true, []string{explicitNull, present, mixed, malformedLeaf}},
+		{"missing", false, []string{absent, empty, omitted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := document_list_search_record.WhereClause{Profiles: &document.WhereClause{StateExists: &tc.exists}}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+			if err != nil || !reflect.DeepEqual(args, []any{[]string{"state"}}) || strings.Contains(filter, "'state'") {
+				t.Fatalf("presence must bind only the member path: %q, %v, %v", filter, args, err)
+			}
+			result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: 1})
+			if err != nil || result.Total != len(tc.want) || visible != projection ||
+				len(result.Data) != 1 || result.Data[0].Id != tc.want[0] {
+				t.Fatalf("presence page returned %+v, %+v, %v", result, visible, err)
+			}
+			result, _, err = client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			if err != nil || result.Total != len(tc.want) || !slices.Equal(ids, tc.want) {
+				t.Fatalf("presence results returned %v and total %d, want %v: %v", ids, result.Total, tc.want, err)
+			}
+
+			// Evaluate invalid array shapes without weakening the stored list constraint.
+			query := "SELECT " + filter + " FROM (SELECT '000000000000000000000001'::pg_catalog.text AS id, $1::pg_catalog.jsonb AS profiles) AS malformed"
+			for _, malformed := range []struct {
+				json   string
+				hasKey bool
+			}{
+				{`{"state":1}`, false},
+				{`null`, false},
+				{`[false,null,["state"],{}]`, false},
+				{`[false,{"state":null},null]`, true},
+			} {
+				var matches bool
+				if err := store.Executor().QueryRow(ctx, query, malformed.json, args[0]).Scan(&matches); err != nil || matches != (malformed.hasKey == tc.exists) {
+					t.Fatalf("existence over %s with exists=%t returned %t, %v", malformed.json, tc.exists, matches, err)
+				}
+			}
+			_, args, err = preparePostgresSearchFilter(ctx, store, worker, where, 65534)
+			if err != nil || !reflect.DeepEqual(args, []any{[]string{"state"}}) {
+				t.Fatalf("last parameter must bind the member path: %v, %v", args, err)
+			}
+			filter, args, err = preparePostgresSearchFilter(ctx, store, worker, where, 65535)
+			if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+				t.Fatalf("presence exceeded bind budget: %q, %v, %v", filter, args, err)
+			}
+
+			protected := document_list_search_record.WhereClause{Profiles: &document.WhereClause{PrivateStateExists: &tc.exists}}
+			result, _, err = client.Search(ctx, permissions.NewSuperActor(), protected, QueryOptions{Projection: &projection})
+			wantTotal := 6
+			if tc.exists {
+				wantTotal = 1
+			}
+			if err != nil || result.Total != wantTotal || (tc.exists && (len(result.Data) != 1 || result.Data[0].Id != mixed)) {
+				t.Fatalf("authorized protected member presence returned %+v, %v", result, err)
+			}
+			for _, denied := range []document_list_search_record.WhereClause{
+				protected,
+				{PrivateProfiles: &document.WhereClause{StateExists: &tc.exists}},
+			} {
+				trace.Statement = ""
+				result, visible, err = client.Search(ctx, worker, denied, QueryOptions{Projection: &projection})
+				if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
+					visible != (Projection{}) || trace.Statement != "" {
+					t.Fatalf("protected presence reached PostgreSQL: %+v, %+v, %v", result, visible, err)
+				}
+			}
+		})
 	}
 }

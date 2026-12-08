@@ -95,6 +95,7 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotEqual || op == SearchOperatorNotIn
 				} else if listScalarMembers[name] {
+					next.Presence = op == SearchOperatorExists
 					next.Comparison = comparisons[op]
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotIn

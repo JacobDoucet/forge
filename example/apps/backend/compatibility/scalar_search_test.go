@@ -1460,3 +1460,73 @@ func TestLegacyMongoDocumentListEnumFilters(t *testing.T) {
 		t.Fatalf("denied enum filter returned %+v, %v", result, err)
 	}
 }
+
+func TestLegacyMongoDocumentListMemberPresence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const omitted = "000000000000000000000003"
+	const explicitNull = "000000000000000000000004"
+	const present = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const nullList = "000000000000000000000007"
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, empty), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, omitted), "comments": bson.A{bson.M{}}},
+		bson.M{"_id": searchObjectID(t, explicitNull), "comments": bson.A{bson.M{"reviewPriority": nil}}},
+		bson.M{"_id": searchObjectID(t, present), "comments": bson.A{bson.M{"reviewPriority": enum_task_priority.High}}},
+		bson.M{"_id": searchObjectID(t, mixed), "comments": bson.A{bson.M{}, bson.M{"reviewPriority": enum_task_priority.Low, "privatePriority": nil}, bson.M{}}},
+		bson.M{"_id": searchObjectID(t, nullList), "comments": nil},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := task_api.NewMongoBackedClient(db)
+	guest := &user.Model{Id: "0000000000000000000000fa", ActorRoles: []actor_role.Model{{Role: enum_role.Guest}}}
+	admin := &user.Model{Id: guest.Id, ActorRoles: []actor_role.Model{{Role: enum_role.Admin}}}
+	projection := task_api.Projection{Projection: task.Projection{Id: true}}
+	for _, tc := range []struct {
+		name   string
+		exists bool
+		want   []string
+	}{
+		{"present", true, []string{explicitNull, present, mixed}},
+		{"missing", false, []string{absent, empty, omitted, nullList}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Comments: &task_comment.WhereClause{ReviewPriorityExists: &tc.exists}}
+			result, visible, err := client.Search(ctx, guest, where, task_api.QueryOptions{Projection: &projection, Limit: 1})
+			if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection || len(result.Data) != 1 ||
+				!slices.Contains(tc.want, result.Data[0].Id) {
+				t.Fatalf("presence page returned %+v, %+v, %v", result, visible, err)
+			}
+			result, _, err = client.Search(ctx, guest, where, task_api.QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			slices.Sort(ids)
+			if err != nil || result.Total != len(tc.want) || !slices.Equal(ids, tc.want) {
+				t.Fatalf("presence results returned %v and total %d, want %v: %v", ids, result.Total, tc.want, err)
+			}
+
+			protected := task.WhereClause{Comments: &task_comment.WhereClause{PrivatePriorityExists: &tc.exists}}
+			result, _, err = client.Search(ctx, admin, protected, task_api.QueryOptions{Projection: &projection})
+			wantTotal := 6
+			if tc.exists {
+				wantTotal = 1
+			}
+			if err != nil || result.Total != wantTotal || (tc.exists && (len(result.Data) != 1 || result.Data[0].Id != mixed)) {
+				t.Fatalf("authorized protected member presence returned %+v, %v", result, err)
+			}
+			result, visible, err = client.Search(ctx, guest, protected, task_api.QueryOptions{Projection: &projection})
+			if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
+				visible != (task_api.Projection{}) {
+				t.Fatalf("denied presence returned %+v, %+v, %v", result, visible, err)
+			}
+		})
+	}
+}
