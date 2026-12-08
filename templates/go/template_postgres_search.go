@@ -95,9 +95,11 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotEqual || op == SearchOperatorNotIn
 				} else if listTextMembers[name] {
-					if op == SearchOperatorEqual {
+					if op == SearchOperatorEqual || op == SearchOperatorNotEqual {
 						next.Comparison = comparisons[op]
 					}
+					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
+					next.Negated = op == SearchOperatorNotIn
 				} else if op == SearchOperatorNestedObject && ((documentPath && !leaf) || listTextParents[name]) {
 					if child, ok := mutationEmbedded(field, params.Registry); ok {
 						next.Nested = true

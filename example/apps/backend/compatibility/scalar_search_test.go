@@ -1102,7 +1102,7 @@ func TestLegacyMongoNestedCollectionPresence(t *testing.T) {
 	}
 }
 
-func TestLegacyMongoDocumentListTextEquality(t *testing.T) {
+func TestLegacyMongoDocumentListTextFilters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	db := scalarSearchMongoFixture(t, ctx)
@@ -1125,19 +1125,28 @@ func TestLegacyMongoDocumentListTextEquality(t *testing.T) {
 	client := task_api.NewMongoBackedClient(db)
 	actor := &user.Model{Id: "0000000000000000000000fa", ActorRoles: []actor_role.Model{{Role: enum_role.Guest}}}
 	projection := task_api.Projection{Projection: task.Projection{Id: true}}
+	operands := []string{"", literal}
+	var noOperands []string
+	withoutText := []string{"000000000000000000000001", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004"}
 	for _, tc := range []struct {
-		value string
+		name  string
+		where task_comment.WhereClause
 		want  []string
 	}{
-		{literal, []string{repeated, oneMatch}},
-		{strings.ToLower(literal), []string{oneMatch}},
-		{"", []string{emptyText}},
-		{"never inserted", nil},
+		{"matching repeated and distinct elements", task_comment.WhereClause{TextEq: scalarSearchValue(literal)}, []string{repeated, oneMatch}},
+		{"case sensitive equality", task_comment.WhereClause{TextEq: scalarSearchValue(strings.ToLower(literal))}, []string{oneMatch}},
+		{"empty text", task_comment.WhereClause{TextEq: scalarSearchValue("")}, []string{emptyText}},
+		{"missing operand", task_comment.WhereClause{TextEq: scalarSearchValue("never inserted")}, nil},
+		{"membership", task_comment.WhereClause{TextIn: &operands}, []string{emptyText, repeated, oneMatch}},
+		{"inequality", task_comment.WhereClause{TextNe: scalarSearchValue(literal)}, slices.Concat(withoutText, []string{emptyText})},
+		{"negative membership", task_comment.WhereClause{TextNin: &operands}, withoutText},
+		{"empty positive membership", task_comment.WhereClause{TextIn: &noOperands}, nil},
+		{"empty negative membership", task_comment.WhereClause{TextNin: &noOperands}, slices.Concat(withoutText, []string{emptyText, repeated, oneMatch})},
 	} {
-		where := task.WhereClause{Comments: &task_comment.WhereClause{TextEq: &tc.value}}
-		result, visible, err := client.Search(ctx, actor, where, task_api.QueryOptions{Projection: &projection, Limit: 2})
+		where := task.WhereClause{Comments: &tc.where}
+		result, visible, err := client.Search(ctx, actor, where, task_api.QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
 		if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection {
-			t.Fatalf("authorized document-list filter %q returned %+v, %+v, %v", tc.value, result, visible, err)
+			t.Fatalf("authorized document-list filter %q returned %+v, %+v, %v", tc.name, result, visible, err)
 		}
 		var ids []string
 		for _, row := range result.Data {
@@ -1145,7 +1154,7 @@ func TestLegacyMongoDocumentListTextEquality(t *testing.T) {
 		}
 		slices.Sort(ids)
 		if !slices.Equal(ids, tc.want) {
-			t.Fatalf("document-list filter %q matched %v, want %v", tc.value, ids, tc.want)
+			t.Fatalf("document-list filter %q matched %v, want %v", tc.name, ids, tc.want)
 		}
 	}
 }

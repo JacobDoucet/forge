@@ -116,8 +116,14 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     values := predicate.Values()
     var listSource string
     if column.ListTextMember {
-        if kind != mutation.Eq || len(column.JSONPath) != 1 {
-            return "", fmt.Errorf("%w: PostgreSQL document-list members require direct text equality", mutation.ErrUnsupported)
+        if len(column.JSONPath) != 1 {
+            return "", fmt.Errorf("%w: PostgreSQL document-list member requires a direct path", mutation.ErrUnsupported)
+        }
+        switch kind {
+        case mutation.Eq, mutation.Ne, mutation.In, mutation.NotIn:
+            // The generated path names a direct text member.
+        default:
+            return "", fmt.Errorf("%w: unsupported PostgreSQL document-list member predicate %q", mutation.ErrUnsupported, kind)
         }
         listSource, column.SQL = column.SQL, "list_item.element"
     }
@@ -251,7 +257,7 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     }
     total := "COALESCE(" + comparison + ", FALSE)"
     if listSource != "" {
-        return fmt.Sprintf("(EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) 'array' THEN %s ELSE '[]'::pg_catalog.jsonb END) AS list_item(element) WHERE %s))", listSource, listSource, total), nil
+        total = fmt.Sprintf("(EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) 'array' THEN %s ELSE '[]'::pg_catalog.jsonb END) AS list_item(element) WHERE %s))", listSource, listSource, total)
     }
     if kind == mutation.Ne || kind == mutation.NotIn {
         return "(NOT " + total + ")", nil
