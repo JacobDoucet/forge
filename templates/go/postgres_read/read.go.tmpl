@@ -5,6 +5,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "reflect"
     "strings"
 
     {{quote (print . "internal/postgres_auth")}}
@@ -30,36 +31,61 @@ func (plan Plan) Fields() []string {
     return append([]string(nil), plan.fields...)
 }
 
-// Prepare builds a primary-only ID observation. Field selection and record
-// permissions are resolved before any data is requested.
-func Prepare(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, policy mutation.AccessPolicy, actor permissions.Actor, id string, selection []string) (Plan, error) {
+// Authority captures the root read scope and projection policy from one actor.
+type Authority struct {
+    store postgres_binding.Store
+    target, filter string
+    columns map[string]postgres_predicate.Column
+    auditColumns map[string]string
+    policy mutation.AccessPolicy
+    identity mutation.Identity
+    values []any
+}
+
+func Authorize(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor) (Authority, error) {
     if ctx == nil || store.Name() != storeName {
-        return Plan{}, fmt.Errorf("%w: PostgreSQL read requires a context and store %q", mutation.ErrInvalid, storeName)
+        return Authority{}, fmt.Errorf("%w: PostgreSQL read requires a context and store %q", mutation.ErrInvalid, storeName)
     }
     if err := ctx.Err(); err != nil {
-        return Plan{}, err
+        return Authority{}, err
+    }
+    identity, err := postgres_auth.ActorIdentity(actor)
+    if err != nil {
+        return Authority{}, err
+    }
+    scope, err := mutation.ResolveScope(postgres_predicate.Schema(columns), policy, identity, policy.Read, postgres_auth.ScopeEncoder(columns))
+    if err != nil {
+        return Authority{}, err
+    }
+    if access, ok := policy.Fields["id"]; !ok || !identity.Allows(access.Read) {
+        return Authority{}, mutation.ErrUnauthorized
+    }
+    filter, values, err := postgres_predicate.Compile(columns, postgres_auth.Predicate(policy.Model, scope), 1)
+    if err != nil {
+        return Authority{}, err
+    }
+
+    return Authority{
+        store: store, target: store.Table(tableName), filter: filter, columns: columns,
+        auditColumns: auditColumns, policy: policy, identity: identity, values: values,
+    }, nil
+}
+
+func (authority Authority) SameActor(actor permissions.Actor) bool {
+    current, err := postgres_auth.ActorIdentity(actor)
+    return err == nil && reflect.DeepEqual(authority.identity, current)
+}
+
+// Prepare binds the final ID and selects only the permitted projection.
+func (authority Authority) Prepare(id string, selection []string, includeAudit bool) (Plan, error) {
+    if authority.target == "" {
+        return Plan{}, mutation.ErrInvalid
     }
     id, err := postgres_value.NormalizeID(id)
     if err != nil {
         return Plan{}, fmt.Errorf("%w: %w", mutation.ErrInvalid, err)
     }
-    identity, err := postgres_auth.ActorIdentity(actor)
-    if err != nil {
-        return Plan{}, err
-    }
-    scope, err := mutation.ResolveScope(postgres_predicate.Schema(columns), policy, identity, policy.Read, postgres_auth.ScopeEncoder(columns))
-    if err != nil {
-        return Plan{}, err
-    }
-    if access, ok := policy.Fields["id"]; !ok || !identity.Allows(access.Read) {
-        return Plan{}, mutation.ErrUnauthorized
-    }
-    filter, values, err := postgres_predicate.Compile(columns, postgres_auth.Predicate(policy.Model, scope), 1)
-    if err != nil {
-        return Plan{}, err
-    }
-
-    idColumn := columns["id"]
+    idColumn := authority.columns["id"]
     inner := []string{idColumn.SQL}
     outer := []string{"observation.in_recovery", "candidate." + idColumn.SQL}
     seen := map[string]bool{"id": true}
@@ -68,25 +94,28 @@ func Prepare(ctx context.Context, store postgres_binding.Store, storeName, table
         if seen[name] {
             continue
         }
-        column, ok := columns[name]
-        if !ok {
-            return Plan{}, fmt.Errorf("%w: unsupported PostgreSQL scalar field %q", mutation.ErrInvalid, name)
+        quoted := authority.columns[name].SQL
+        if quoted == "" && includeAudit {
+            quoted = authority.auditColumns[name]
+        }
+        if quoted == "" {
+            return Plan{}, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
         }
         seen[name] = true
-        if access, ok := policy.Fields[name]; !ok || !identity.Allows(access.Read) {
+        if access, ok := authority.policy.Fields[name]; !ok || !authority.identity.Allows(access.Read) {
             continue
         }
-        inner = append(inner, column.SQL)
-        outer = append(outer, "candidate." + column.SQL)
+        inner = append(inner, quoted)
+        outer = append(outer, "candidate." + quoted)
         visible = append(visible, name)
     }
 
     query := "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)" +
         " SELECT " + strings.Join(outer, ", ") + " FROM observation" +
-        " LEFT JOIN LATERAL (SELECT " + strings.Join(inner, ", ") + " FROM " + store.Table(tableName) +
+        " LEFT JOIN LATERAL (SELECT " + strings.Join(inner, ", ") + " FROM " + authority.target +
         " WHERE NOT observation.in_recovery AND " + idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type +
-        " AND " + filter + ") AS candidate ON TRUE"
-    return Plan{store: store, query: query, args: append([]any{id}, values...), fields: visible}, nil
+        " AND " + authority.filter + ") AS candidate ON TRUE"
+    return Plan{store: authority.store, query: query, args: append([]any{id}, authority.values...), fields: visible}, nil
 }
 
 func (plan Plan) Scan(ctx context.Context, destinations ...any) (string, error) {

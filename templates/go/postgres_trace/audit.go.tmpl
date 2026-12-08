@@ -38,6 +38,18 @@ type Decoder struct {
     {{- end }}
 }
 
+// Destination is the scan target for a selected generated audit column.
+func (decoder *Decoder) Destination(field string) any {
+    switch field {
+    {{- range .Fields }}
+    case {{quote .Name}}:
+        return &decoder.json{{.GoName}}
+    {{- end }}
+    default:
+        return nil
+    }
+}
+
 type scanner interface {
     Scan(...any) error
 }

@@ -45,6 +45,9 @@ type postgresMutationClient struct {
     store postgres_binding.Store
     mutationHooks MutationHooks
     deleteHooks []Hooks
+    {{- if .SupportsLookup }}
+    lookupHooks []Hooks
+    {{- end }}
 }
 
 var _ MutationClient = (*postgresMutationClient)(nil)
@@ -56,6 +59,9 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
         return nil, fmt.Errorf("%w: PostgreSQL mutation requires store %q", mutation.ErrInvalid, record.StoreName)
     }
     deleteHooks := make([]Hooks, 0, len(hooks))
+    {{- if .SupportsLookup }}
+    lookupHooks := make([]Hooks, 0, len(hooks))
+    {{- end }}
     for _, hook := range hooks {
         if (hook.OnBeforeUpdate != nil || hook.OnUpdate != nil) && !config.AcknowledgeLegacyUpdateHooks {
             return nil, fmt.Errorf("%w: migrate legacy update hooks before enabling mutation", mutation.ErrUnsupported)
@@ -63,6 +69,14 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
         if hook.OnBeforeDelete != nil || hook.OnDelete != nil {
             deleteHooks = append(deleteHooks, Hooks{OnBeforeDelete: hook.OnBeforeDelete, OnDelete: hook.OnDelete})
         }
+        {{- if .SupportsLookup }}
+        if hook.OnBeforeSelectById != nil || hook.OnSelectById != nil || hook.OnBeforeSearch != nil || hook.OnSearch != nil {
+            lookupHooks = append(lookupHooks, Hooks{
+                OnBeforeSelectById: hook.OnBeforeSelectById, OnSelectById: hook.OnSelectById,
+                OnBeforeSearch: hook.OnBeforeSearch, OnSearch: hook.OnSearch,
+            })
+        }
+        {{- end }}
     }
     {{- if .SupportsCreate }}
     // Forward hooks only for legacy operations this composition supports.
@@ -74,7 +88,12 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     {{- else }}
     base := New(&UnimplementedClient{})
     {{- end }}
-    return &postgresMutationClient{Client: base, store: store, mutationHooks: config, deleteHooks: deleteHooks}, nil
+    return &postgresMutationClient{
+        Client: base, store: store, mutationHooks: config, deleteHooks: deleteHooks,
+        {{- if .SupportsLookup }}
+        lookupHooks: lookupHooks,
+        {{- end }}
+    }, nil
 }
 
 func (client *postgresMutationClient) Mutate(ctx context.Context, actor permissions.Actor, request MutationRequest) (mutation.Result, error) {
