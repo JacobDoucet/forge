@@ -85,6 +85,16 @@ func TestNamedMongoStoreRouting(t *testing.T) {
 	if _, _, err := client.ArchivedItem().Create(ctx, actor, archived_item.Model{Label: "archived"}, archived_item.NewProjection(true)); err != nil {
 		t.Fatal(err)
 	}
+	for _, fixture := range []struct {
+		db    *mongo.Database
+		label string
+	}{
+		{live, "live"}, {archive, "archived"},
+	} {
+		if err := fixture.db.Collection("items").FindOne(ctx, bson.M{"label": fixture.label}).Err(); err != nil {
+			t.Fatalf("expected %q in physical database %s: %v", fixture.label, fixture.db.Name(), err)
+		}
+	}
 	current, _, err := client.LiveItem().Search(ctx, actor, live_item.WhereClause{}, live_item_api.QueryOptions{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
