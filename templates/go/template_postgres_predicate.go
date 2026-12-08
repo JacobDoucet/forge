@@ -33,12 +33,12 @@ type postgresPageParent struct {
 }
 
 type postgresPageMember struct {
-	Name, Root, Accessor, StorageType, Normalize string
-	SQL, Kind, ElementType, ModelPath, ReadRules string
-	Path                                         []string
-	Parents                                      []postgresPageParent
-	Depth                                        int
-	Required, PublicInt, Map, ListElements       bool
+	Name, Root, Accessor, StorageType, Normalize        string
+	SQL, Kind, ElementType, ModelPath, ReadRules        string
+	Path                                                []string
+	Parents                                             []postgresPageParent
+	Depth                                               int
+	Required, PublicInt, Map, ListElements, MapElements bool
 }
 
 type postgresPredicatePlan struct {
@@ -61,6 +61,7 @@ type postgresPredicatePlan struct {
 	HasPageParents          bool
 	HasObjectPageMembers    bool
 	HasListPageMembers      bool
+	HasMapPageMembers       bool
 	HasPageMaps             bool
 	SearchArrayText         bool
 	SearchDocumentNormalize bool

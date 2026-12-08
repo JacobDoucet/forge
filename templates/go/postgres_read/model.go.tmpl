@@ -15,7 +15,7 @@ import (
     {{- if .PageMembers}}
     {{quote (print .PkgRoot "internal/postgres_document")}}
     {{- end}}
-    {{- if .HasPageMaps}}
+    {{- if or .HasPageMaps .HasMapPageMembers}}
     {{quote (print .PkgRoot "internal/postgres_json_map")}}
     {{- end}}
     {{quote (print .PkgRoot "internal/postgres_predicate")}}
@@ -58,6 +58,8 @@ var readPageMembers = map[string]postgres_read.PageMember{
         SQL: {{quote .SQL}}, Kind: {{quote .Kind}}, Path: []string{ {{- range .Path}} {{quote .}}, {{- end}} },
         {{- if .ListElements}}
         ListElements: true, Read: {{.ReadRules}},
+        {{- else if .MapElements}}
+        MapElements: true, Read: {{.ReadRules}},
         {{- end}}
     },
     {{- end}}
@@ -307,6 +309,22 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
                 row.{{$field.Root}}[i].{{$field.Accessor}} = member
             }
         }
+        {{- else if $field.MapElements}}
+        members, err := postgres_json_map.DecodeValues(member{{$index}}, projectedMapEntry({{$field.Required}},
+            postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}})))
+        if err != nil {
+            return FullRow{}, fmt.Errorf("field %q: invalid projected JSONB map member", {{quote $field.Name}})
+        }
+        if members != nil {
+            if err := ensurePageMap(&row.{{$field.Root}}, members); err != nil {
+                return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
+            }
+            for key, member := range members {
+                if member != nil {
+                    row.{{$field.Root}}[key].{{$field.Accessor}} = *member
+                }
+            }
+        }
         {{- else}}
         member, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}},
             []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
@@ -359,6 +377,42 @@ func ensurePageList[T any](destination *[]T, count int) error {
     }
     if len(*destination) != count {
         return fmt.Errorf("inconsistent projected JSONB list lengths")
+    }
+    return nil
+}
+{{- end}}
+
+{{- if .HasMapPageMembers}}
+func projectedMapEntry[T any](required bool, decode func([]byte) (*T, error)) func([]byte) (*postgres_document.Field[T], error) {
+    return func(data []byte) (*postgres_document.Field[T], error) {
+        member, err := postgres_document.DecodeProjectedMember(data, nil, required, decode)
+        if err != nil || member.Parents != 1 {
+            return nil, fmt.Errorf("invalid projected JSONB map member")
+        }
+        return &member.Value, nil
+    }
+}
+
+func ensurePageMap[T, V any](destination *map[string]*T, members map[string]*V) error {
+    if *destination == nil {
+        *destination = make(map[string]*T, len(members))
+        for key, member := range members {
+            var element *T
+            if member != nil {
+                element = new(T)
+            }
+            (*destination)[key] = element
+        }
+        return nil
+    }
+    if len(*destination) != len(members) {
+        return fmt.Errorf("inconsistent projected JSONB map keys")
+    }
+    for key, member := range members {
+        element, present := (*destination)[key]
+        if !present || (element == nil) != (member == nil) {
+            return fmt.Errorf("inconsistent projected JSONB map entries")
+        }
     }
     return nil
 }

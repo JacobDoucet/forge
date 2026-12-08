@@ -9,17 +9,17 @@ import (
 )
 
 type postgresSearchDocumentField struct {
-	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
-	Path, EnumValues                                             []string
-	Required, PublicInt, JSONList, ProjectionOnly, ListElements  bool
-	Read                                                         [][]string
-	Parents                                                      []postgresPageParent
+	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize             string
+	Path, EnumValues                                                         []string
+	Required, PublicInt, JSONList, ProjectionOnly, ListElements, MapElements bool
+	Read                                                                     [][]string
+	Parents                                                                  []postgresPageParent
 }
 
 // planPostgresSearchDocuments follows object paths accepted by the storage
 // planner. The path names are the codec's stored JSON keys.
 func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan, registry types.Registry) []postgresSearchDocumentField {
-	if !record.HasDocuments {
+	if !record.HasDocuments && !record.HasMaps {
 		return nil
 	}
 	byPackage := make(map[string]postgresDocumentPlan, len(documents))
@@ -33,15 +33,15 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 	model, _ := registry.Get(table.Model)
 	var fields []postgresSearchDocumentField
 	for _, field := range record.Fields {
-		if field.DocumentPackage == "" || field.Map {
+		if field.DocumentPackage == "" {
 			continue
 		}
 		document := byPackage[field.DocumentPackage]
 		leaves := searchDocumentLeaves(document, byPackage, field.Name, columns[field.Name], nil, nil, registry)
-		if field.DocumentList {
+		if field.DocumentList || field.Map {
 			logical, ok := model.GetField(field.Name)
 			if ok {
-				fields = append(fields, documentListProjectionFields(logical, leaves, registry)...)
+				fields = append(fields, documentCollectionProjectionFields(logical, leaves, registry)...)
 			}
 			continue
 		}
@@ -50,11 +50,13 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 	return fields
 }
 
-// A list member is readable with the field, element object and leaf grants.
-// Whole-list selection retains the broader all-descendant read policy.
-func documentListProjectionFields(field types.Field, leaves []postgresSearchDocumentField, registry types.Registry) []postgresSearchDocumentField {
+// A collection member is readable with the field, element object and leaf grants.
+// Whole-collection selection retains the all-descendant read policy.
+func documentCollectionProjectionFields(field types.Field, leaves []postgresSearchDocumentField, registry types.Registry) []postgresSearchDocumentField {
+	_, mapElements := field.ParseKeyVal()
+	_, listElements := field.ParseList()
 	element, ok := mutationEmbedded(field, registry)
-	if !ok {
+	if !ok || (!mapElements && !listElements) {
 		return nil
 	}
 	read := mutationMergeGroups(mutationRoleGroups(field.Permissions.Read), mutationRoleGroups(element.Permissions.Read))
@@ -70,7 +72,7 @@ func documentListProjectionFields(field types.Field, leaves []postgresSearchDocu
 		if !ok {
 			continue
 		}
-		leaf.ProjectionOnly, leaf.ListElements = true, true
+		leaf.ProjectionOnly, leaf.ListElements, leaf.MapElements = true, listElements, mapElements
 		leaf.Read = mutationMergeGroups(read, mutationRoleGroups(member.Permissions.Read))
 		fields = append(fields, leaf)
 	}
