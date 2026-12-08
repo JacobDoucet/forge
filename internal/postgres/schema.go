@@ -1,0 +1,171 @@
+package postgres
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/JacobDoucet/forge/types"
+)
+
+const maxIdentifierBytes = 63
+
+// Identifier is a validated PostgreSQL table or column name.
+type Identifier struct {
+	name string
+}
+
+func parseIdentifier(name string) (Identifier, error) {
+	if strings.TrimSpace(name) == "" || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return Identifier{}, fmt.Errorf("invalid PostgreSQL identifier %q", name)
+	}
+	if len(name) > maxIdentifierBytes {
+		return Identifier{}, fmt.Errorf("PostgreSQL identifier %q exceeds %d bytes", name, maxIdentifierBytes)
+	}
+	return Identifier{name: name}, nil
+}
+
+// SQL quotes the identifier while preserving the declared spelling.
+func (id Identifier) SQL() string {
+	return `"` + strings.ReplaceAll(id.name, `"`, `""`) + `"`
+}
+
+func (id Identifier) fold() string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			lowest = min(lowest, next)
+		}
+		return lowest
+	}, id.name)
+}
+
+type ColumnKind uint8
+
+const (
+	CanonicalID ColumnKind = iota + 1
+	Boolean
+	Text
+	Int32
+	Int64
+	Timestamp
+	TextEnum
+	ActorTrace
+)
+
+type Column struct {
+	Name       Identifier
+	Kind       ColumnKind
+	Required   bool
+	EnumValues []string
+}
+
+type Table struct {
+	Model   string
+	Store   string
+	Name    Identifier
+	Columns []Column
+}
+
+// Plan builds the initial scalar schema from a registry with resolved collection
+// bindings. It rejects storage shapes that the planner cannot represent yet.
+func Plan(registry types.Registry) ([]Table, error) {
+	type tableKey struct{ store, foldedName string }
+	names := make(map[tableKey]string)
+	var tables []Table
+	for _, obj := range registry.ListObjects() {
+		if !obj.HasCollectionType(types.CollectionType(types.StorePostgres)) {
+			continue
+		}
+		if len(obj.Collection) != 1 || obj.Collection[0].Store == "" {
+			return nil, fmt.Errorf("model %q must have one named PostgreSQL collection", obj.Name)
+		}
+		collection := obj.Collection[0]
+		name, err := parseIdentifier(collection.Name)
+		if err != nil {
+			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
+		}
+		key := tableKey{store: collection.Store, foldedName: name.fold()}
+		if previous, ok := names[key]; ok {
+			return nil, fmt.Errorf("PostgreSQL table %q for model %q collides with model %q in store %q", name.name, obj.Name, previous, collection.Store)
+		}
+		columns, err := planColumns(registry, obj.Fields)
+		if err != nil {
+			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
+		}
+		names[key] = obj.Name
+		tables = append(tables, Table{Model: obj.Name, Store: collection.Store, Name: name, Columns: columns})
+	}
+	return tables, nil
+}
+
+// fields excludes generated reverse references, which live outside Object.Fields.
+func planColumns(registry types.Registry, fields []types.Field) ([]Column, error) {
+	columns := make([]Column, 0, len(fields)+1)
+	columns = append(columns, Column{Name: Identifier{name: "id"}, Kind: CanonicalID, Required: true})
+	// The primary key and PostgreSQL system columns are reserved in every table.
+	seen := make(map[string]string)
+	for _, reserved := range []string{"id", "tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"} {
+		seen[(Identifier{name: reserved}).fold()] = reserved
+	}
+	for _, field := range fields {
+		name, err := parseIdentifier(field.Name)
+		if err != nil {
+			return nil, fmt.Errorf("field %q: %w", field.Name, err)
+		}
+		key := name.fold()
+		if previous, ok := seen[key]; ok {
+			return nil, fmt.Errorf("field %q collides with PostgreSQL column %q", field.Name, previous)
+		}
+		column, err := planColumn(registry, name, field)
+		if err != nil {
+			return nil, fmt.Errorf("field %q: %w", field.Name, err)
+		}
+		seen[key] = name.name
+		columns = append(columns, column)
+	}
+	return columns, nil
+}
+
+func planColumn(registry types.Registry, name Identifier, field types.Field) (Column, error) {
+	column := Column{Name: name, Required: field.Required}
+	switch types.FieldType(field.Type) {
+	case types.FieldTypeBool:
+		column.Kind = Boolean
+	case types.FieldTypeString:
+		column.Kind = Text
+	case types.FieldTypeInt32:
+		column.Kind = Int32
+	case types.FieldTypeInt, types.FieldTypeInt64:
+		column.Kind = Int64
+	case types.FieldTypeTimestamp:
+		column.Kind = Timestamp
+	default:
+		if obj, ok := registry.Get(field.Type); ok {
+			if obj.Name != "ActorTrace" || obj.HasCollection() {
+				return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+			}
+			column.Kind = ActorTrace
+			return column, nil
+		}
+		enum, ok := registry.GetEnum(field.Type)
+		if !ok || enum.Type != types.FieldTypeString {
+			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+		}
+		if err := enum.Validate(); err != nil {
+			return Column{}, fmt.Errorf("enum %q: %w", enum.Name, err)
+		}
+		seen := make(map[string]bool, len(enum.Values))
+		for _, value := range enum.Values {
+			if !utf8.ValidString(value) || strings.ContainsRune(value, '\x00') || seen[value] {
+				return Column{}, fmt.Errorf("enum %q has an invalid or repeated PostgreSQL value %q", enum.Name, value)
+			}
+			seen[value] = true
+		}
+		column.Kind = TextEnum
+		column.EnumValues = slices.Clone(enum.Values)
+	}
+	return column, nil
+}
