@@ -84,7 +84,19 @@ Separate index declarations from public unique lookup capabilities. Define compo
 
 For new PostgreSQL composite keys, default to NULLS DISTINCT and require an explicit reviewed opt-in for NULLS NOT DISTINCT. Prefer required keys for lifecycle uniqueness. Example index keys are `(agentId, workKey)` with a predicate selecting the active state. A separate unconditional unique occurrence ID deduplicates replays while permitting distinct terminal occurrences. Predicate and constraint names must be deterministic. Map constraint errors to authorized, stable public results without exposing another record or database details. Real PostgreSQL tests must show competing insert behavior, terminal release of the key and exact catalog verification. [#29](https://github.com/JacobDoucet/forge/issues/29) gates DDL and diagnostics.
 
-The internal renderer accepts explicit ordinary and unique indexes over top-level scalar columns. It renders keys in their declared order and direction, emits unique indexes with `NULLS DISTINCT`, and derives stable physical index names from each table and logical index name. PostgreSQL tests verify catalog keys and options and exercise complete and nullable composite tuples. Partial indexes and concurrency verification follow in [#29](https://github.com/JacobDoucet/forge/issues/29).
+The internal renderer accepts explicit ordinary and unique indexes over top-level scalar columns. It renders keys in their declared order and direction, emits unique indexes with `NULLS DISTINCT`, and derives stable physical index names from each table and logical index name. PostgreSQL tests verify catalog keys and options and exercise complete and nullable composite tuples.
+
+An explicit PostgreSQL index can supply a `where` list. Each term names a top-level boolean, text, string enum or integer field and combines with the other terms using AND. Use `eq` or `ne` for booleans and `eq`, `ne`, `lt`, `lte`, `gt`, or `gte` for the other supported types. Comparisons require a typed scalar `value`. The `present` and `missing` operators test SQL NULL and accept no value field. An omitted `where` applies to all rows. PostgreSQL includes rows only when the whole predicate is true. MongoDB specifications reject this option.
+
+```yaml
+indexes:
+  - name: active_work
+    unique: true
+    fields: [{name: agentId}, {name: workKey}]
+    where: [{field: state, op: eq, value: active}]
+```
+
+The rendered-schema fixture verifies the partial predicate in PostgreSQL's catalog and exercises release and reuse of the active key. Concurrent insert verification and existing-schema mismatch checks follow in [#29](https://github.com/JacobDoucet/forge/issues/29).
 
 Generate deterministic per-store desired schema. Runtime checks compare normalized catalog definitions, including schema and table identity, columns, type/precision, collation, defaults, nullability, keys, index key order, expressions, access method and operator classes, uniqueness/null/predicate rules, FK actions and deferrability, and index/constraint validity. A matching name or `IF NOT EXISTS` alone is insufficient. Report drift with actionable diagnostics and reject use of a mandatory mismatched capability. Keep application runtime credentials separate from migration authority.
 
