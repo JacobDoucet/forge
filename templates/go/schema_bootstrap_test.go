@@ -47,7 +47,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/actor_role/") || strings.HasPrefix(file.Path, "generated/permissions/") ||
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
 			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") ||
-			strings.HasPrefix(file.Path, "generated/nested_record/") || file.Path == "generated/nested_record_api/postgres_search_filter.go" ||
+			strings.HasPrefix(file.Path, "generated/nested_record/") || strings.HasPrefix(file.Path, "generated/nested_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/array_record/") || strings.HasPrefix(file.Path, "generated/array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_search_record/") || strings.HasPrefix(file.Path, "generated/document_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/map_record/") || strings.HasPrefix(file.Path, "generated/map_record_api/") ||
@@ -62,11 +62,12 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 		if file.Path == "generated/array_record_api/legacy_lookup.go" || file.Path == "generated/array_record_api/legacy_update.go" ||
 			file.Path == "generated/map_record_api/legacy_lookup.go" || file.Path == "generated/map_record_api/legacy_update.go" ||
-			file.Path == "generated/document_search_record_api/legacy_lookup.go" || file.Path == "generated/document_search_record_api/legacy_update.go" {
+			file.Path == "generated/document_search_record_api/legacy_lookup.go" || file.Path == "generated/document_search_record_api/legacy_update.go" ||
+			file.Path == "generated/nested_record_api/legacy_lookup.go" || file.Path == "generated/nested_record_api/legacy_update.go" {
 			t.Errorf("unexpected ID or update path for non-scalar model in %s", file.Path)
 		}
 		if (strings.HasPrefix(file.Path, "generated/junction_owner_api/") || strings.HasPrefix(file.Path, "generated/document_group_api/") ||
-			strings.HasPrefix(file.Path, "generated/nested_record_api/")) && bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search(")) {
+			strings.HasPrefix(file.Path, "generated/nested_collection_record_api/")) && bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search(")) {
 			t.Errorf("unexpected Search client for unsupported shape in %s", file.Path)
 		}
 		modelFound = modelFound || file.Path == "generated/postgres_schema/model.go"
@@ -142,6 +143,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			generated["generated/create_record_api/"+name] = data
 		}
 		for path, name := range map[string]string{
+			"generated/nested_record_api/nested_search_client_test.go":            "nested_search_client_test.go",
 			"generated/nested_record_api/nested_where_test.go":                    "nested_where_test.go",
 			"generated/document_group_api/document_list_where_test.go":            "document_list_where_test.go",
 			"generated/document_search_record_api/document_search_client_test.go": "document_search_client_test.go",

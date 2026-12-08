@@ -425,25 +425,42 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 	return record, nil
 }
 
-// A generated Search adapter can map every direct scalar member of an
-// embedded object to its existing public projection and Go model.
+// A generated Search adapter must be able to project every scalar leaf of
+// its embedded objects through the existing typed page reader.
 func supportsPostgresSearchDocuments(record postgresRecordPlan, members []postgresPageMember, embedded map[string]postgresDocumentPlan) bool {
-	fieldCounts := make(map[string]int, len(embedded))
+	byPackage := make(map[string]postgresDocumentPlan, len(embedded))
 	for _, document := range embedded {
-		fieldCounts[document.Package] = len(document.Fields)
+		byPackage[document.Package] = document
 	}
-	directMembers := make(map[string]int)
+	selectable := make(map[string]bool, len(members))
 	for _, member := range members {
-		if member.Depth == 0 {
-			directMembers[member.Root]++
-		}
+		selectable[member.Name] = true
 	}
 	for _, field := range record.Fields {
 		if field.DocumentPackage == "" {
 			continue
 		}
-		if field.Map || field.DocumentList || fieldCounts[field.DocumentPackage] == 0 ||
-			fieldCounts[field.DocumentPackage] != directMembers[field.GoName] {
+		if field.Map || field.DocumentList || !supportsPostgresSearchObject(field.Name, byPackage[field.DocumentPackage], byPackage, selectable) {
+			return false
+		}
+	}
+	return true
+}
+
+func supportsPostgresSearchObject(path string, document postgresDocumentPlan, byPackage map[string]postgresDocumentPlan, selectable map[string]bool) bool {
+	if len(document.Fields) == 0 {
+		return false
+	}
+	for _, field := range document.Fields {
+		if field.Map || field.DocumentList || field.Array || strings.ContainsAny(field.Name, ".$") {
+			return false
+		}
+		name := path + "." + field.Name
+		if field.DocumentPackage != "" {
+			if !supportsPostgresSearchObject(name, byPackage[field.DocumentPackage], byPackage, selectable) {
+				return false
+			}
+		} else if !selectable[name] {
 			return false
 		}
 	}
