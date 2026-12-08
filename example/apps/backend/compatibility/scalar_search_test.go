@@ -56,6 +56,13 @@ func TestLegacyMongoScalarSearchFilter(t *testing.T) {
 		{"nil slice membership", task.WhereClause{DescriptionIn: &nilMembers}, nil},
 		{"canonical ID", task.WhereClause{IdEq: scalarSearchValue(strings.ToUpper(first))}, []string{first}},
 		{"canonical ID membership", task.WhereClause{IdIn: scalarSearchValue([]string{strings.ToUpper(first), missing})}, []string{first, missing}},
+		{"inequality includes absence", task.WhereClause{DescriptionNe: scalarSearchValue(text)}, []string{second, empty, missing, explicitNull}},
+		{"zero inequality", task.WhereClause{Counter32Ne: scalarSearchValue(int32(0))}, []string{first, second, missing, explicitNull}},
+		{"negative membership", task.WhereClause{DescriptionNin: scalarSearchValue([]string{text, ""})}, []string{second, missing, explicitNull}},
+		{"empty negative membership", task.WhereClause{DescriptionNin: scalarSearchValue([]string{})}, []string{first, second, empty, missing, explicitNull}},
+		{"nil slice negative membership", task.WhereClause{DescriptionNin: &nilMembers}, []string{first, second, empty, missing, explicitNull}},
+		{"canonical ID negative membership", task.WhereClause{IdNin: scalarSearchValue([]string{strings.ToUpper(first), missing})}, []string{second, empty, explicitNull}},
+		{"negative conjunction on one field", task.WhereClause{DescriptionNe: scalarSearchValue(text), DescriptionIn: scalarSearchValue([]string{text, ""})}, []string{empty}},
 		{"same field conjunction", task.WhereClause{DescriptionEq: scalarSearchValue(text), DescriptionIn: scalarSearchValue([]string{""})}, nil},
 		{"conjunction", task.WhereClause{DescriptionIn: scalarSearchValue([]string{text, ""}), Counter32Eq: scalarSearchValue(int32(0))}, []string{empty}},
 	} {

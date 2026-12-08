@@ -12,8 +12,8 @@ var postgresSearchFilterTemplate string
 
 func renderPostgresSearchFilter(params GenParams, model types.Object, predicate postgresPredicatePlan) ([]byte, error) {
 	type searchOption struct {
-		Property, Field string
-		Equal, In       bool
+		Property, Field                 string
+		Comparison, Membership, Negated bool
 	}
 	type sortOption struct {
 		Property, Field string
@@ -30,11 +30,13 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	}
 	for _, field := range model.ListFields() {
 		for _, option := range getWhereClause(field, params.Registry) {
+			op := option.Operator
 			plan.Options = append(plan.Options, searchOption{
-				Property: option.FormatSearchOptionName(),
-				Field:    field.Name,
-				Equal:    scalar[field.Name] && option.Operator == SearchOperatorEqual,
-				In:       scalar[field.Name] && option.Operator == SearchOperatorIn,
+				Property:   option.FormatSearchOptionName(),
+				Field:      field.Name,
+				Comparison: scalar[field.Name] && (op == SearchOperatorEqual || op == SearchOperatorNotEqual),
+				Membership: scalar[field.Name] && (op == SearchOperatorIn || op == SearchOperatorNotIn),
+				Negated:    op == SearchOperatorNotEqual || op == SearchOperatorNotIn,
 			})
 		}
 	}

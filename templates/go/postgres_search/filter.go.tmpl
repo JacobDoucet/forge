@@ -26,20 +26,14 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
     var terms []mutation.Predicate
     {{- range .Options }}
     if where.{{.Property}} != nil {
-        {{- if .Equal }}
-        terms = append(terms, postgresSearchEqual({{quote .Field}}, *where.{{.Property}}))
-        {{- else if .In }}
+        {{- if .Comparison }}
+        terms = append(terms, postgresSearchComparison({{quote .Field}}, *where.{{.Property}}, {{.Negated}}))
+        {{- else if .Membership }}
         values := *where.{{.Property}}
         if len(values) > mutation.MaxPredicateOperands {
             return nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Property}})
         }
-        if len(values) == 0 {
-            // Keep a reference to the field for the read-permission check.
-            field := mutation.NewField[any](mutation.FieldSpec{Model: {{quote $.Model}}, Name: {{quote .Field}}})
-            terms = append(terms, mutation.And(field.Exists(), field.IsMissing()))
-        } else {
-            terms = append(terms, postgresSearchIn({{quote .Field}}, values))
-        }
+        terms = append(terms, postgresSearchMembership({{quote .Field}}, values, {{.Negated}}))
         {{- else }}
         return nil, fmt.Errorf("%w: PostgreSQL search option %s", mutation.ErrUnsupported, {{quote .Property}})
         {{- end }}
@@ -51,12 +45,27 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
     return mutation.Where(mutation.And(terms...)), nil
 }
 
-func postgresSearchEqual[T any](name string, value T) mutation.Predicate {
-    return mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name}).Eq(value)
+func postgresSearchComparison[T any](name string, value T, negated bool) mutation.Predicate {
+    field := mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
+    if negated {
+        return field.Ne(value)
+    }
+    return field.Eq(value)
 }
 
-func postgresSearchIn[T any](name string, values []T) mutation.Predicate {
-    return mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name}).In(values...)
+func postgresSearchMembership[T any](name string, values []T, negated bool) mutation.Predicate {
+    field := mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
+    if len(values) == 0 {
+        // Keep a reference to the field through authorization for both cases.
+        if negated {
+            return mutation.Or(field.Exists(), field.IsMissing())
+        }
+        return mutation.And(field.Exists(), field.IsMissing())
+    }
+    if negated {
+        return field.NotIn(values...)
+    }
+    return field.In(values...)
 }
 
 // postgresSearchOrder follows the generated MongoDB key precedence and sign.
