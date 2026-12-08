@@ -3,6 +3,8 @@ package postgres_patch
 
 import (
     "context"
+    "fmt"
+    "reflect"
     "time"
 
     {{quote (print . "actor_trace")}}
@@ -12,17 +14,40 @@ import (
     {{quote (print . "permissions")}}
 )
 
-func ApplyAuthorized(ctx context.Context, store postgres_binding.Store, table Table, policy mutation.AccessPolicy, actor permissions.Actor, request mutation.Request) (mutation.Result, error) {
+// AuthorizedPatch holds a validated request and its actor snapshot. Its
+// contents can only be constructed through the generated policy path.
+type AuthorizedPatch struct {
+    store postgres_binding.Store
+    name string
+    patch preparedPatch
+    identity mutation.Identity
+}
+
+func (patch AuthorizedPatch) SameActor(other AuthorizedPatch) bool {
+    return reflect.DeepEqual(patch.identity, other.identity)
+}
+
+func (patch AuthorizedPatch) Execute(ctx context.Context) (mutation.Result, error) {
     rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
-    if ctx == nil {
+    if ctx == nil || patch.name == "" {
         return rejected, mutation.ErrInvalid
     }
     if err := ctx.Err(); err != nil {
         return rejected, err
     }
+    return executePatch(ctx, patch.store, patch.name, patch.patch)
+}
+
+func PrepareAuthorized(ctx context.Context, store postgres_binding.Store, table Table, policy mutation.AccessPolicy, actor permissions.Actor, request mutation.Request) (AuthorizedPatch, error) {
+    if ctx == nil || store.Name() != table.Store {
+        return AuthorizedPatch{}, fmt.Errorf("%w: PostgreSQL patch requires a context and store %q", mutation.ErrInvalid, table.Store)
+    }
+    if err := ctx.Err(); err != nil {
+        return AuthorizedPatch{}, err
+    }
     identity, err := patchActorIdentity(actor)
     if err != nil {
-        return rejected, err
+        return AuthorizedPatch{}, err
     }
     schema := postgres_predicate.Schema(table.Columns)
     read, write, err := mutation.AuthorizeMutation(schema, policy, identity, request, func(field mutation.FieldSpec, value string) (string, bool) {
@@ -33,12 +58,16 @@ func ApplyAuthorized(ctx context.Context, store postgres_binding.Store, table Ta
         return value, err == nil
     })
     if err != nil {
-        return rejected, err
+        return AuthorizedPatch{}, err
     }
 
     scope := mutation.And(scopePredicate(policy.Model, read), scopePredicate(policy.Model, write))
     trace := actor_trace.Model{ActorId: identity.ID, ActorType: identity.Type, ActorName: identity.Name, At: time.Now()}
-    return Apply(ctx, store, table, request, scope, trace)
+    patch, err := prepare(table, request, scope, trace)
+    if err != nil {
+        return AuthorizedPatch{}, err
+    }
+    return AuthorizedPatch{store: store, name: store.Table(table.Name), patch: patch, identity: identity}, nil
 }
 
 func scopePredicate(model string, scope mutation.Scope[string]) mutation.Predicate {

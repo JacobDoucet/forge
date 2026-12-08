@@ -39,7 +39,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
 		if strings.HasPrefix(file.Path, "generated/internal/postgres_patch/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
-			strings.HasPrefix(file.Path, "generated/mutation/core/") || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
+			strings.HasPrefix(file.Path, "generated/mutation/core/") || file.Path == "generated/mutation/typed.go" || file.Path == "generated/mutation/scalar_patch.go" ||
+			strings.HasPrefix(file.Path, "generated/mutation/fields/create_record/") ||
+			strings.HasPrefix(file.Path, "generated/mutation/fields/scoped_patch/") || strings.HasPrefix(file.Path, "generated/scoped_patch/") || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
 			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") ||
 			strings.HasPrefix(file.Path, "generated/actor_role/") || strings.HasPrefix(file.Path, "generated/permissions/") ||
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
@@ -114,11 +116,13 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/"+name] = data
 		}
-		createTest, err := os.ReadFile(filepath.Join(fixture, "authorized_create_test.go"))
-		if err != nil {
-			t.Fatal(err)
+		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go"} {
+			data, err := os.ReadFile(filepath.Join(fixture, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			generated["generated/create_record_api/"+name] = data
 		}
-		generated["generated/create_record_api/authorized_create_test.go"] = createTest
 		for path, data := range generated {
 			out := filepath.Join(dir, filepath.FromSlash(path))
 			if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {

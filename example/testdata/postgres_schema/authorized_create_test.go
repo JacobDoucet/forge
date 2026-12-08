@@ -146,7 +146,7 @@ func TestAuthorizedPostgresCreate(t *testing.T) {
 	assertCreateCount(t, ctx, store, 2)
 }
 
-func createFixtureStore(t *testing.T, ctx context.Context) postgres_binding.Store {
+func createFixtureStore(t *testing.T, ctx context.Context, trace ...pgx.QueryTracer) postgres_binding.Store {
 	t.Helper()
 	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
 	if err != nil || port == 0 {
@@ -175,6 +175,9 @@ func createFixtureStore(t *testing.T, ctx context.Context) postgres_binding.Stor
 			t.Fatal(err)
 		}
 		config.ConnConfig.RuntimeParams["search_path"] = qualified
+		if name == "work" && len(trace) != 0 {
+			config.ConnConfig.Tracer = trace[0]
+		}
 		pool, err := pgxpool.NewWithConfig(ctx, config)
 		if err != nil {
 			t.Fatal(err)

@@ -49,9 +49,13 @@ func Apply(ctx context.Context, store postgres_binding.Store, table Table, reque
         return rejected, err
     }
 
-    name := store.Table(table.Name)
+    return executePatch(ctx, store, store.Table(table.Name), patch)
+}
+
+func executePatch(ctx context.Context, store postgres_binding.Store, name string, patch preparedPatch) (mutation.Result, error) {
+    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
     var matched, modified int64
-    err = store.Write(ctx, func(tx postgres_binding.Executor) (bool, error) {
+    err := store.Write(ctx, func(tx postgres_binding.Executor) (bool, error) {
         var changed bool
         err := tx.QueryRow(ctx, "SELECT "+patch.changed+" FROM "+name+" WHERE "+patch.where+" FOR UPDATE", patch.lockArgs...).Scan(&changed)
         if postgres_binding.IsNoRows(err) {
