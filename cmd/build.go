@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/JacobDoucet/forge/templates"
@@ -213,21 +214,27 @@ func runBuild(cmd *cobra.Command, args []string) error {
 
 	boundCollections := make(map[string]types.Collection)
 	var mongoStores []string
+	var hasPostgres bool
 	if topology != nil {
 		bindings, err := topology.ResolveBindings(topologyObjects)
 		if err != nil {
 			return fmt.Errorf("invalid persistence topology: %w", err)
 		}
-		for store := range topology.Stores {
+		for store, engine := range topology.Stores {
+			if engine == types.StorePostgres {
+				hasPostgres = true
+				continue
+			}
 			mongoStores = append(mongoStores, store)
 		}
 		sort.Strings(mongoStores)
-		for _, store := range mongoStores {
-			if topology.Stores[store] != types.StoreMongo {
-				return fmt.Errorf("store %q needs PostgreSQL client generation", store)
-			}
+		if hasPostgres && (!shouldGenGo || shouldGenTS || shouldGenKotlin) {
+			return fmt.Errorf("PostgreSQL named stores currently require Go-only generation")
 		}
 		for _, binding := range bindings {
+			if hasPostgres && binding.Model == "Event" && binding.Collection.Type != string(types.StoreMongo) {
+				return fmt.Errorf("PostgreSQL named stores currently require Event in a MongoDB store")
+			}
 			boundCollections[binding.Model] = binding.Collection
 		}
 	}
@@ -372,6 +379,14 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		})
 		if err != nil {
 			return errors.Join(err, fmt.Errorf("failed to generate Go files"))
+		}
+		if hasPostgres {
+			rootClient := filepath.Join(goOutDir, "api", "postgres.go")
+			if !slices.ContainsFunc(goFiles, func(file templates.OutFile) bool {
+				return filepath.Clean(file.Path) == rootClient
+			}) {
+				return fmt.Errorf("PostgreSQL named stores require supported scalar Go models without PostgreSQL HTTP or MCP methods")
+			}
 		}
 		outFiles = append(outFiles, goFiles...)
 	}

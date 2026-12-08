@@ -14,7 +14,10 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/api"
 	"example.com/forge-bootstrap-fixture/generated/directory_record"
 	"example.com/forge-bootstrap-fixture/generated/directory_record_api"
+	"example.com/forge-bootstrap-fixture/generated/enum_event_type"
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
+	"example.com/forge-bootstrap-fixture/generated/event"
+	"example.com/forge-bootstrap-fixture/generated/event_api"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
@@ -120,6 +123,12 @@ func TestMixedRootClient(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := directory.Collection("events").InsertOne(ctx, bson.M{
+		"_id": recordID, "type": enum_event_type.RecordCreated,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	var client api.Client = root
 	actor := &tenantActor{}
 	workProjection := work_record_api.NewProjection(false)
@@ -136,6 +145,14 @@ func TestMixedRootClient(t *testing.T) {
 	if err != nil || records.Total != 1 || len(records.Data) != 1 || records.Data[0].Id != id ||
 		records.Data[0].Label != "mongo" || records.Data[0].Secret != "" || directoryVisible.Secret || !directoryVisible.Label {
 		t.Fatalf("MongoDB Search returned %+v, %+v, %v", records, directoryVisible, err)
+	}
+	eventProjection := event_api.NewProjection(false)
+	eventProjection.Id, eventProjection.Type = true, true
+	events, eventVisible, err := client.Event().Search(ctx, actor, event.WhereClause{},
+		event_api.QueryOptions{Projection: &eventProjection})
+	if err != nil || events.Total != 1 || len(events.Data) != 1 || events.Data[0].Id != id ||
+		events.Data[0].Type != enum_event_type.RecordCreated || !eventVisible.Type {
+		t.Fatalf("MongoDB Event Search returned %+v, %+v, %v", events, eventVisible, err)
 	}
 	if searchCalls != 1 {
 		t.Fatalf("mixed root lost the PostgreSQL Search hook: %d", searchCalls)

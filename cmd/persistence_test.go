@@ -10,28 +10,53 @@ import (
 )
 
 func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
-	previousConfig := configFile
-	previousSpec := specDir
+	previousConfig, previousSpec := configFile, specDir
 	previousGoOut, previousGoRoot := goOutDir, goPkgRoot
+	previousTSOut := tsOutDir
+	previousKotlinOut, previousKotlinRoot := kotlinOutDir, kotlinPkgRoot
 	t.Cleanup(func() {
 		configFile, specDir = previousConfig, previousSpec
 		goOutDir, goPkgRoot = previousGoOut, previousGoRoot
+		tsOutDir, kotlinOutDir, kotlinPkgRoot = previousTSOut, previousKotlinOut, previousKotlinRoot
 	})
 
 	for _, tc := range []struct {
-		store, extraConfig, want string
+		name, store, eventStore, extraModel, extraConfig, want string
 	}{
-		{"work", "", "needs PostgreSQL client generation"},
-		{"missing", "", "refers to unknown store"},
-		{"work", "  endpoint: local\n", "unknown persistence field"},
+		{name: "PostgreSQL Event", store: "work", eventStore: "work", want: "require Event in a MongoDB store"},
+		{name: "unknown store", store: "missing", eventStore: "directory", want: "refers to unknown store"},
+		{name: "unknown configuration", store: "work", eventStore: "directory", extraConfig: "  endpoint: local\n", want: "unknown persistence field"},
+		{name: "collection-valued PostgreSQL model", store: "work", eventStore: "directory",
+			extraModel: "      - name: tags\n        type: List<string>\n", want: "require supported scalar Go models"},
+		{name: "PostgreSQL HTTP method", store: "work", eventStore: "directory",
+			extraModel: "    http:\n      endpoint: notes\n      methods: [GET]\n", want: "require supported scalar Go models"},
+		{name: "PostgreSQL MCP method", store: "work", eventStore: "directory",
+			extraModel: "    mcp:\n      methods: [SEARCH]\n", want: "require supported scalar Go models"},
+		{name: "TypeScript output", store: "work", eventStore: "directory",
+			extraConfig: "typescript:\n  outDir: typescript\n", want: "require Go-only generation"},
+		{name: "Kotlin output", store: "work", eventStore: "directory",
+			extraConfig: "kotlin:\n  outDir: kotlin\n  pkgRoot: example.probe.generated\n", want: "require Go-only generation"},
 	} {
-		t.Run(tc.store, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			spec := filepath.Join(root, "spec")
 			if err := os.Mkdir(spec, 0755); err != nil {
 				t.Fatal(err)
 			}
-			models := "objects:\n  - name: Note\n    collection:\n      - name: notes\n        store: " + tc.store + "\n"
+			models := `permissions:
+  rbac:
+    - name: User
+events: [NoteCreated]
+objects:
+  - name: Note
+    collection:
+      - name: notes
+        store: ` + tc.store + `
+    fields:
+      - name: label
+        type: string
+        required: true
+` + tc.extraModel
 			if err := os.WriteFile(filepath.Join(spec, "models.yml"), []byte(models), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -42,23 +67,26 @@ go:
 persistence:
   stores:
     work: postgres
-  eventStore: work
-` + tc.extraConfig)
+    directory: mongo
+  eventStore: ` + tc.eventStore + "\n" + tc.extraConfig)
 			configFile = filepath.Join(root, ".forge.yml")
 			if err := os.WriteFile(configFile, config, 0644); err != nil {
 				t.Fatal(err)
 			}
 			specDir, goOutDir, goPkgRoot = "", "", ""
+			tsOutDir, kotlinOutDir, kotlinPkgRoot = "", "", ""
 
 			if err := runBuild(buildCmd, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("build error = %v, want %q", err, tc.want)
 			}
-			entries, err := os.ReadDir(filepath.Join(root, "generated"))
-			if err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			if len(entries) != 0 {
-				t.Fatal("generated output from unsupported store configuration")
+			for _, output := range []string{"generated", "typescript", "kotlin"} {
+				entries, err := os.ReadDir(filepath.Join(root, output))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("generated %s output from unsupported store configuration", output)
+				}
 			}
 		})
 	}

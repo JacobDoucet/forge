@@ -1,0 +1,10 @@
+specDir: spec
+go:
+  outDir: generated
+  pkgRoot: example.com/forge-bootstrap-fixture/generated
+persistence:
+  stores:
+    work: postgres
+    audit: postgres
+    directory: mongo
+  eventStore: directory
