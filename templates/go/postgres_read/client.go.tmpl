@@ -97,7 +97,18 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
     return value, visible, nil
 }
 
-func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, sort model.SortParams, limit int) ([]Model, Projection, error) {
+const defaultPostgresSearchPageSize = 100
+
+func readPostgresSearchOptions(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, options QueryOptions) ([]Model, Projection, error) {
+    limit := options.Limit
+    if limit <= 0 {
+        limit = defaultPostgresSearchPageSize
+    }
+    bounds := postgres_read.PageBounds{Limit: limit, Offset: max(options.Skip, 0)}
+    return readPostgresSearchPage(ctx, store, actor, where, options.GetProjection(), options.Sort, bounds)
+}
+
+func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, sort model.SortParams, bounds postgres_read.PageBounds) ([]Model, Projection, error) {
     predicate, err := postgresSearchPredicate(where)
     if err != nil {
         return nil, Projection{}, err
@@ -106,7 +117,7 @@ func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, a
     if err != nil {
         return nil, Projection{}, err
     }
-    rows, selected, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), order, limit)
+    rows, selected, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), order, bounds)
     if err != nil {
         return nil, Projection{}, err
     }

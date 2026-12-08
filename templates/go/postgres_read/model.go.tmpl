@@ -69,8 +69,8 @@ func (authority ReadAuthority) read(ctx context.Context, id string, selection []
     return row, fields, err
 }
 
-func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, limit int) ([]FullRow, []string, error) {
-    page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, sort, limit)
+func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, bounds postgres_read.PageBounds) ([]FullRow, []string, error) {
+    page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, sort, bounds)
     if err != nil {
         return nil, nil, err
     }
