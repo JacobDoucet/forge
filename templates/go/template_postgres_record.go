@@ -114,6 +114,14 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		insertPath := params.OutDir + "internal/postgres_record/" + record.Package + "/insert.go"
 		files = append(files, templates.OutFile{Path: insertPath, Data: insert})
+		create, err := renderPostgresCreate(params, table, record)
+		if err != nil {
+			return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)
+		}
+		if create != nil {
+			path := params.OutDir + record.Package + "_api/postgres_create.go"
+			files = append(files, templates.OutFile{Path: path, Data: create})
+		}
 		hasArrays = hasArrays || record.HasArrays
 		hasMaps = hasMaps || record.HasMaps
 	}

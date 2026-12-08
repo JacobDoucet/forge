@@ -27,6 +27,7 @@ var (
 
 var ErrUnsupportedInsert = errors.New("PostgreSQL insert requires a complete model record")
 var ErrInsertCount = errors.New("PostgreSQL insert must affect exactly one row")
+var ErrInvalidInsertRecord = errors.New("invalid PostgreSQL insert record")
 
 type Binding struct {
     Pool   *pgxpool.Pool

@@ -39,7 +39,7 @@ func Insert(ctx context.Context, store postgres_binding.Store, row FullRow) (Ins
     row.Id = id
     parameters, err := ArgsWithAudit(row)
     if err != nil {
-        return InsertResult{}, err
+        return InsertResult{}, fmt.Errorf("%w: %w", postgres_binding.ErrInvalidInsertRecord, err)
     }
     const insertValues = " (" + ColumnsWithAudit + ") VALUES (" + {{ quote .InsertParameters }} + ")"
     tag, err := store.Executor().Exec(ctx, "INSERT INTO " + store.Table(TableName) + insertValues, parameters...)
