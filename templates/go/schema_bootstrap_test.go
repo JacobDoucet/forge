@@ -227,6 +227,8 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	document := types.Object{Name: "Document", Fields: []types.Field{
 		{Name: "count", Type: "int64", Required: true},
+		{Name: "signedRank", Type: "int32"},
+		{Name: "size", Type: "int"},
 		{Name: "active", Type: "bool"},
 		{Name: "emptyText", Type: "string"},
 		{Name: "nullableText", Type: "string"},

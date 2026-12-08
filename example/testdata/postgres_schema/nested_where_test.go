@@ -214,3 +214,94 @@ func TestGeneratedLegacyNestedBooleanFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedLegacyNestedIntegerFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_integer")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const missing = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const zero = "000000000000000000000004"
+	const precise = "000000000000000000000005"
+	const adjacent = "000000000000000000000006"
+	const wrongType = "000000000000000000000007"
+	const maximum = "000000000000000000000008"
+	const minimum = "000000000000000000000009"
+	const exact = int64(9007199254740993)
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),
+        ($2,'{"empty":{},"attached":{"document":{}}}'),
+        ($3,'{"empty":{},"attached":{"document":{"count":null,"signedRank":null}}}'),
+        ($4,'{"empty":{},"attached":{"document":{"count":0,"signedRank":-2147483648,"size":-1}}}'),
+        ($5,'{"empty":{},"attached":{"document":{"count":9007199254740993,"signedRank":2147483647,"size":7}},"omitted":{"count":9007199254740993}}'),
+        ($6,'{"empty":{},"attached":{"document":{"count":9007199254740992,"signedRank":0,"size":0}}}'),
+        ($7,'{"empty":{},"attached":{"document":{"count":"0","signedRank":"0","size":"0"}}}'),
+        ($8,'{"empty":{},"attached":{"document":{"count":9223372036854775807}}}'),
+        ($9,'{"empty":{},"attached":{"document":{"count":-9223372036854775808}}}')`,
+		absent, missing, explicitNull, zero, precise, adjacent, wrongType, maximum, minimum)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(t *testing.T, where nested_record.WhereClause, want []string) {
+		t.Helper()
+		predicate, err := postgresSearchPredicate(where)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 20})
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.Id)
+		}
+		if err != nil || !slices.Equal(ids, want) || total != int64(len(want)) || len(fields) != 0 {
+			t.Fatalf("matched %v, want %v, total %d, fields %v, err %v", ids, want, total, fields, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		leaf document.WhereClause
+		want []string
+	}{
+		{"exact above float precision", document.WhereClause{CountEq: nestedValue(exact)}, []string{precise}},
+		{"zero rejects a string", document.WhereClause{CountEq: nestedValue(int64(0))}, []string{zero}},
+		{"signed int64 minimum", document.WhereClause{CountEq: nestedValue(int64(-1 << 63))}, []string{minimum}},
+		{"signed int64 maximum", document.WhereClause{CountEq: nestedValue(int64(1<<63 - 1))}, []string{maximum}},
+		{"exclusive comparison preserves precision", document.WhereClause{CountGt: nestedValue(exact - 1), CountLte: nestedValue(exact)}, []string{precise}},
+		{"negative membership includes absences", document.WhereClause{CountNin: nestedValue([]int64{0, exact})}, []string{absent, missing, explicitNull, adjacent, wrongType, maximum, minimum}},
+		{"int32 signed bounds", document.WhereClause{SignedRankIn: nestedValue([]int32{-1 << 31, 1<<31 - 1})}, []string{zero, precise}},
+		{"int32 upper bound excludes missing", document.WhereClause{SignedRankLt: nestedValue(int32(1))}, []string{zero, adjacent}},
+		{"Go int operand", document.WhereClause{SizeGte: nestedValue(0), SizeLt: nestedValue(8)}, []string{precise, adjacent}},
+		{"raw presence includes null and wrong type", document.WhereClause{CountExists: nestedValue(true)}, []string{explicitNull, zero, precise, adjacent, wrongType, maximum, minimum}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { check(t, nestedWhere(tc.leaf), tc.want) })
+	}
+
+	const invalid = "00000000000000000000000a"
+	_, err = store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,'{"empty":{},"attached":{"document":{"count":9223372036854775808,"signedRank":2147483648,"size":0.5}}}')`, invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaf := range []document.WhereClause{
+		{CountGt: nestedValue(int64(0))},
+		{SignedRankGt: nestedValue(int32(0))},
+		{SizeGte: nestedValue(0)},
+	} {
+		where := nestedWhere(leaf)
+		where.IdEq = nestedValue(invalid)
+		check(t, where, nil)
+	}
+	where := nestedWhere(document.WhereClause{CountNin: nestedValue([]int64{0})})
+	where.IdEq = nestedValue(invalid)
+	check(t, where, []string{invalid})
+
+	protected := nested_record.WhereClause{Body: &envelope.WhereClause{Omitted: &document.WhereClause{CountNin: nestedValue([]int64{})}}}
+	if filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 2); filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+		t.Fatalf("protected integer ancestor returned %q, %v, %v", filter, args, err)
+	}
+}

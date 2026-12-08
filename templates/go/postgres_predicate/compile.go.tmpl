@@ -240,6 +240,20 @@ func jsonbPathExpression(column, path, operandType string, depth int, presence b
     case "pg_catalog.bool":
         guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'boolean'")
         return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN (" + text + ")::pg_catalog.bool END)", nil
+    case "pg_catalog.int4", "pg_catalog.int8":
+        // JSONB numeric comparisons are exact and safe even on malformed types.
+        // Guard the integral form and target range before the concrete cast.
+        minimum, maximum := "-9223372036854775808", "9223372036854775807"
+        if operandType == "pg_catalog.int4" {
+            minimum, maximum = "-2147483648", "2147483647"
+        }
+        guards = append(guards,
+            "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'number'",
+            "((" + text + `) COLLATE pg_catalog."C") OPERATOR(pg_catalog.~) '^-?[0-9]+$'`,
+            "(" + leaf + ") OPERATOR(pg_catalog.>=) '" + minimum + "'::pg_catalog.jsonb",
+            "(" + leaf + ") OPERATOR(pg_catalog.<=) '" + maximum + "'::pg_catalog.jsonb",
+        )
+        return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN (" + text + ")::" + operandType + " END)", nil
     default:
         return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB operand type %q", mutation.ErrUnsupported, operandType)
     }

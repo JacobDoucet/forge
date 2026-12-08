@@ -64,7 +64,7 @@ func planEmbeddedObject(params GenParams, shape string, documents, pending map[s
 	}
 	imports := make(map[string]bool)
 	for _, member := range obj.Fields {
-		field := postgresRecordField{Name: member.Name, GoName: utils.UCC(member.Name), Required: member.Required}
+		field := postgresRecordField{Name: member.Name, GoName: utils.UCC(member.Name), LogicalType: member.Type, Required: member.Required}
 		memberShape := member.Type
 		if value, isMap := member.ParseKeyVal(); isMap {
 			memberShape, field.Map = value, true
