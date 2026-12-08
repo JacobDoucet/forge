@@ -3,6 +3,7 @@ package postgres_predicate
 
 import (
     "fmt"
+    "slices"
     "strconv"
     "strings"
 
@@ -14,6 +15,7 @@ const maxParameters = 65535
 // Column binds a logical field to its generated SQL identifier and operand codec.
 type Column struct {
     SQL, Type string
+    JSONPath []string
     Spec mutation.FieldSpec
 }
 
@@ -92,7 +94,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         }
     }
     column := c.columns[predicate.Field()]
+    if column.SQL == "" {
+        return "", fmt.Errorf("%w: PostgreSQL predicate requires a searchable field", mutation.ErrUnsupported)
+    }
     kind := predicate.Kind()
+    if len(column.JSONPath) != 0 && kind != mutation.Eq && kind != mutation.In {
+        return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB predicate %q", mutation.ErrUnsupported, kind)
+    }
     switch kind {
     case mutation.Exists:
         return "(" + column.SQL + " IS NOT NULL)", nil
@@ -104,8 +112,17 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: unsupported PostgreSQL predicate %q", mutation.ErrInvalid, kind)
     }
     values := predicate.Values()
-    if len(values) > maxParameters-c.offset-len(c.args) {
+    count := len(values)
+    if len(column.JSONPath) != 0 {
+        count++
+    }
+    if count > maxParameters-c.offset-len(c.args) {
         return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
+    }
+    if len(column.JSONPath) != 0 {
+        c.args = append(c.args, slices.Clone(column.JSONPath))
+        path := "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
+        column.SQL = jsonbTextExpression(column.SQL, path, len(column.JSONPath))
     }
     placeholders := make([]string, len(values))
     for index, value := range values {
@@ -133,4 +150,16 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "(NOT " + total + ")", nil
     }
     return total, nil
+}
+
+func jsonbTextExpression(column, path string, depth int) string {
+    guards := []string{"pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'object'"}
+    for prefix := 1; prefix < depth; prefix++ {
+        ancestor := column + " OPERATOR(pg_catalog.#>) (" + path + ")[1:" + strconv.Itoa(prefix) + "]"
+        guards = append(guards, "pg_catalog.jsonb_typeof(" + ancestor + ") OPERATOR(pg_catalog.=) 'object'")
+    }
+    leaf := column + " OPERATOR(pg_catalog.#>) " + path
+    guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")
+    text := column + " OPERATOR(pg_catalog.#>>) " + path
+    return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + text + ` END COLLATE pg_catalog."C")`
 }

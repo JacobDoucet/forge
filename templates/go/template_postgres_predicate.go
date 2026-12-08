@@ -32,6 +32,7 @@ type postgresPredicatePlan struct {
 	Updated                 string
 	UpdatedBy               map[string]string
 	AuditFields             []postgresAuditField
+	SearchDocuments         []postgresSearchDocumentField
 }
 
 func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan) (postgresPredicatePlan, error) {

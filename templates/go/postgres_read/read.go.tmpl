@@ -60,7 +60,7 @@ func Authorize(ctx context.Context, store postgres_binding.Store, storeName, tab
 
 // OrderedSearchColumns grants comparisons to scalar search metadata without
 // widening the ordered mutation capabilities generated from the original map.
-func OrderedSearchColumns(columns map[string]postgres_predicate.Column) map[string]postgres_predicate.Column {
+func OrderedSearchColumns(columns, documents map[string]postgres_predicate.Column) map[string]postgres_predicate.Column {
     search := maps.Clone(columns)
     for name, column := range search {
         if name != "id" {
@@ -68,22 +68,22 @@ func OrderedSearchColumns(columns map[string]postgres_predicate.Column) map[stri
             search[name] = column
         }
     }
+    maps.Copy(search, documents)
     return search
 }
 
 // AuthorizeSearchFilter combines a trusted read scope with a validated caller
 // predicate. offset reserves parameters already owned by the surrounding query.
-func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, storeName string, columns map[string]postgres_predicate.Column, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
+func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, storeName string, columns, searchColumns map[string]postgres_predicate.Column, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
     authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
     if err != nil {
         return "", nil, err
     }
-    return authority.compileSearchFilter(scope, predicate, offset)
+    return authority.compileSearchFilter(scope, predicate, searchColumns, offset)
 }
 
-func (authority Authority) compileSearchFilter(scope mutation.Predicate, predicate *mutation.Predicate, offset int) (string, []any, error) {
-    columns := authority.columns
-    filter, values, err := postgres_predicate.Compile(columns, scope, offset)
+func (authority Authority) compileSearchFilter(scope mutation.Predicate, predicate *mutation.Predicate, searchColumns map[string]postgres_predicate.Column, offset int) (string, []any, error) {
+    filter, values, err := postgres_predicate.Compile(authority.columns, scope, offset)
     if err != nil {
         return "", nil, err
     }
@@ -91,7 +91,7 @@ func (authority Authority) compileSearchFilter(scope mutation.Predicate, predica
         return filter, values, nil
     }
     caller := *predicate
-    schema := postgres_predicate.Schema(columns)
+    schema := postgres_predicate.Schema(searchColumns)
     if err := schema.CheckPredicateAccess(caller, func(field mutation.FieldSpec) error {
         if !authority.canRead(field.Name) {
             return mutation.ErrUnauthorized
@@ -100,7 +100,7 @@ func (authority Authority) compileSearchFilter(scope mutation.Predicate, predica
     }); err != nil {
         return "", nil, err
     }
-    callerFilter, callerValues, err := postgres_predicate.Compile(columns, caller, offset+len(values))
+    callerFilter, callerValues, err := postgres_predicate.Compile(searchColumns, caller, offset+len(values))
     if err != nil {
         return "", nil, err
     }
@@ -241,7 +241,7 @@ func (page PagePlan) Fields() []string {
 
 // PreparePage retains the store and scope in the same plan as the projection.
 // The limit and offset reserve parameters before compiling the scope.
-func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []SortTerm, bounds PageBounds) (PagePlan, error) {
+func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []SortTerm, bounds PageBounds) (PagePlan, error) {
     if bounds.Limit < 1 || bounds.Limit > maxPageSize {
         return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page size must be between 1 and %d", mutation.ErrInvalid, maxPageSize)
     }
@@ -257,7 +257,7 @@ func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, t
     if err != nil {
         return PagePlan{}, err
     }
-    filter, values, err := authority.compileSearchFilter(scope, predicate, 2)
+    filter, values, err := authority.compileSearchFilter(scope, predicate, searchColumns, 2)
     if err != nil {
         return PagePlan{}, err
     }

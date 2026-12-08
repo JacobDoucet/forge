@@ -1,0 +1,62 @@
+package model_template_go
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/JacobDoucet/forge/internal/postgres"
+)
+
+type postgresSearchDocumentField struct {
+	Name, SQL string
+	Path      []string
+}
+
+// planPostgresSearchDocuments follows only scalar documents already accepted
+// by the storage planner. The path names are the codec's stored JSON keys.
+func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan) []postgresSearchDocumentField {
+	if !record.HasDocuments {
+		return nil
+	}
+	byPackage := make(map[string]postgresDocumentPlan, len(documents))
+	for _, document := range documents {
+		byPackage[document.Package] = document
+	}
+	columns := make(map[string]string, len(table.Columns))
+	for _, column := range table.Columns {
+		columns[column.Name.String()] = column.Name.SQL()
+	}
+	var fields []postgresSearchDocumentField
+	for _, field := range record.Fields {
+		if field.DocumentPackage == "" || field.DocumentList || field.Map {
+			continue
+		}
+		leaves := searchDocumentTextLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil)
+		if len(leaves) != 0 {
+			fields = append(fields, postgresSearchDocumentField{Name: field.Name})
+			fields = append(fields, leaves...)
+		}
+	}
+	return fields
+}
+
+func searchDocumentTextLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string) []postgresSearchDocumentField {
+	var fields []postgresSearchDocumentField
+	for _, member := range document.Fields {
+		if member.Map || member.DocumentList || member.Array || strings.ContainsAny(member.Name, ".$") {
+			continue
+		}
+		name := parent + "." + member.Name
+		current := slices.Concat(path, []string{member.Name})
+		if member.DocumentPackage != "" {
+			leaves := searchDocumentTextLeaves(documents[member.DocumentPackage], documents, name, column, current)
+			if len(leaves) != 0 {
+				fields = append(fields, postgresSearchDocumentField{Name: name})
+				fields = append(fields, leaves...)
+			}
+		} else if member.Codec == "Text" && member.Type == "string" {
+			fields = append(fields, postgresSearchDocumentField{Name: name, SQL: column, Path: current})
+		}
+	}
+	return fields
+}

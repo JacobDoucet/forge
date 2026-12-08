@@ -163,6 +163,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("plan %q predicates: %w", table.Model, err)
 		}
 		predicatePlan.AuditFields = plannedAudit.Fields
+		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded)
 		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)
