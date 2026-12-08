@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/collection_branch"
+	"example.com/forge-bootstrap-fixture/generated/collection_search_detail"
 	"example.com/forge-bootstrap-fixture/generated/collection_search_record"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/collection_search_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
@@ -123,5 +124,38 @@ func TestGeneratedEmbeddedCollectionSearchClient(t *testing.T) {
 	if err != nil || len(result.Data) != 5 || visible.Detail || !reflect.DeepEqual(result.Data[4].Detail.Content, collection_branch.Model{}) ||
 		strings.Contains(trace.Statement, `"detail"`) {
 		t.Fatalf("disabled collection ancestor reached SQL or results: %+v, %+v, %v, SQL %q", result, visible, err, trace.Statement)
+	}
+}
+
+func TestGeneratedEmbeddedMapPresenceSearchClient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "embedded_map_presence_search")[record.StoreName]
+	const missing = "000000000000000000000001"
+	const explicitNull = "000000000000000000000002"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,label,detail) VALUES ($1,'missing','{"content":{}}'), ($2,'present','{"content":{"values":null}}')`,
+		missing, explicitNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &postgres_search_fixture.Worker{}
+	selection := NewProjection(false)
+	selection.Id = true
+	for _, tc := range []struct {
+		present bool
+		want    string
+	}{{true, explicitNull}, {false, missing}} {
+		where := collection_search_record.WhereClause{Detail: &collection_search_detail.WhereClause{
+			Content: &collection_branch.WhereClause{ValuesExists: &tc.present},
+		}}
+		result, visible, err := client.Search(ctx, actor, where, QueryOptions{Projection: &selection})
+		if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != tc.want || visible != selection {
+			t.Fatalf("map presence %v returned %+v, %+v, %v", tc.present, result, visible, err)
+		}
 	}
 }
