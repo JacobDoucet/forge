@@ -50,6 +50,11 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			templates.OutFile{Path: params.OutDir + "persistence/postgres_schema/schema.go", Data: schema},
 			templates.OutFile{Path: params.OutDir + "persistence/postgres_value/value.go", Data: values},
 		)
+		records, err := renderPostgresRecords(params)
+		if err != nil {
+			return nil, fmt.Errorf("generate PostgreSQL scalar records: %w", err)
+		}
+		outFiles = append(outFiles, records...)
 	}
 
 	genFile := func(relPath string, newGen func(registry types.Registry) (templates.GoGeneratorFunc, error), modelCtx templates.GoTemplateContext) {

@@ -17,6 +17,9 @@ type Identifier struct {
 	name string
 }
 
+// String returns the original spelling for matching schema metadata to fields.
+func (id Identifier) String() string { return id.name }
+
 func parseIdentifier(name string) (Identifier, error) {
 	if strings.TrimSpace(name) == "" || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return Identifier{}, fmt.Errorf("invalid PostgreSQL identifier %q", name)

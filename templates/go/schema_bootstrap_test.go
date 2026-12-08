@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,13 +22,14 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	const schemaPath = "generated/persistence/postgres_schema/schema.go"
 	const valuePath = "generated/persistence/postgres_value/value.go"
+	const recordPath = "generated/internal/postgres_record/"
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if file.Path == schemaPath || file.Path == valuePath {
+		if file.Path == schemaPath || file.Path == valuePath || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, "generated/enum_") {
 			generated[file.Path] = file.Data
 		}
 		if file.Path != schemaPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
@@ -37,6 +39,11 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[schemaPath]) == 0 || len(generated[valuePath]) == 0 {
 		t.Fatal("Go generator did not emit PostgreSQL bootstrap and value codecs")
+	}
+	for _, model := range []string{"event", "note"} {
+		if len(generated[recordPath+model+"/scalar.go"]) == 0 {
+			t.Errorf("missing PostgreSQL scalar record for %s", model)
+		}
 	}
 	if !modelFound {
 		t.Fatal("logical PostgresSchema model was not emitted separately from bootstrap")
@@ -48,7 +55,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 		dir := t.TempDir()
 		fixture := filepath.Join("..", "..", "example", "testdata", "postgres_schema")
-		for _, name := range []string{"go.mod", "go.sum", "bootstrap_test.go", "value_test.go"} {
+		for _, name := range []string{"go.mod", "go.sum"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -56,6 +63,13 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 				t.Fatal(err)
 			}
+		}
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go"} {
+			data, err := os.ReadFile(filepath.Join(fixture, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			generated["generated/"+name] = data
 		}
 		for path, data := range generated {
 			out := filepath.Join(dir, filepath.FromSlash(path))
@@ -91,6 +105,9 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			{Name: "observedAt", Type: "timestamp"},
 			{Name: "enabled", Type: "bool"},
 			{Name: "counter", Type: "int64"},
+			{Name: "rank", Type: "int32"},
+			{Name: "state", Type: "State"},
+			{Name: "tags", Type: "List<string>"},
 		},
 		Collection: []types.Collection{{Name: "notes", Store: "work"}},
 		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
@@ -111,7 +128,10 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	if err := registry.RegisterEvent("NoteCreated"); err != nil {
 		t.Fatal(err)
 	}
-	for _, enum := range append(registry.GetEventEnums(), types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note"}}) {
+	for _, enum := range append(registry.GetEventEnums(),
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note"}},
+		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
+	) {
 		if err := registry.RegisterEnum(enum); err != nil {
 			t.Fatal(err)
 		}

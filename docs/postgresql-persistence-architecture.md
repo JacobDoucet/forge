@@ -43,6 +43,8 @@ Keep public model and reference IDs as opaque strings. Use canonical lowercase 2
 
 The generated `persistence/postgres_value` package implements canonical ID generation and normalization. Text and timestamp helpers retain SQL NULL independently of empty or zero values. Text validation preserves supported UTF-8, and time normalization uses UTC milliseconds within the existing Go wire format's year range. The pgx fixture verifies these values against the rendered PostgreSQL schema.
 
+The internal PostgreSQL scalar records use the schema plan for quoted table names, column ordering and nullability. Each record binds and scans the same scalar projection, preserving SQL NULL and explicit zero values. String enums use the existing generated Go enum types. Native arrays, JSONB, actor traces and relationship fields require their own adapters before a record can represent a complete model row.
+
 | Logical field | PostgreSQL representation |
 | --- | --- |
 | `bool`, `string`, enum | `boolean`, binary-comparable `text`, checked `text` with declared enum wire values |
