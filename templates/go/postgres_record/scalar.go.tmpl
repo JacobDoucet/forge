@@ -44,7 +44,7 @@ func Args(row Row) ([]any, error) {
         row.Id,
         {{- range .Fields }}
         {{- if or .Map .DocumentPackage }}
-        json{{ .GoName }},
+        jsonArgument(json{{ .GoName }}),
         {{- else if .Array }}
         slices.Clone(row.{{ .GoName }}),
         {{- else }}
@@ -135,6 +135,17 @@ func scalar[T any](value *T) any {
         return nil
     }
     return *value
+}
+{{ end -}}
+
+{{ if or .HasMaps .HasDocuments -}}
+// pgx infers bytea from []byte when parameter OIDs are unavailable. Send a
+// string for a present JSONB value so unprepared queries use the right type.
+func jsonArgument(data []byte) any {
+    if data == nil {
+        return nil
+    }
+    return string(data)
 }
 {{ end -}}
 

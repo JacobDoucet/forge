@@ -13,6 +13,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/profile"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/note"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestGeneratedDocumentValidation(t *testing.T) {
@@ -61,16 +62,22 @@ func TestGeneratedEmbeddedDocumentOnPostgres(t *testing.T) {
 	expected.ObservedAt = postgres_document.Present(pointer(time.UnixMilli(-1).UTC()))
 	const insert = `INSERT INTO ` + note.Table + ` (` + note.Columns + `) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
 	const selectRow = `SELECT ` + note.Columns + ` FROM ` + note.Table + ` WHERE id = $1`
-	for _, row := range []note.Row{
-		{Id: absentID, Label: pointer("absent")},
-		{Id: presentID, Label: pointer("present"), Profile: &input},
+	for _, tc := range []struct {
+		row  note.Row
+		mode pgx.QueryExecMode
+	}{
+		{note.Row{Id: absentID, Label: pointer("absent")}, pgx.QueryExecModeSimpleProtocol},
+		{note.Row{Id: presentID, Label: pointer("present"), Profile: &input}, pgx.QueryExecModeCacheStatement},
+		{note.Row{Id: "000000000000000000000003", Label: pointer("extended"), Profile: &input}, pgx.QueryExecModeExec},
+		{note.Row{Id: "000000000000000000000004", Label: pointer("simple"), Profile: &input}, pgx.QueryExecModeSimpleProtocol},
 	} {
+		row := tc.row
 		args, err := note.Args(row)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := work.Pool.Exec(ctx, insert, args...); err != nil {
-			t.Fatal(err)
+		if _, err := work.Pool.Exec(ctx, insert, append([]any{tc.mode}, args...)...); err != nil {
+			t.Fatalf("insert using %v: %v", tc.mode, err)
 		}
 		want := row
 		if row.Profile != nil {
