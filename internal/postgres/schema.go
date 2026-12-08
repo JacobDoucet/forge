@@ -54,6 +54,7 @@ const (
 	TextEnum
 	JSONObject
 	JSONObjectList
+	ReferenceID
 )
 
 type Column struct {
@@ -62,6 +63,7 @@ type Column struct {
 	Array      bool
 	Required   bool
 	EnumValues []string
+	References Identifier
 }
 
 type Table struct {
@@ -83,11 +85,8 @@ func Plan(registry types.Registry) ([]Table, error) {
 		if !obj.HasCollectionType(types.CollectionTypePostgres) {
 			continue
 		}
-		if len(obj.Collection) != 1 || obj.Collection[0].Store == "" {
-			return nil, fmt.Errorf("model %q must have one named PostgreSQL collection", obj.Name)
-		}
-		collection := obj.Collection[0]
-		if err := collection.Validate(registry); err != nil {
+		collection, err := validatedCollection(registry, obj)
+		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
 		name, err := parseIdentifier(collection.Name)
@@ -98,7 +97,7 @@ func Plan(registry types.Registry) ([]Table, error) {
 		if previous, ok := names[key]; ok {
 			return nil, fmt.Errorf("PostgreSQL table %q for model %q collides with model %q in store %q", name.name, obj.Name, previous, collection.Store)
 		}
-		columns, err := planColumns(registry, obj.Fields, embedded)
+		columns, err := planColumns(registry, collection.Store, obj.Fields, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
@@ -112,8 +111,19 @@ func Plan(registry types.Registry) ([]Table, error) {
 	return tables, nil
 }
 
+func validatedCollection(registry types.Registry, obj types.Object) (types.Collection, error) {
+	if len(obj.Collection) != 1 || obj.Collection[0].Store == "" || types.CollectionType(obj.Collection[0].Type) != types.CollectionTypePostgres {
+		return types.Collection{}, fmt.Errorf("requires one named PostgreSQL collection")
+	}
+	collection := obj.Collection[0]
+	if err := collection.Validate(registry); err != nil {
+		return types.Collection{}, err
+	}
+	return collection, nil
+}
+
 // fields excludes generated reverse references, which live outside Object.Fields.
-func planColumns(registry types.Registry, fields []types.Field, embedded map[string]bool) ([]Column, error) {
+func planColumns(registry types.Registry, store string, fields []types.Field, embedded map[string]bool) ([]Column, error) {
 	columns := make([]Column, 0, len(fields)+1)
 	columns = append(columns, Column{Name: Identifier{name: "id"}, Kind: CanonicalID, Required: true})
 	// The primary key and PostgreSQL system columns are reserved in every table.
@@ -130,7 +140,7 @@ func planColumns(registry types.Registry, fields []types.Field, embedded map[str
 		if previous, ok := seen[key]; ok {
 			return nil, fmt.Errorf("field %q collides with PostgreSQL column %q", field.Name, previous)
 		}
-		column, err := planColumn(registry, name, field, embedded)
+		column, err := planColumn(registry, store, name, field, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("field %q: %w", field.Name, err)
 		}
@@ -140,10 +150,18 @@ func planColumns(registry types.Registry, fields []types.Field, embedded map[str
 	return columns, nil
 }
 
-func planColumn(registry types.Registry, name Identifier, field types.Field, embedded map[string]bool) (Column, error) {
+func planColumn(registry types.Registry, store string, name Identifier, field types.Field, embedded map[string]bool) (Column, error) {
 	column := Column{Name: name, Required: field.Required}
-	if _, isRef := field.ParseRef(); isRef {
-		return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+	if target, isRef := field.ParseRef(); isRef {
+		if !field.IsRef() {
+			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+		}
+		relation, err := referenceTable(registry, store, target)
+		if err != nil {
+			return Column{}, err
+		}
+		column.Kind, column.References = ReferenceID, relation
+		return column, nil
 	}
 	if value, isMap := field.ParseKeyVal(); isMap {
 		if err := validateJSONValue(registry, value, embedded); err != nil {
