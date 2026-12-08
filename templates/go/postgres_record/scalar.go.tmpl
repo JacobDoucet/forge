@@ -30,7 +30,7 @@ func Args(row Row) ([]any, error) {
     }
     {{- range .Fields }}
     {{- if and .Map .DocumentPackage }}
-    json{{ .GoName }}, err := postgres_json_map.EncodeDocuments(row.{{ .GoName }}, {{ .DocumentPackage }}.Encode)
+    json{{ .GoName }}, err := postgres_json_map.EncodeValues(row.{{ .GoName }}, {{ .DocumentPackage }}.Encode)
     {{- else if .Map }}
     json{{ .GoName }}, err := postgres_json_map.Encode(row.{{ .GoName }}, {{ template "mapNormalizer" . }})
     {{- else if .DocumentList }}
@@ -83,7 +83,7 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     {{- if .Array }}
     row.{{ .GoName }}, err = array{{ .GoName }}.Values()
     {{- else if and .Map .DocumentPackage }}
-    row.{{ .GoName }}, err = postgres_json_map.DecodeDocuments(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
+    row.{{ .GoName }}, err = postgres_json_map.DecodeValues(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
     {{- else if .Map }}
     row.{{ .GoName }}, err = postgres_json_map.Decode[{{ .Type }}](json{{ .GoName }}, {{ template "mapNormalizer" . }})
     {{- else if .DocumentList }}

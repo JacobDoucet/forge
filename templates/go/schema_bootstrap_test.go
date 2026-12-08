@@ -64,7 +64,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Errorf("unexpected scalar embedded document codec for %s", model)
 		}
 	}
-	for _, model := range []string{"array_record", "document_group", "event", "map_record", "nested_record", "note"} {
+	for _, model := range []string{"array_record", "document_group", "event", "map_record", "nested_collection_record", "nested_record", "note"} {
 		if len(generated[recordPath+model+"/scalar.go"]) == 0 {
 			t.Errorf("missing PostgreSQL scalar record for %s", model)
 		}
@@ -88,7 +88,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -113,6 +113,34 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Fatalf("generated PostgreSQL schema bootstrap failed: %v\n%s", err, output)
 		}
 	})
+}
+
+func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
+	const pkgRoot = "example.com/nested-only/"
+	registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{"work": types.StorePostgres})
+	for _, object := range []types.Object{
+		{Name: "ActorTrace"},
+		{Name: "Settings", Fields: []types.Field{{Name: "labels", Type: "KeyVal<string>"}}},
+		{
+			Name:       "Preferences",
+			Fields:     []types.Field{{Name: "settings", Type: "Settings"}},
+			Collection: []types.Collection{{Name: "preferences", Type: "postgres", Store: "work"}},
+		},
+	} {
+		if err := registry.RegisterObject(object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := renderPostgresRecords(GenParams{Registry: registry, PkgRoot: pkgRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.Path == "internal/postgres_json_map/map.go" {
+			return
+		}
+	}
+	t.Fatal("omitted the JSONB map codec required by an embedded map")
 }
 
 func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
@@ -151,6 +179,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	settings := types.Object{Name: "NestedSettings", Fields: []types.Field{
 		{Name: "child", Type: "UnreferencedLeaf"},
 		{Name: "labels", Type: "List<string>"},
+		{Name: "traceCopy", Type: "ActorTrace"},
 	}}
 	emptyDetails := types.Object{Name: "EmptyDetails", Fields: []types.Field{{Name: "summary", Type: "string"}}}
 	documentLink := types.Object{Name: "DocumentLink", Fields: []types.Field{{Name: "document", Type: "Document", Required: true}}}
@@ -164,6 +193,18 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Name:       "NestedRecord",
 		Fields:     []types.Field{{Name: "body", Type: "Envelope"}},
 		Collection: []types.Collection{{Name: "nested_records", Store: "work"}},
+	}
+	collections := types.Object{Name: "CollectionMembers", Fields: []types.Field{
+		{Name: "documents", Type: "KeyVal<Document>"},
+		{Name: "labels", Type: "List<string>"},
+		{Name: "numbers", Type: "KeyVal<int64>"},
+		{Name: "profiles", Type: "List<Document>"},
+		{Name: "states", Type: "List<State>", Required: true},
+	}}
+	nestedCollections := types.Object{
+		Name:       "NestedCollectionRecord",
+		Fields:     []types.Field{{Name: "body", Type: "CollectionMembers"}},
+		Collection: []types.Collection{{Name: "nested_collection_records", Store: "work"}},
 	}
 	worker := types.Object{
 		Name:       "Worker",
@@ -202,7 +243,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "document_groups", Store: "work"}},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord, documentGroup, nested})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +263,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -231,7 +272,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		worker, arrayRecord, mapRecord, documentGroup, nested, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
