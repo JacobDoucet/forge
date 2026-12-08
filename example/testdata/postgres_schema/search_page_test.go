@@ -89,10 +89,15 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 		t.Fatalf("invalid projection reached storage: %+v, %v, %v", bad, fields, err)
 	}
 
-	forbidden := create_record.WhereClause{WriteOnlyIn: searchValue([]string{})}
-	result, visible, err = readPostgresSearchPage(ctx, store, actor, forbidden, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 1})
-	if result.Data != nil || result.Total != 0 || result.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) || len(probe.Queries()) != before {
-		t.Fatalf("hidden filter reached storage or exposed a projection: %+v, %+v, %v", result, visible, err)
+	for _, forbidden := range []create_record.WhereClause{
+		{WriteOnlyIn: searchValue([]string{})},
+		{WriteOnlyNin: searchValue([]string{})},
+		{WriteOnlyNe: searchValue("sensitive")},
+	} {
+		result, visible, err = readPostgresSearchPage(ctx, store, actor, forbidden, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 1})
+		if result.Data != nil || result.Total != 0 || result.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) || len(probe.Queries()) != before {
+			t.Fatalf("hidden filter reached storage or exposed a projection: %+v, %+v, %v", result, visible, err)
+		}
 	}
 
 	if _, err := store.Executor().Exec(ctx, "UPDATE "+table+` SET created='{}'::jsonb WHERE id=$1`, second); err != nil {
@@ -169,6 +174,16 @@ func TestGeneratedPostgresSearchOrder(t *testing.T) {
 	if err != nil || filtered.Total != 2 || filtered.Skip != 1 ||
 		len(filtered.Data) != 1 || filtered.Data[0].Id != lowLabel {
 		t.Fatalf("filtered count disagreed with the page: %+v, %v", filtered, err)
+	}
+
+	negative, _, err := readPostgresSearchOptions(ctx, store, actor, create_record.WhereClause{
+		GuardedNin: searchValue([]string{"A", "z"}),
+	}, QueryOptions{
+		Projection: &projection, Sort: create_record.SortParams{Guarded: 1}, Limit: 1, Skip: 1,
+	})
+	if err != nil || negative.Total != 2 || negative.Skip != 1 ||
+		len(negative.Data) != 1 || negative.Data[0].Id != empty {
+		t.Fatalf("negative filter disagreed with the authorized page: %+v, %v", negative, err)
 	}
 
 	queries := probe.Queries()

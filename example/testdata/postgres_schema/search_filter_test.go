@@ -56,6 +56,13 @@ func TestGeneratedScalarSearchFilter(t *testing.T) {
 		{"nil slice membership", create_record.WhereClause{GuardedIn: &nilMembers}, nil},
 		{"canonical ID", create_record.WhereClause{IdEq: searchValue(strings.ToUpper(first))}, []string{first}},
 		{"canonical ID membership", create_record.WhereClause{IdIn: searchValue([]string{strings.ToUpper(first), missing})}, []string{first, missing}},
+		{"inequality includes absence", create_record.WhereClause{GuardedNe: searchValue(text)}, []string{second, empty, missing, explicitNull}},
+		{"zero inequality", create_record.WhereClause{Counter32Ne: searchValue(int32(0))}, []string{first, second, missing, explicitNull}},
+		{"negative membership", create_record.WhereClause{GuardedNin: searchValue([]string{text, ""})}, []string{second, missing, explicitNull}},
+		{"empty negative membership", create_record.WhereClause{GuardedNin: searchValue([]string{})}, []string{first, second, empty, missing, explicitNull}},
+		{"nil slice negative membership", create_record.WhereClause{GuardedNin: &nilMembers}, []string{first, second, empty, missing, explicitNull}},
+		{"canonical ID negative membership", create_record.WhereClause{IdNin: searchValue([]string{strings.ToUpper(first), missing})}, []string{second, empty, explicitNull}},
+		{"negative conjunction on one field", create_record.WhereClause{GuardedNe: searchValue(text), GuardedIn: searchValue([]string{text, ""})}, []string{empty}},
 		{"same field conjunction", create_record.WhereClause{GuardedEq: searchValue(text), GuardedIn: searchValue([]string{""})}, nil},
 		{"conjunction", create_record.WhereClause{GuardedIn: searchValue([]string{text, ""}), Counter32Eq: searchValue(int32(0))}, []string{empty}},
 	} {
@@ -93,6 +100,8 @@ func TestGeneratedScalarSearchRejectsUnsupportedAndInvalidTerms(t *testing.T) {
 		{"unsupported alongside supported", create_record.WhereClause{LabelEq: searchValue("valid"), GuardedLike: searchValue("other")}, core.ErrUnsupported},
 		{"unsupported alongside empty", create_record.WhereClause{GuardedIn: searchValue([]string{}), Created: &actor_trace.WhereClause{}}, core.ErrUnsupported},
 		{"oversized membership", create_record.WhereClause{GuardedIn: searchValue(make([]string, core.MaxPredicateOperands+1))}, core.ErrInvalid},
+		{"oversized negative membership", create_record.WhereClause{GuardedNin: searchValue(make([]string, core.MaxPredicateOperands+1))}, core.ErrInvalid},
+		{"invalid canonical ID in negative membership", create_record.WhereClause{GuardedNin: searchValue([]string{}), IdNin: searchValue([]string{"bad"})}, core.ErrInvalid},
 		{"invalid alongside empty", create_record.WhereClause{GuardedIn: searchValue([]string{}), IdEq: searchValue("bad")}, core.ErrInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
