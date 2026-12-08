@@ -210,7 +210,16 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("model %q mutation client: %w", table.Model, err)
 		}
-		files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/mutation.go", Data: mutationClient})
+		deleteClient, err := renderPostgresTemplate("postgres_delete_client", postgresDeleteClientTemplate, struct {
+			Package, PkgRoot, Resource string
+		}{Package: record.Package, PkgRoot: params.PkgRoot, Resource: utils.LCC(table.Model)})
+		if err != nil {
+			return nil, fmt.Errorf("model %q delete client: %w", table.Model, err)
+		}
+		files = append(files,
+			templates.OutFile{Path: params.OutDir + record.Package + "_api/mutation.go", Data: mutationClient},
+			templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_delete.go", Data: deleteClient},
+		)
 		hasArrays = hasArrays || record.HasArrays
 		hasMaps = hasMaps || record.HasMaps
 	}

@@ -44,6 +44,7 @@ type postgresMutationClient struct {
     Client
     store postgres_binding.Store
     mutationHooks MutationHooks
+    deleteHooks []Hooks
 }
 
 var _ MutationClient = (*postgresMutationClient)(nil)
@@ -54,9 +55,13 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     if store.Name() != record.StoreName {
         return nil, fmt.Errorf("%w: PostgreSQL mutation requires store %q", mutation.ErrInvalid, record.StoreName)
     }
+    deleteHooks := make([]Hooks, 0, len(hooks))
     for _, hook := range hooks {
         if (hook.OnBeforeUpdate != nil || hook.OnUpdate != nil) && !config.AcknowledgeLegacyUpdateHooks {
             return nil, fmt.Errorf("%w: migrate legacy update hooks before enabling mutation", mutation.ErrUnsupported)
+        }
+        if hook.OnBeforeDelete != nil || hook.OnDelete != nil {
+            deleteHooks = append(deleteHooks, Hooks{OnBeforeDelete: hook.OnBeforeDelete, OnDelete: hook.OnDelete})
         }
     }
     {{- if .SupportsCreate }}
@@ -69,7 +74,7 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     {{- else }}
     base := New(&UnimplementedClient{})
     {{- end }}
-    return &postgresMutationClient{Client: base, store: store, mutationHooks: config}, nil
+    return &postgresMutationClient{Client: base, store: store, mutationHooks: config, deleteHooks: deleteHooks}, nil
 }
 
 func (client *postgresMutationClient) Mutate(ctx context.Context, actor permissions.Actor, request MutationRequest) (mutation.Result, error) {

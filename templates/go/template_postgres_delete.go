@@ -7,3 +7,6 @@ var postgresDeleteTemplate string
 
 //go:embed postgres_delete/model.go.tmpl
 var postgresDeleteModelTemplate string
+
+//go:embed postgres_delete/client.go.tmpl
+var postgresDeleteClientTemplate string
