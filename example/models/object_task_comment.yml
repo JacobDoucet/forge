@@ -9,6 +9,11 @@ objects:
         required: true
       - name: createdAt
         type: timestamp
+      - name: privateObservedAt
+        type: timestamp
+        permissions:
+          read:
+            - rbac: Admin
       - name: reviewed
         type: bool
       - name: privateReviewed

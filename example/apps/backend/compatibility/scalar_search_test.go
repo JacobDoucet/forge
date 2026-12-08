@@ -1317,3 +1317,75 @@ func TestLegacyMongoDocumentListBooleanFilters(t *testing.T) {
 		t.Fatalf("denied Boolean filter returned %+v, %v", result, err)
 	}
 }
+
+func TestLegacyMongoDocumentListTimestampFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const exact = "000000000000000000000004"
+	const adjacent = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	base := time.Date(2026, time.December, 8, 4, 14, 2, 123999999, time.FixedZone("fixture", -5*60*60))
+	normalized := base.UTC().Truncate(time.Millisecond)
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, empty), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, nullOrOmitted), "comments": bson.A{bson.M{"createdAt": nil}, bson.M{}}},
+		bson.M{"_id": searchObjectID(t, exact), "comments": bson.A{bson.M{"createdAt": base, "privateObservedAt": normalized}, bson.M{"createdAt": normalized}}},
+		bson.M{"_id": searchObjectID(t, adjacent), "comments": bson.A{bson.M{"createdAt": base.Add(time.Millisecond)}}},
+		bson.M{"_id": searchObjectID(t, mixed), "comments": bson.A{bson.M{"createdAt": normalized.Add(-time.Millisecond)}, bson.M{"createdAt": normalized.Add(2 * time.Millisecond)}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := task_api.NewMongoBackedClient(db)
+	guest := &user.Model{Id: "0000000000000000000000fa", ActorRoles: []actor_role.Model{{Role: enum_role.Guest}}}
+	projection := task_api.Projection{Projection: task.Projection{Id: true}}
+	operands := []time.Time{base, base.Add(time.Millisecond)}
+	var noOperands []time.Time
+	for _, tc := range []struct {
+		name  string
+		where task_comment.WhereClause
+		want  []string
+	}{
+		{"equivalent offsets and truncated fractions", task_comment.WhereClause{CreatedAtEq: &base}, []string{exact}},
+		{"normalized membership", task_comment.WhereClause{CreatedAtIn: &operands}, []string{exact, adjacent}},
+		{"inequality", task_comment.WhereClause{CreatedAtNe: &base}, []string{absent, empty, nullOrOmitted, adjacent, mixed}},
+		{"negative membership", task_comment.WhereClause{CreatedAtNin: &operands}, []string{absent, empty, nullOrOmitted, mixed}},
+		{"exclusive lower bound", task_comment.WhereClause{CreatedAtGt: &base}, []string{adjacent, mixed}},
+		{"inclusive lower bound", task_comment.WhereClause{CreatedAtGte: &base}, []string{exact, adjacent, mixed}},
+		{"exclusive upper bound", task_comment.WhereClause{CreatedAtLt: &base}, []string{mixed}},
+		{"separate elements satisfy bounds", task_comment.WhereClause{CreatedAtGt: &base, CreatedAtLt: &base}, []string{mixed}},
+		{"empty membership", task_comment.WhereClause{CreatedAtIn: &noOperands}, nil},
+		{"empty negative membership", task_comment.WhereClause{CreatedAtNin: &noOperands}, []string{absent, empty, nullOrOmitted, exact, adjacent, mixed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Comments: &tc.where}
+			result, visible, err := client.Search(ctx, guest, where, task_api.QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection {
+				t.Fatalf("timestamp member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			slices.Sort(ids)
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("timestamp member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	protected := task.WhereClause{Comments: &task_comment.WhereClause{PrivateObservedAtEq: &base}}
+	admin := &user.Model{Id: guest.Id, ActorRoles: []actor_role.Model{{Role: enum_role.Admin}}}
+	result, _, err := client.Search(ctx, admin, protected, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != exact {
+		t.Fatalf("readable protected timestamp returned %+v, %v", result, err)
+	}
+	result, _, err = client.Search(ctx, guest, protected, task_api.QueryOptions{Projection: &projection})
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil {
+		t.Fatalf("denied timestamp filter returned %+v, %v", result, err)
+	}
+}
