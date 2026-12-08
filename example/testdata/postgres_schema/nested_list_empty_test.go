@@ -3,6 +3,7 @@ package nested_collection_record_api
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/collection_branch"
 	"example.com/forge-bootstrap-fixture/generated/collection_members"
 	"example.com/forge-bootstrap-fixture/generated/document"
+	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/nested_collection_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
@@ -121,7 +123,7 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		{"protected ancestor", &collection_members.WhereClause{PrivateBranch: &collection_branch.WhereClause{LabelsEmpty: nestedListValue(true)}}, worker, core.ErrUnauthorized},
 		{"document traversal", &collection_members.WhereClause{Profiles: &document.WhereClause{CountEq: nestedListValue(int64(0))}}, super, core.ErrUnsupported},
 		{"text list regex", &collection_members.WhereClause{LabelsLike: nestedListValue("value")}, super, core.ErrUnsupported},
-		{"non-text element filter", &collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersEq: nestedListValue(1)}}, super, core.ErrUnsupported},
+		{"enum element filter", &collection_members.WhereClause{StatesEq: nestedListValue(enum_state.Ready)}, super, core.ErrUnsupported},
 		{"map presence", &collection_members.WhereClause{NumbersExists: nestedListValue(true)}, super, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,5 +245,98 @@ func TestGeneratedNestedTextListFilters(t *testing.T) {
 	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, nested(collection_branch.WhereClause{LabelsLt: nestedListValue(literal)}), 65534)
 	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
 		t.Fatalf("list operand exceeded the binding budget: %q, %v, %v", filter, args, err)
+	}
+}
+
+func TestGeneratedNestedIntegerListFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_integer_list")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const limits = "000000000000000000000004"
+	const rounded = "000000000000000000000005"
+	const malformed = "000000000000000000000006"
+	const exact = int64(9007199254740993)
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),($2,'{"sizes":null,"ranks":null,"deep":{"numbers":null}}'),
+        ($3,'{"sizes":[],"ranks":[],"deep":{"numbers":[]}}'),
+        ($4,'{"sizes":[-9223372036854775808,9007199254740993,9223372036854775807],"ranks":[-2147483648,0,2147483647],"deep":{"numbers":[1,-1,9]}}'),
+        ($5,'{"sizes":[9007199254740992],"ranks":[2147483646],"deep":{"numbers":[0]}}'),
+        ($6,'{"sizes":[9223372036854775808,-9223372036854775809,9007199254740993.0,"9007199254740993"],"ranks":[2147483648,-2147483649],"deep":{"numbers":[1.1,"1",null]}}')`,
+		absent, null, empty, limits, rounded, malformed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sizes := []string{"sizes"}
+	ranks := []string{"ranks"}
+	numbers := []string{"deep", "numbers"}
+	min64, max64 := int64(math.MinInt64), int64(math.MaxInt64)
+	min32, max32 := int32(math.MinInt32), int32(math.MaxInt32)
+	for _, tc := range []struct {
+		name     string
+		body     collection_members.WhereClause
+		wantArgs []any
+		want     []string
+	}{
+		{"exact int64", collection_members.WhereClause{SizesEq: nestedListValue(exact)}, []any{sizes, exact}, []string{limits}},
+		{"adjacent int64", collection_members.WhereClause{SizesEq: nestedListValue(exact - 1)}, []any{sizes, exact - 1}, []string{rounded}},
+		{"int64 minimum", collection_members.WhereClause{SizesEq: &min64}, []any{sizes, min64}, []string{limits}},
+		{"int64 maximum", collection_members.WhereClause{SizesEq: &max64}, []any{sizes, max64}, []string{limits}},
+		{"int64 inequality", collection_members.WhereClause{SizesNe: nestedListValue(exact)}, []any{sizes, exact}, []string{absent, null, empty, rounded, malformed}},
+		{"int64 membership", collection_members.WhereClause{SizesIn: nestedListValue([]int64{min64, exact - 1})}, []any{sizes, min64, exact - 1}, []string{limits, rounded}},
+		{"int64 negative membership", collection_members.WhereClause{SizesNin: nestedListValue([]int64{exact})}, []any{sizes, exact}, []string{absent, null, empty, rounded, malformed}},
+		{"int64 separate bounds", collection_members.WhereClause{SizesGt: nestedListValue(exact), SizesLt: nestedListValue(exact)}, []any{sizes, exact, sizes, exact}, []string{limits}},
+		{"empty int64 membership", collection_members.WhereClause{SizesIn: nestedListValue([]int64{})}, nil, nil},
+		{"empty int64 negative membership", collection_members.WhereClause{SizesNin: nestedListValue([]int64{})}, nil, []string{absent, null, empty, limits, rounded, malformed}},
+		{"int32 minimum", collection_members.WhereClause{RanksEq: &min32}, []any{ranks, min32}, []string{limits}},
+		{"int32 maximum inclusive", collection_members.WhereClause{RanksGte: &max32}, []any{ranks, max32}, []string{limits}},
+		{"int32 membership", collection_members.WhereClause{RanksIn: nestedListValue([]int32{min32, max32 - 1})}, []any{ranks, min32, max32 - 1}, []string{limits, rounded}},
+		{"platform integer", collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersEq: nestedListValue(1)}}, []any{numbers, int64(1)}, []string{limits}},
+		{"platform integer membership", collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersIn: nestedListValue([]int{0, 9})}}, []any{numbers, int64(0), int64(9)}, []string{limits, rounded}},
+		{"platform integer separate bounds", collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersGt: nestedListValue(0), NumbersLt: nestedListValue(0)}}, []any{numbers, int64(0), numbers, int64(0)}, []string{limits}},
+		{"platform integer negative membership", collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersNin: nestedListValue([]int{1})}}, []any{numbers, int64(1)}, []string{absent, null, empty, rounded, malformed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := nested_collection_record.WhereClause{Body: &tc.body}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.wantArgs) || strings.Contains(filter, "9007199254740993") {
+				t.Fatalf("unexpected filter bindings: %q, %v, %v", filter, args, err)
+			}
+			rows, err := store.Executor().Query(ctx, "SELECT id FROM "+table+" WHERE $1::pg_catalog.bool AND "+filter+" ORDER BY id", append([]any{true}, args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v, err=%v", got, tc.want, err)
+			}
+			predicate, err := postgresSearchPredicate(where)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+			if err != nil || total != int64(len(got)) || len(page) != min(len(got), 2) || len(selected) != 0 {
+				t.Fatalf("generated page disagreed with filter: %+v, %v, %d, %v", page, selected, total, err)
+			}
+		})
+	}
+
+	var emptyOperands []int
+	protected := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{
+		PrivateBranch: &collection_branch.WhereClause{NumbersIn: &emptyOperands},
+	}}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 0)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+		t.Fatalf("protected list released a filter: %q, %v, %v", filter, args, err)
+	}
+	where := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{SizesEq: nestedListValue(exact)}}
+	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, where, 65534)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("integer list exceeded binding budget: %q, %v, %v", filter, args, err)
 	}
 }

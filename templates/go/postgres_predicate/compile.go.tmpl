@@ -109,7 +109,7 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     }
     kind := predicate.Kind()
     values := predicate.Values()
-    if len(values) == 0 && (!column.JSONList || column.Type == "pg_catalog.text") {
+    if len(values) == 0 && (!column.JSONList || column.Spec.Encode != nil) {
         // The validator permits empty membership only in search. Its field
         // was already resolved and checked even though no SQL value is read.
         if kind == mutation.In {
@@ -127,13 +127,16 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             }
             source = jsonbListPath(source, c.bindJSONPath(column.JSONPath), depth)
         }
-        if column.Type != "pg_catalog.text" || !slices.Contains([]mutation.Kind{
+        if column.Spec.Encode == nil || !slices.Contains([]mutation.Kind{
             mutation.Contains, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte,
         }, kind) {
             return jsonListPredicate(source, len(column.JSONPath) > 0, predicate)
         }
-        column.SQL = jsonbTextArray(source)
-        column.JSONPath = nil
+        array, err := jsonbScalarArray(source, column.Type)
+        if err != nil {
+            return "", err
+        }
+        column.SQL, column.JSONPath = array, nil
     }
     if column.Spec.Array && kind == mutation.IsArray {
         return "(" + column.SQL + " IS NOT NULL)", nil
@@ -247,12 +250,21 @@ func jsonbListPath(source, path string, depth int) string {
         source + " OPERATOR(pg_catalog.#>) " + path + " END)"
 }
 
-// Convert only actual text elements to the existing native-array predicate shape.
-func jsonbTextArray(source string) string {
-    return "(ARRAY(SELECT item.element OPERATOR(pg_catalog.#>>) '{}'::pg_catalog.text[]" +
+// Convert JSONB elements to the existing native-array comparison shape.
+// A malformed element is SQL NULL and cannot produce a typed match.
+func jsonbScalarArray(source, operandType string) (string, error) {
+    element := "item.element"
+    value, err := jsonbScalarExpression(element, element + " OPERATOR(pg_catalog.#>>) '{}'::pg_catalog.text[]", operandType, "", nil)
+    if err != nil {
+        return "", err
+    }
+    array := "ARRAY(SELECT " + value +
         " FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(" + source + ")" +
-        " OPERATOR(pg_catalog.=) 'array' THEN " + source + " ELSE '[]'::pg_catalog.jsonb END) AS item(element)" +
-        " WHERE pg_catalog.jsonb_typeof(item.element) OPERATOR(pg_catalog.=) 'string') COLLATE pg_catalog.\"C\")"
+        " OPERATOR(pg_catalog.=) 'array' THEN " + source + " ELSE '[]'::pg_catalog.jsonb END) AS item(element))"
+    if operandType == "pg_catalog.text" {
+        array = "(" + array + ` COLLATE pg_catalog."C")`
+    }
+    return array, nil
 }
 
 func jsonListPredicate(column string, nested bool, predicate mutation.Predicate) (string, error) {
@@ -286,6 +298,10 @@ func jsonbPathExpression(column, path, operandType, domain string, depth int, pr
         return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + leaf + " END)", nil
     }
     text := column + " OPERATOR(pg_catalog.#>>) " + path
+    return jsonbScalarExpression(leaf, text, operandType, domain, guards)
+}
+
+func jsonbScalarExpression(leaf, text, operandType, domain string, guards []string) (string, error) {
     switch operandType {
     case "pg_catalog.text":
         guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")

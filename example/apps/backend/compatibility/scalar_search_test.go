@@ -3,6 +3,7 @@ package compatibility
 import (
 	"context"
 	"maps"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -874,6 +875,50 @@ func TestLegacyMongoNestedTextListFilters(t *testing.T) {
 		{"inclusive upper bound", task_reservation.WhereClause{LabelsLte: scalarSearchValue(literal)}, []string{zero, present, wide}},
 		{"separate elements satisfy exclusive bounds", task_reservation.WhereClause{LabelsGt: scalarSearchValue(literal), LabelsLt: scalarSearchValue(literal)}, []string{wide}},
 		{"inclusive bounds also match one element", task_reservation.WhereClause{LabelsGte: scalarSearchValue(literal), LabelsLte: scalarSearchValue(literal)}, []string{present, wide}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLegacyMongoNestedIntegerListFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const limits = "000000000000000000000004"
+	const rounded = "000000000000000000000005"
+	const exact = int64(9007199254740993)
+	const min64 int64 = math.MinInt64
+	const max64 int64 = math.MaxInt64
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, null), "reservation": bson.M{"scores": nil}},
+		bson.M{"_id": searchObjectID(t, empty), "reservation": bson.M{"scores": bson.A{}}},
+		bson.M{"_id": searchObjectID(t, limits), "reservation": bson.M{"scores": bson.A{min64, exact, max64}}},
+		bson.M{"_id": searchObjectID(t, rounded), "reservation": bson.M{"scores": bson.A{exact - 1}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		where task_reservation.WhereClause
+		want  []string
+	}{
+		{"exact", task_reservation.WhereClause{ScoresEq: scalarSearchValue(exact)}, []string{limits}},
+		{"adjacent", task_reservation.WhereClause{ScoresEq: scalarSearchValue(exact - 1)}, []string{rounded}},
+		{"minimum", task_reservation.WhereClause{ScoresEq: scalarSearchValue(min64)}, []string{limits}},
+		{"maximum", task_reservation.WhereClause{ScoresEq: scalarSearchValue(max64)}, []string{limits}},
+		{"negative equality", task_reservation.WhereClause{ScoresNe: scalarSearchValue(exact)}, []string{absent, null, empty, rounded}},
+		{"membership", task_reservation.WhereClause{ScoresIn: scalarSearchValue([]int64{min64, exact - 1})}, []string{limits, rounded}},
+		{"negative membership", task_reservation.WhereClause{ScoresNin: scalarSearchValue([]int64{exact})}, []string{absent, null, empty, rounded}},
+		{"separate bounds", task_reservation.WhereClause{ScoresGt: scalarSearchValue(exact), ScoresLt: scalarSearchValue(exact)}, []string{limits}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
