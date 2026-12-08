@@ -226,20 +226,26 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			)
 		}
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
-		if supportsLookup {
+		supportsSearch := record.SupportsInsert && !record.HasMaps && !record.HasDocuments && len(model.ListRefFields()) == 0
+		if supportsLookup || supportsSearch {
 			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
 				postgresPredicatePlan
-				Resource       string
-				SupportsSearch bool
+				Resource                       string
+				SupportsLookup, SupportsSearch bool
 			}{
 				postgresPredicatePlan: predicatePlan,
 				Resource:              utils.LCC(table.Model),
-				SupportsSearch:        len(model.ListRefFields()) == 0,
+				SupportsLookup:        supportsLookup,
+				SupportsSearch:        supportsSearch,
 			})
 			if err != nil {
-				return nil, fmt.Errorf("model %q ID lookup client: %w", table.Model, err)
+				return nil, fmt.Errorf("model %q PostgreSQL read client: %w", table.Model, err)
 			}
-			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_lookup.go", Data: lookup})
+			name := "legacy_search.go"
+			if supportsLookup {
+				name = "legacy_lookup.go"
+			}
+			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/" + name, Data: lookup})
 		}
 		supportsUpdate := supportsLookup && slices.ContainsFunc(predicatePlan.Fields, func(field postgresPredicateField) bool {
 			return field.Writable
@@ -255,9 +261,13 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
 		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
-			Package, PkgRoot                               string
-			SupportsCreate, SupportsLookup, SupportsUpdate bool
-		}{Package: record.Package, PkgRoot: params.PkgRoot, SupportsCreate: create != nil, SupportsLookup: supportsLookup, SupportsUpdate: supportsUpdate})
+			Package, PkgRoot                                               string
+			SupportsCreate, SupportsLookup, SupportsSearch, SupportsUpdate bool
+		}{
+			Package: record.Package, PkgRoot: params.PkgRoot,
+			SupportsCreate: create != nil, SupportsLookup: supportsLookup,
+			SupportsSearch: supportsSearch, SupportsUpdate: supportsUpdate,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("model %q mutation client: %w", table.Model, err)
 		}

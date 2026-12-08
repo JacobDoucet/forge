@@ -133,7 +133,9 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 		}
 		if column.Array {
 			field.ArrayStorageType = stored[name].Type
-			if field.ArrayStorageType == "" {
+			logical, _ := obj.GetField(name)
+			field.GoType, _ = logical.ParseList()
+			if field.ArrayStorageType == "" || field.GoType == "" {
 				return postgresPredicatePlan{}, fmt.Errorf("missing native array storage type for %q", name)
 			}
 			plan.SearchArrayText = plan.SearchArrayText || column.Kind == postgres.Text

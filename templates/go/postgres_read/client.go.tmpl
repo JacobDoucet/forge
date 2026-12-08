@@ -4,7 +4,9 @@ package {{.Package}}_api
 import (
     "context"
     "errors"
+    {{- if .SupportsLookup}}
     "reflect"
+    {{- end}}
     "slices"
 
     {{quote (print .PkgRoot "actor_trace")}}
@@ -17,12 +19,13 @@ import (
     {{quote (print .PkgRoot "permissions")}}
 )
 
+{{- if .SupportsLookup}}
 func (client *postgresMutationClient) SelectById(ctx context.Context, actor permissions.Actor, query model.SelectByIdQuery, projection Projection) (Model, Projection, error) {
     authority, err := record.AuthorizeRead(ctx, client.store, actor)
     if err != nil {
         return Model{}, Projection{}, postgresLookupError(err)
     }
-    for _, hook := range client.lookupHooks {
+    for _, hook := range client.readHooks {
         if hook.OnBeforeSelectById != nil {
             query, projection, err = hook.OnBeforeSelectById(ctx, actor, query, projection)
             if err != nil {
@@ -36,7 +39,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
 
     where := model.WhereClause{IdEq: &query.Id}
     options := QueryOptions{Projection: &projection, Limit: 1}
-    for _, hook := range client.lookupHooks {
+    for _, hook := range client.readHooks {
         if hook.OnBeforeSearch != nil {
             where, options, err = hook.OnBeforeSearch(ctx, actor, where, options)
             if err != nil {
@@ -52,17 +55,17 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
     }
 
     projection = options.GetProjection()
-    row, selected, err := authority.Lookup(ctx, *where.IdEq, postgresLookupFields(projection))
+    row, selected, err := authority.Lookup(ctx, *where.IdEq, postgresReadFields(projection))
     missing := errors.Is(err, postgres_read.ErrNotFound)
     var value Model
     var visible Projection
     if err == nil || missing {
-        value, visible, err = postgresLookupModel(row, selected, projection)
+        value, visible, err = postgresReadModel(row, selected, projection)
     } else {
         err = postgresLookupError(err)
     }
 
-    for _, hook := range client.lookupHooks {
+    for _, hook := range client.readHooks {
         if hook.OnSearch == nil {
             continue
         }
@@ -84,7 +87,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
         return Model{}, Projection{}, coded_error.NewNotFoundError({{quote .Resource}})
     }
 
-    for _, hook := range client.lookupHooks {
+    for _, hook := range client.readHooks {
         if hook.OnSelectById != nil {
             if err := hook.OnSelectById(ctx, actor, value, visible, nil); err != nil {
                 return Model{}, Projection{}, err
@@ -96,6 +99,8 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
     }
     return value, visible, nil
 }
+
+{{- end}}
 
 const defaultPostgresSearchPageSize = 100
 
@@ -109,7 +114,7 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
     if err != nil {
         return QueryResult{}, Projection{}, postgresSearchError(err)
     }
-    for _, hook := range client.lookupHooks {
+    for _, hook := range client.readHooks {
         if hook.OnBeforeSearch == nil {
             continue
         }
@@ -130,13 +135,20 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
     if err != nil {
         err = postgresSearchError(err)
     }
-    for _, hook := range client.lookupHooks {
+    for _, hook := range client.readHooks {
         if hook.OnSearch == nil {
             continue
         }
         observed := result
-        // Scalar models contain value fields, so a new slice isolates each callback.
         observed.Data = slices.Clone(result.Data)
+        {{- if .SearchArrays}}
+        // Each hook owns its copy of the mutable array fields.
+        for i := range observed.Data {
+            {{- range .SearchArrays}}
+            observed.Data[i].{{.Accessor}} = slices.Clone(observed.Data[i].{{.Accessor}})
+            {{- end}}
+        }
+        {{- end}}
         if hookErr := hook.OnSearch(ctx, actor, observed, projection, err); hookErr != nil {
             return QueryResult{}, Projection{}, errors.Join(err, hookErr)
         }
@@ -215,7 +227,7 @@ func preparePostgresSearchPage(ctx context.Context, authority record.SearchAutho
     if err != nil {
         return postgresSearchPage{}, err
     }
-    prepared, err := authority.Prepare(ctx, predicate, postgresLookupFields(projection), order, bounds)
+    prepared, err := authority.Prepare(ctx, predicate, postgresReadFields(projection), order, bounds)
     if err != nil {
         return postgresSearchPage{}, err
     }
@@ -230,13 +242,13 @@ func (page postgresSearchPage) read(ctx context.Context) (QueryResult, Projectio
     if total < 0 || int64(int(total)) != total {
         return QueryResult{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search total exceeds the supported integer range")
     }
-    _, visible, err := postgresLookupModel(record.FullRow{}, selected, page.request)
+    _, visible, err := postgresReadModel(record.FullRow{}, selected, page.request)
     if err != nil {
         return QueryResult{}, Projection{}, err
     }
     values := make([]Model, 0, len(rows))
     for _, row := range rows {
-        value, _, err := postgresLookupModel(row, selected, page.request)
+        value, _, err := postgresReadModel(row, selected, page.request)
         if err != nil {
             return QueryResult{}, Projection{}, err
         }
@@ -245,6 +257,7 @@ func (page postgresSearchPage) read(ctx context.Context) (QueryResult, Projectio
     return QueryResult{Data: values, Total: int(total), Skip: page.skip}, visible, nil
 }
 
+{{- if .SupportsLookup}}
 func postgresIDSearchShape(where model.WhereClause, options QueryOptions) error {
     if where.IdEq == nil {
         return postgresUnsupportedIDSearch()
@@ -276,7 +289,9 @@ func postgresLookupError(err error) error {
     }
 }
 
-func postgresLookupFields(projection Projection) []string {
+{{- end}}
+
+func postgresReadFields(projection Projection) []string {
     var fields []string
     {{- range .Fields}}
     {{- if ne .Name "id"}}
@@ -284,6 +299,11 @@ func postgresLookupFields(projection Projection) []string {
         fields = append(fields, {{quote .Name}})
     }
     {{- end}}
+    {{- end}}
+    {{- range .SearchArrays}}
+    if projection.{{.Accessor}} {
+        fields = append(fields, {{quote .Name}})
+    }
     {{- end}}
     {{- range .AuditFields}}
     if projection.{{.GoName}} {
@@ -293,7 +313,7 @@ func postgresLookupFields(projection Projection) []string {
     return fields
 }
 
-func postgresLookupModel(row record.FullRow, selected []string, request Projection) (Model, Projection, error) {
+func postgresReadModel(row record.FullRow, selected []string, request Projection) (Model, Projection, error) {
     value := Model{Model: model.Model{Id: row.Id}}
     var visible Projection
     visible.Id = request.Id
@@ -313,6 +333,25 @@ func postgresLookupModel(row record.FullRow, selected []string, request Projecti
         }
     }
     {{- end}}
+    {{- end}}
+    {{- range .SearchArrays}}
+    if slices.Contains(selected, {{quote .Name}}) {
+        visible.{{.Accessor}} = true
+        {{- if eq .GoType "int"}}
+        if row.{{.Accessor}} != nil {
+            value.{{.Accessor}} = make([]int, len(row.{{.Accessor}}))
+            for i, item := range row.{{.Accessor}} {
+                converted := int(item)
+                if int64(converted) != item {
+                    return Model{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search returned an integer array element outside the supported range")
+                }
+                value.{{.Accessor}}[i] = converted
+            }
+        }
+        {{- else}}
+        value.{{.Accessor}} = row.{{.Accessor}}
+        {{- end}}
+    }
     {{- end}}
     {{- range .AuditFields}}
     if slices.Contains(selected, {{quote .Name}}) {

@@ -48,7 +48,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
 			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_record/") || file.Path == "generated/nested_record_api/postgres_search_filter.go" ||
-			strings.HasPrefix(file.Path, "generated/array_record/") || file.Path == "generated/array_record_api/postgres_search_filter.go" ||
+			strings.HasPrefix(file.Path, "generated/array_record/") || strings.HasPrefix(file.Path, "generated/array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/envelope/") || strings.HasPrefix(file.Path, "generated/document/") ||
 			strings.HasPrefix(file.Path, "generated/document_link/") || strings.HasPrefix(file.Path, "generated/empty_details/") ||
 			strings.HasPrefix(file.Path, "generated/document_group/") || file.Path == "generated/document_group_api/postgres_search_filter.go" ||
@@ -58,9 +58,11 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
 			t.Errorf("unexpected pgx dependency in %s", file.Path)
 		}
-		if (file.Path == "generated/array_record_api/legacy_lookup.go" || file.Path == "generated/junction_owner_api/legacy_lookup.go") &&
-			bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search(")) {
-			t.Errorf("unexpected scalar Search client in %s", file.Path)
+		if file.Path == "generated/array_record_api/legacy_lookup.go" || file.Path == "generated/array_record_api/legacy_update.go" {
+			t.Errorf("unexpected ID or update path for native array model in %s", file.Path)
+		}
+		if strings.HasPrefix(file.Path, "generated/junction_owner_api/") && bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search(")) {
+			t.Errorf("unexpected Search client for relationship model in %s", file.Path)
 		}
 		modelFound = modelFound || file.Path == "generated/postgres_schema/model.go"
 	}
