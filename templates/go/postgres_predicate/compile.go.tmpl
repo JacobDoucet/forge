@@ -16,6 +16,7 @@ const maxParameters = 65535
 type Column struct {
     SQL, Type string
     JSONPath []string
+    JSONList bool
     Spec mutation.FieldSpec
 }
 
@@ -107,6 +108,12 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: PostgreSQL predicate requires a searchable field", mutation.ErrUnsupported)
     }
     kind := predicate.Kind()
+    if column.JSONList {
+        return jsonListPredicate(column.SQL, predicate)
+    }
+    if column.Spec.Array && kind == mutation.IsArray {
+        return "(" + column.SQL + " IS NOT NULL)", nil
+    }
     if column.Spec.Array && kind == mutation.LengthEq && predicate.Values()[0] == 0 {
         return "COALESCE(pg_catalog.cardinality(" + column.SQL + ") OPERATOR(pg_catalog.=) 0, FALSE)", nil
     }
@@ -191,6 +198,22 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "(NOT " + total + ")", nil
     }
     return total, nil
+}
+
+func jsonListPredicate(column string, predicate mutation.Predicate) (string, error) {
+    isArray := "pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'array'"
+    switch predicate.Kind() {
+    case mutation.IsArray:
+        return "COALESCE(" + isArray + ", FALSE)", nil
+    case mutation.IsMissing:
+        return "(" + column + " IS NULL)", nil
+    case mutation.LengthEq:
+        if predicate.Values()[0] == 0 {
+            // CASE keeps jsonb_array_length away from a malformed root value.
+            return "(CASE WHEN " + isArray + " THEN pg_catalog.jsonb_array_length(" + column + ") OPERATOR(pg_catalog.=) 0 ELSE FALSE END)", nil
+        }
+    }
+    return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB list predicate %q", mutation.ErrUnsupported, predicate.Kind())
 }
 
 func jsonbPathExpression(column, path string, depth int, presence bool) string {

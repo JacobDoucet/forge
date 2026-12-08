@@ -37,6 +37,19 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
         },
     },
     {{- end}}
+    {{- range .SearchDocumentLists }}
+    {{quote .Name}}: {
+        SQL: {{quote .SQL}},
+        JSONList: true,
+        Spec: mutation.FieldSpec{
+            Model: {{quote $.Model}},
+            Name: {{quote .Name}},
+            Path: {{quote .Name}},
+            Array: true,
+            Object: true,
+        },
+    },
+    {{- end}}
     {{- range .SearchDocuments }}
     {{quote .Name}}: {
         {{- if .Path}}
