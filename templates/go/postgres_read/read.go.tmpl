@@ -38,7 +38,7 @@ type Authority struct {
     store postgres_binding.Store
     target, filter string
     columns map[string]postgres_predicate.Column
-    auditColumns map[string]string
+    extraProjectionColumns map[string]string
     policy mutation.AccessPolicy
     identity mutation.Identity
     values []any
@@ -50,7 +50,7 @@ func Authorize(ctx context.Context, store postgres_binding.Store, storeName, tab
         return Authority{}, err
     }
     authority.target = store.Table(tableName)
-    authority.auditColumns = auditColumns
+    authority.extraProjectionColumns = auditColumns
     authority.filter, authority.values, err = postgres_predicate.Compile(columns, scope, 1)
     if err != nil {
         return Authority{}, err
@@ -162,7 +162,7 @@ func (authority Authority) Prepare(id string, selection []string, includeAudit b
     return Plan{store: authority.store, query: query, args: append([]any{id}, authority.values...), fields: visible}, nil
 }
 
-func (authority Authority) projection(selection []string, includeAudit bool) (inner, outer, visible []string, err error) {
+func (authority Authority) projection(selection []string, includeExtra bool) (inner, outer, visible []string, err error) {
     idColumn := authority.columns["id"]
     inner = []string{idColumn.SQL}
     outer = []string{"observation.in_recovery", "candidate." + idColumn.SQL}
@@ -172,8 +172,8 @@ func (authority Authority) projection(selection []string, includeAudit bool) (in
             continue
         }
         quoted := authority.columns[name].SQL
-        if quoted == "" && includeAudit {
-            quoted = authority.auditColumns[name]
+        if quoted == "" && includeExtra {
+            quoted = authority.extraProjectionColumns[name]
         }
         if quoted == "" {
             return nil, nil, nil, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
@@ -246,13 +246,13 @@ type SearchAuthority struct {
     searchColumns map[string]postgres_predicate.Column
 }
 
-func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
+func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, extraProjectionColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
     authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
     if err != nil {
         return SearchAuthority{}, err
     }
     authority.target = store.Table(tableName)
-    authority.auditColumns = auditColumns
+    authority.extraProjectionColumns = extraProjectionColumns
     return SearchAuthority{authority: authority, scope: scope, searchColumns: searchColumns}, nil
 }
 

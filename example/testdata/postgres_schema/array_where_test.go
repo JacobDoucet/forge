@@ -180,16 +180,93 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		t.Fatalf("array range must remain gated for mutation: %v", err)
 	}
 
-	for _, tc := range []struct {
-		selection []string
-		sort      []postgres_read.SortTerm
-	}{
-		{selection: []string{"texts"}},
-		{sort: []postgres_read.SortTerm{{Field: "texts"}}},
-	} {
-		rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, tc.selection, tc.sort, postgres_read.PageBounds{Limit: 2})
-		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
-			t.Fatalf("array predicate metadata widened projection or sort: %+v, %v, %d, %v", rows, fields, total, err)
-		}
+	sort := []postgres_read.SortTerm{{Field: "texts"}}
+	rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, nil, sort, postgres_read.PageBounds{Limit: 2})
+	if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("array predicate metadata widened sort: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+}
+
+type arrayProjectionTrace struct {
+	statement string
+}
+
+func (trace *arrayProjectionTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	trace.statement = data.SQL
+	return ctx
+}
+
+func (*arrayProjectionTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestGeneratedNativeArrayProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &arrayProjectionTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "array_projection", trace)[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const first = "000000000000000000000001"
+	const second = "000000000000000000000002"
+	const third = "000000000000000000000003"
+	const bigCounter = int64(1<<63 - 1)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,bits,texts,counters,ranks,sizes)
+        VALUES ($1,'{}',NULL,NULL,NULL,NULL),
+               ($2,'{false}','{}','{}','{0}','{}'),
+               ($3,'{true,false}','{"same","same",""}',$4,'{7,0,7}','{-3,0,9}')`, first, second, third, []int64{bigCounter, 0, bigCounter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	demand := []string{"texts", "bits", "counters", "ranks", "sizes", "texts"}
+	bounds := postgres_read.PageBounds{Limit: 3}
+	rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, demand, nil, bounds)
+	if err != nil || total != 3 || len(rows) != 3 ||
+		!slices.Equal(fields, []string{"texts", "bits", "counters", "sizes"}) ||
+		strings.Contains(trace.statement, `"ranks"`) || !strings.Contains(trace.statement, `candidate."sizes"`) {
+		t.Fatalf("incorrect array projection: %+v, %v, %d, %v; SQL %q", rows, fields, total, err, trace.statement)
+	}
+	if rows[0].Id != first || rows[0].Texts != nil || rows[0].Bits == nil || len(rows[0].Bits) != 0 || rows[0].Counters != nil || rows[0].Sizes != nil ||
+		rows[1].Id != second || rows[1].Texts == nil || len(rows[1].Texts) != 0 || rows[1].Counters == nil || len(rows[1].Counters) != 0 || rows[1].Sizes == nil || len(rows[1].Sizes) != 0 ||
+		rows[2].Id != third || rows[2].Ranks != nil || !slices.Equal(rows[2].Texts, []string{"same", "same", ""}) ||
+		!slices.Equal(rows[2].Bits, []bool{true, false}) || !slices.Equal(rows[2].Counters, []int64{bigCounter, 0, bigCounter}) ||
+		!slices.Equal(rows[2].Sizes, []int64{-3, 0, 9}) {
+		t.Fatalf("array projection lost presence, element values or ordering: %+v", rows)
+	}
+
+	predicate, err := postgresSearchPredicate(array_record.WhereClause{SizesEq: arrayFilterValue(9)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, fields, total, err = record.ReadSearchPage(ctx, store, permissions.NewSuperActor(), predicate, []string{"ranks"}, nil, bounds)
+	if err != nil || total != 1 || len(rows) != 1 || rows[0].Id != third || rows[0].Sizes != nil ||
+		!slices.Equal(fields, []string{"ranks"}) || !slices.Equal(rows[0].Ranks, []int32{7, 0, 7}) {
+		t.Fatalf("privileged array selection with predicate returned %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	if _, _, err := record.ReadScalarByID(ctx, store, actor, first, []string{"texts"}); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("scalar ID lookup accepted an array projection: %v", err)
+	}
+}
+
+func TestGeneratedNativeArrayProjectionRejectsMalformedRows(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// An isolated view exercises the decoder for values that normal DDL rejects.
+	store := postgres_search_fixture.EmptyStores(t, ctx, "malformed_array")[record.StoreName]
+	_, err := store.Executor().Exec(ctx, "CREATE VIEW "+store.Table(record.TableName)+` AS
+        SELECT '000000000000000000000001'::pg_catalog.text AS id, ARRAY['ok']::pg_catalog.text[] AS texts,
+               ARRAY[1]::pg_catalog.int4[] AS ranks
+        UNION ALL
+        SELECT '000000000000000000000002', ARRAY[NULL]::pg_catalog.text[], ARRAY[NULL]::pg_catalog.int4[]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &postgres_search_fixture.Worker{}
+	bounds := postgres_read.PageBounds{Limit: 2}
+	rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, []string{"ranks"}, nil, bounds)
+	if err != nil || total != 2 || len(fields) != 0 || len(rows) != 2 || rows[1].Ranks != nil {
+		t.Fatalf("unreadable malformed field affected an ID-only page: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	rows, fields, total, err = record.ReadSearchPage(ctx, store, actor, nil, []string{"texts"}, nil, bounds)
+	if err == nil || !strings.Contains(err.Error(), "NULL PostgreSQL array element at index 0") || rows != nil || fields != nil || total != 0 {
+		t.Fatalf("malformed second row exposed partial results: %+v, %v, %d, %v", rows, fields, total, err)
 	}
 }

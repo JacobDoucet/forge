@@ -4,6 +4,10 @@ package {{.Package}}
 import (
     "context"
     "errors"
+    {{- if .SearchArrays }}
+    "fmt"
+    {{quote (print .PkgRoot "internal/postgres_array")}}
+    {{- end}}
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
     {{quote (print .PkgRoot "internal/postgres_predicate")}}
@@ -21,6 +25,17 @@ var readAuditColumns = map[string]string{
     {{quote .Name}}: {{quote .SQL}},
     {{- end}}
 }
+
+{{- if .SearchArrays }}
+var readPageColumns = map[string]string{
+    {{- range .AuditFields}}
+    {{quote .Name}}: {{quote .SQL}},
+    {{- end}}
+    {{- range .SearchArrays}}
+    {{quote .Name}}: {{quote .SQL}},
+    {{- end}}
+}
+{{- end }}
 
 var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[string]postgres_predicate.Column{
     {{- range .SearchArrays }}
@@ -131,7 +146,7 @@ type PreparedSearch struct {
 }
 
 func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (SearchAuthority, error) {
-    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, readAuditColumns, postgresAccessPolicy, actor)
+    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if .SearchArrays}}readPageColumns{{else}}readAuditColumns{{end}}, postgresAccessPolicy, actor)
     return SearchAuthority{scope: scope}, err
 }
 
@@ -177,6 +192,9 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     selected := make(map[string]bool, len(fields))
     destinations := make([]any, 0, len(fields))
     var row Row
+    {{- range .SearchArrays}}
+    var array{{.Accessor}} postgres_array.Value[{{.ArrayStorageType}}]
+    {{- end}}
     var traces postgres_trace.Decoder
     for _, field := range fields {
         selected[field] = true
@@ -186,6 +204,10 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         case {{quote .Name}}:
             destinations = append(destinations, &row.{{.Accessor}})
         {{- end}}
+        {{- end}}
+        {{- range .SearchArrays}}
+        case {{quote .Name}}:
+            destinations = append(destinations, &array{{.Accessor}})
         {{- end}}
         default:
             destination := traces.Destination(field)
@@ -200,6 +222,14 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         return FullRow{}, err
     }
     row.Id = id
+    {{- range .SearchArrays}}
+    if selected[{{quote .Name}}] {
+        row.{{.Accessor}}, err = array{{.Accessor}}.Values()
+        if err != nil {
+            return FullRow{}, fmt.Errorf("field %q: %w", {{quote .Name}}, err)
+        }
+    }
+    {{- end}}
     row, err = normalizeSelected(row, selected)
     if err != nil {
         return FullRow{}, err
