@@ -123,6 +123,7 @@ const { data: products } = useProductQueries().useSearchProducts({});
 | [Advanced Features](docs/advanced-features.md)      | Object references, parent-child relationships, custom ABAC |
 | [Examples](docs/examples.md)                        | Complete real-world examples                          |
 | [Development Guide](docs/development.md)            | Extending Forge with new types and templates          |
+| [Autonomous Development](docs/autonomous-development.md) | Local setup, persistence test fixtures and agent workflow |
 | [Architecture](docs/architecture.md)                | How Forge works internally and troubleshooting        |
 
 ## Example
