@@ -316,6 +316,11 @@ func postgresReadFields(projection Projection) []string {
         fields = append(fields, {{quote .Name}})
     }
     {{- end}}
+    {{- range .PageMembers}}
+    if projection.{{.Root}} && projection.{{.Root}}Fields.{{.Accessor}} {
+        fields = append(fields, {{quote .Name}})
+    }
+    {{- end}}
     {{- range .AuditFields}}
     if projection.{{.GoName}} {
         fields = append(fields, {{quote .Name}})
@@ -384,6 +389,26 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
         {{- else}}
         value.{{.Accessor}} = postgresReadMap(row.{{.Accessor}})
         {{- end}}
+    }
+    {{- end}}
+    {{- range .PageMembers}}
+    if slices.Contains(selected, {{quote .Name}}) {
+        visible.{{.Root}} = true
+        visible.{{.Root}}Fields.{{.Accessor}} = true
+        if row.{{.Root}} != nil {
+            member, _ := row.{{.Root}}.{{.Accessor}}.Value()
+            if member != nil {
+                {{- if .PublicInt}}
+                converted := int(*member)
+                if int64(converted) != *member {
+                    return Model{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search returned an integer document member outside the supported range")
+                }
+                value.{{.Root}}.{{.Accessor}} = converted
+                {{- else}}
+                value.{{.Root}}.{{.Accessor}} = *member
+                {{- end}}
+            }
+        }
     }
     {{- end}}
     {{- range .AuditFields}}

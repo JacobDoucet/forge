@@ -179,7 +179,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 					documentImports["time"] = true
 				}
 				predicatePlan.PageMembers = append(predicatePlan.PageMembers, postgresPageMember{
-					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[len(field.Path)-1]), Required: field.Required,
+					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[len(field.Path)-1]), Required: field.Required, PublicInt: field.PublicInt,
 					StorageType: field.StorageType, Normalize: field.Normalize, Parents: field.Parents, Depth: len(field.Parents),
 				})
 			}
@@ -237,10 +237,8 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			)
 		}
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
-		hasEmbedded := slices.ContainsFunc(record.Fields, func(field postgresRecordField) bool {
-			return field.DocumentPackage != ""
-		})
-		supportsSearch := record.SupportsInsert && !hasEmbedded && len(model.ListRefFields()) == 0
+		supportsSearch := record.SupportsInsert && len(model.ListRefFields()) == 0 &&
+			supportsPostgresSearchDocuments(record, predicatePlan.PageMembers, embedded)
 		if supportsLookup || supportsSearch {
 			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
 				postgresPredicatePlan
@@ -425,6 +423,31 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 	record.Columns = strings.Join(columns, ", ")
 	record.Imports = slices.Sorted(maps.Keys(imports))
 	return record, nil
+}
+
+// A generated Search adapter can map every direct scalar member of an
+// embedded object to its existing public projection and Go model.
+func supportsPostgresSearchDocuments(record postgresRecordPlan, members []postgresPageMember, embedded map[string]postgresDocumentPlan) bool {
+	fieldCounts := make(map[string]int, len(embedded))
+	for _, document := range embedded {
+		fieldCounts[document.Package] = len(document.Fields)
+	}
+	directMembers := make(map[string]int)
+	for _, member := range members {
+		if member.Depth == 0 {
+			directMembers[member.Root]++
+		}
+	}
+	for _, field := range record.Fields {
+		if field.DocumentPackage == "" {
+			continue
+		}
+		if field.Map || field.DocumentList || fieldCounts[field.DocumentPackage] == 0 ||
+			fieldCounts[field.DocumentPackage] != directMembers[field.GoName] {
+			return false
+		}
+	}
+	return true
 }
 
 type postgresAuditField struct {

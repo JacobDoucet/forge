@@ -628,3 +628,40 @@ func TestLegacyMongoScalarMapSearchProjection(t *testing.T) {
 		t.Fatalf("unexpected scalar map shape: %+v", byID)
 	}
 }
+
+func TestLegacyMongoDirectDocumentSearchProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const explicitNull = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, explicitNull), "reservation": bson.M{"attemptId": nil}},
+		bson.M{"_id": searchObjectID(t, present), "reservation": bson.M{"attemptId": "attempt", "detail": bson.M{"text": "unselected"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := task_api.NewMongoBackedClient(db)
+	projection := task_api.NewProjection(false)
+	projection.Id, projection.Reservation, projection.ReservationFields.AttemptId = true, true, true
+	result, visible, err := client.Search(ctx, permissions.NewSuperActor(), task.WhereClause{}, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 3 || len(result.Data) != 3 || !visible.Reservation ||
+		!visible.ReservationFields.AttemptId || visible.ReservationFields.Detail {
+		t.Fatalf("document Search returned %+v, %+v, %v", result, visible, err)
+	}
+	byID := make(map[string]string, len(result.Data))
+	for _, row := range result.Data {
+		byID[row.Id] = row.Reservation.AttemptId
+		if row.Reservation.Detail.Text != "" {
+			t.Fatalf("unselected nested member appeared in result: %+v", row.Reservation)
+		}
+	}
+	if value, ok := byID[absent]; !ok || value != "" {
+		t.Fatalf("absent document has wrong public value: %+v", byID)
+	}
+	if value, ok := byID[explicitNull]; !ok || value != "" || byID[present] != "attempt" {
+		t.Fatalf("projected document values changed: %+v", byID)
+	}
+}
