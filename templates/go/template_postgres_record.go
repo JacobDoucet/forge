@@ -215,10 +215,23 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_lookup.go", Data: lookup})
 		}
+		supportsUpdate := supportsLookup && slices.ContainsFunc(predicatePlan.Fields, func(field postgresPredicateField) bool {
+			return field.Writable
+		})
+		if supportsUpdate {
+			update, err := renderPostgresTemplate("postgres_legacy_update", postgresLegacyUpdateTemplate, struct {
+				postgresPredicatePlan
+				Resource string
+			}{postgresPredicatePlan: predicatePlan, Resource: utils.LCC(table.Model)})
+			if err != nil {
+				return nil, fmt.Errorf("model %q update client: %w", table.Model, err)
+			}
+			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
+		}
 		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
-			Package, PkgRoot               string
-			SupportsCreate, SupportsLookup bool
-		}{Package: record.Package, PkgRoot: params.PkgRoot, SupportsCreate: create != nil, SupportsLookup: supportsLookup})
+			Package, PkgRoot                               string
+			SupportsCreate, SupportsLookup, SupportsUpdate bool
+		}{Package: record.Package, PkgRoot: params.PkgRoot, SupportsCreate: create != nil, SupportsLookup: supportsLookup, SupportsUpdate: supportsUpdate})
 		if err != nil {
 			return nil, fmt.Errorf("model %q mutation client: %w", table.Model, err)
 		}

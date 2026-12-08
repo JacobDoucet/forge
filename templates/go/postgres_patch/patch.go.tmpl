@@ -69,15 +69,20 @@ func executePatch(ctx context.Context, store postgres_binding.Store, name string
             return false, nil
         }
 
-        update := "UPDATE "+name+" SET "+patch.assignments+" WHERE "+patch.where+" RETURNING "+patch.confirmed+" AS confirmed"
-        verify := "WITH updated_row AS ("+update+") SELECT pg_catalog.count(*), COALESCE(pg_catalog.bool_and(confirmed), FALSE) FROM updated_row"
-        var affected int64
-        var confirmed bool
-        if err := tx.QueryRow(ctx, verify, patch.writeArgs...).Scan(&affected, &confirmed); err != nil {
+        tag, err := tx.Exec(ctx, "UPDATE "+name+" SET "+patch.assignments+" WHERE "+patch.where, patch.writeArgs...)
+        if err != nil {
             return false, fmt.Errorf("execute PostgreSQL partial update: %w", err)
         }
-        if affected != 1 {
+        if affected := tag.RowsAffected(); affected != 1 {
             return false, fmt.Errorf("%w: expected 1 row, got %d", ErrUpdateCount, affected)
+        }
+        if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+            return false, fmt.Errorf("check PostgreSQL update constraints: %w", err)
+        }
+        var confirmed bool
+        verify := "SELECT EXISTS (SELECT FROM "+name+" WHERE "+patch.confirmed+")"
+        if err := tx.QueryRow(ctx, verify, patch.confirmArgs...).Scan(&confirmed); err != nil {
+            return false, fmt.Errorf("verify PostgreSQL partial update: %w", err)
         }
         if !confirmed {
             return false, ErrUpdateState
@@ -96,7 +101,7 @@ func executePatch(ctx context.Context, store postgres_binding.Store, name string
 
 type preparedPatch struct {
     where, changed, assignments, confirmed string
-    lockArgs, writeArgs []any
+    lockArgs, writeArgs, confirmArgs []any
 }
 
 func prepare(table Table, request mutation.Request, scope mutation.Predicate, trace actor_trace.Model) (preparedPatch, error) {
@@ -143,6 +148,7 @@ func prepare(table Table, request mutation.Request, scope mutation.Predicate, tr
     scopeGuard := idGuard + " AND " + scoped
     where := scopeGuard
     args = append(args, scopeArgs...)
+    scopeArgCount := len(args)
     if request.Where != nil {
         conditional, guardArgs, err := postgres_predicate.Compile(table.Columns, *request.Where, len(args))
         if err != nil {
@@ -159,12 +165,14 @@ func prepare(table Table, request mutation.Request, scope mutation.Predicate, tr
     if err != nil {
         return preparedPatch{}, fmt.Errorf("%w: encode PostgreSQL patch trace: %v", mutation.ErrInvalid, err)
     }
-    traceParameter := placeholder(len(args)+1, "pg_catalog.jsonb")
-    assignments = append(assignments, table.Updated+" = "+traceParameter)
-    auditConfirmed := table.Updated + " OPERATOR(pg_catalog.=) " + traceParameter
+    traceArgument := postgres_value.JSONBArgument(encodedTrace)
+    writeTrace := placeholder(len(args)+1, "pg_catalog.jsonb")
+    confirmTrace := placeholder(scopeArgCount+1, "pg_catalog.jsonb")
+    assignments = append(assignments, table.Updated+" = "+writeTrace)
+    auditConfirmed := table.Updated + " OPERATOR(pg_catalog.=) " + confirmTrace
     if actorColumn := table.UpdatedBy[trace.ActorType]; actorColumn != "" {
-        assignments = append(assignments, actorColumn+" = "+traceParameter)
-        auditConfirmed += " AND " + actorColumn + " OPERATOR(pg_catalog.=) " + traceParameter
+        assignments = append(assignments, actorColumn+" = "+writeTrace)
+        auditConfirmed += " AND " + actorColumn + " OPERATOR(pg_catalog.=) " + confirmTrace
     }
 
     changed := strings.Join(changes, " OR ")
@@ -174,7 +182,10 @@ func prepare(table Table, request mutation.Request, scope mutation.Predicate, tr
         assignments: strings.Join(assignments, ", "),
         confirmed: scopeGuard + " AND NOT (" + changed + ") AND " + auditConfirmed,
         lockArgs: args,
-        writeArgs: append(args, postgres_value.JSONBArgument(encodedTrace)),
+        writeArgs: append(args, traceArgument),
+        // The user condition guards the original row. It may be changed by
+        // the assignment, so the final verification binds only its scope.
+        confirmArgs: append(args[:scopeArgCount:scopeArgCount], traceArgument),
     }, nil
 }
 

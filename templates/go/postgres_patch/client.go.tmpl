@@ -48,6 +48,9 @@ type postgresMutationClient struct {
     {{- if .SupportsLookup }}
     lookupHooks []Hooks
     {{- end }}
+    {{- if .SupportsUpdate }}
+    updateHooks []Hooks
+    {{- end }}
 }
 
 var _ MutationClient = (*postgresMutationClient)(nil)
@@ -62,6 +65,9 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     {{- if .SupportsLookup }}
     lookupHooks := make([]Hooks, 0, len(hooks))
     {{- end }}
+    {{- if .SupportsUpdate }}
+    updateHooks := make([]Hooks, 0, len(hooks))
+    {{- end }}
     for _, hook := range hooks {
         if (hook.OnBeforeUpdate != nil || hook.OnUpdate != nil) && !config.AcknowledgeLegacyUpdateHooks {
             return nil, fmt.Errorf("%w: migrate legacy update hooks before enabling mutation", mutation.ErrUnsupported)
@@ -75,6 +81,11 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
                 OnBeforeSelectById: hook.OnBeforeSelectById, OnSelectById: hook.OnSelectById,
                 OnBeforeSearch: hook.OnBeforeSearch, OnSearch: hook.OnSearch,
             })
+        }
+        {{- end }}
+        {{- if .SupportsUpdate }}
+        if hook.OnBeforeUpdate != nil || hook.OnUpdate != nil {
+            updateHooks = append(updateHooks, Hooks{OnBeforeUpdate: hook.OnBeforeUpdate, OnUpdate: hook.OnUpdate})
         }
         {{- end }}
     }
@@ -92,6 +103,9 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
         Client: base, store: store, mutationHooks: config, deleteHooks: deleteHooks,
         {{- if .SupportsLookup }}
         lookupHooks: lookupHooks,
+        {{- end }}
+        {{- if .SupportsUpdate }}
+        updateHooks: updateHooks,
         {{- end }}
     }, nil
 }

@@ -12,6 +12,9 @@ var postgresPatchFieldsTemplate string
 //go:embed postgres_patch/model_fields.go.tmpl
 var postgresMutationFieldsTemplate string
 
+//go:embed postgres_patch/legacy_update.go.tmpl
+var postgresLegacyUpdateTemplate string
+
 //go:embed postgres_patch/client.go.tmpl
 var postgresMutationClientTemplate string
 
