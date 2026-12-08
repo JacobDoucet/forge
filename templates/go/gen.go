@@ -51,6 +51,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		})
 	}
 
+	hasMongo := false
 	for _, o := range params.Registry.ListObjects() {
 		objCtx := templates.GoTemplateContext{
 			Name:    o.Name,
@@ -74,6 +75,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			}
 		}
 		if o.HasCollectionType(types.CollectionTypeMongo) {
+			hasMongo = true
 			fields, fieldErr := genMutationFields(o, params.Registry)
 			if fieldErr != nil {
 				err = errors.Join(err, fmt.Errorf("mutation fields for %s: %w", o.Name, fieldErr))
@@ -147,7 +149,13 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("event/interface.go", NewEventInterfaceGoGenerator, templates.GoTemplateContext{})
 
-	for _, name := range []string{"contract", "result", "access", "projected"} {
+	coreSources := []string{"contract", "result", "access"}
+	var mongoCompilerSources []string
+	if hasMongo {
+		coreSources = append(coreSources, "projected")
+		mongoCompilerSources = []string{"compiler", "execute", "authorize", "lookup"}
+	}
+	for _, name := range coreSources {
 		source, readErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if readErr != nil { err = errors.Join(err, readErr); continue }
 		formatted, formatErr := format.Source(source)
@@ -155,7 +163,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/core/" + name + ".go", Data: formatted})
 	}
 
-	for _, name := range []string{"compiler", "execute", "authorize", "lookup"} {
+	for _, name := range mongoCompilerSources {
 		source, sourceErr := mutationSources.ReadFile("mutation/" + name + ".go.tmpl")
 		if sourceErr == nil {
 			source, sourceErr = format.Source([]byte(strings.ReplaceAll(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/mutation\"", "FORGE_PKG_ROOT/mutation/core\""), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
