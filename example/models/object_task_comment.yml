@@ -11,6 +11,11 @@ objects:
         type: timestamp
       - name: reviewed
         type: bool
+      - name: privateReviewed
+        type: bool
+        permissions:
+          read:
+            - rbac: Admin
       - name: sequence
         type: int64
       - name: privateSequence

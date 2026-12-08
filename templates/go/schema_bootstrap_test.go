@@ -353,6 +353,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "privateCount", Type: "int64", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "size", Type: "int"},
 		{Name: "active", Type: "bool"},
+		{Name: "privateActive", Type: "bool", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "emptyText", Type: "string"},
 		{Name: "nullableText", Type: "string"},
 		{Name: "privateText", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
