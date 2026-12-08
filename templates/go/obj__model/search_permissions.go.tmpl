@@ -1,0 +1,84 @@
+{{ $object := .Object }}
+
+{{- if HasCollection $object }}
+// ProjectSearchReadPermissions intersects an authorized Search projection at each embedded level.
+func ProjectSearchReadPermissions(p Projection, roleMap map[enum_role.Value]bool) Projection {
+    return projectSearchFields(projectDirectReadPermissions(p, roleMap), roleMap, false)
+}
+
+{{- end }}
+
+// IsFullSearchProjection reports whether a whole embedded value is readable.
+func (p Projection) IsFullSearchProjection() bool {
+    return p == NewProjection(true)
+}
+
+// ProjectEmbeddedSearchReadPermissions applies the embedded model's unconditional grants.
+func ProjectEmbeddedSearchReadPermissions(p Projection, roleMap map[enum_role.Value]bool) (Projection, bool) {
+    {{- if $object.Permissions.Read }}
+    if !({{ UnconditionalSearchRead $object.Permissions.Read }}) {
+        return Projection{}, false
+    }
+    {{- end }}
+    return projectSearchFields(p, roleMap, true), true
+}
+
+func projectSearchFields(p Projection, roleMap map[enum_role.Value]bool, embedded bool) Projection {
+    {{- range ListFields .Object }}{{ $field := . }}{{ $name := .Name | UCC }}
+    {{- $nested := IsFieldEmbeddedObject $field }}
+    {{- if $field.Permissions.Read }}
+    if {{if not $nested}}embedded && {{end}}!({{ UnconditionalSearchRead $field.Permissions.Read }}) {
+        p.{{ $name }} = false
+    }
+    {{- end }}
+    {{- if $nested }}{{ $child := GetRefFieldObj $field }}
+    if p.{{ $name }} {
+        p.{{ $name }}Fields, p.{{ $name }} = {{ GetModelPackageName $child }}.ProjectEmbeddedSearchReadPermissions(p.{{ $name }}Fields, roleMap)
+    } else {
+        p.{{ $name }}Fields = {{ GetModelPackageName $child }}.Projection{}
+    }
+    {{- end }}
+    {{- end }}
+    return p
+}
+
+{{- if HasCollection $object }}
+// CanReadSearchFields checks caller predicates and nested sort paths before storage access.
+func CanReadSearchFields(query WhereClause, sort SortParams, roleMap map[enum_role.Value]bool) bool {
+    visible := ProjectSearchReadPermissions(NewProjection(true), roleMap)
+    if !canReadSearchWhere(query, visible, false) {
+        return false
+    }
+    {{- range NestedSearchSortReads $object }}
+    if sort.{{ .Property }} != 0 && !({{ .Allowed }}) {
+        return false
+    }
+    {{- end }}
+    return true
+}
+
+{{- end }}
+
+func CanReadEmbeddedSearchWhere(query WhereClause, visible Projection) bool {
+    return canReadSearchWhere(query, visible, true)
+}
+
+func canReadSearchWhere(query WhereClause, visible Projection, embedded bool) bool {
+    {{- range ListFields .Object }}{{ $field := . }}{{ $name := .Name | UCC }}
+    {{- $nested := IsFieldEmbeddedObject $field }}
+    {{- if $nested }}{{ $child := GetRefFieldObj $field }}
+    if query.{{ $name }} != nil && (!visible.{{ $name }} ||
+        !{{ GetModelPackageName $child }}.CanReadEmbeddedSearchWhere(*query.{{ $name }}, visible.{{ $name }}Fields)) {
+        return false
+    }
+    {{- end }}
+    {{- if or $nested (gt (len $field.Permissions.Read) 0) }}
+    {{- with SearchWhereReadOptions $field }}
+    if {{if not $nested}}embedded && {{end}}!visible.{{ $name }} && ({{ . }}) {
+        return false
+    }
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    return true
+}

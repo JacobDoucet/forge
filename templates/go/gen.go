@@ -99,6 +99,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		genFile(templates.GetGoPackageDirname(o)+"/projection.go", NewObjModelProjectionGoGenerator, objCtx)
 		// Mongo codecs also cover embedded and custom objects used by Mongo models.
 		if hasMongo {
+			genFile(templates.GetGoPackageDirname(o)+"/search_permissions.go", NewObjModelSearchPermissionsGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"/projection_mongo.go", NewObjModelMongoProjectionGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"/mongo.go", NewObjModelMongoGoGenerator, objCtx)
 		}

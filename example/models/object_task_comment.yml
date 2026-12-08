@@ -17,6 +17,11 @@ objects:
         type: int32
       - name: reviewPriority
         type: TaskPriority
+      - name: privateText
+        type: string
+        permissions:
+          read:
+            - rbac: Admin
 
   - name: TaskReservation
     fields:
@@ -25,6 +30,11 @@ objects:
         required: true
       - name: detail
         type: TaskComment
+      - name: privateDetail
+        type: TaskComment
+        permissions:
+          read:
+            - rbac: Admin
       - name: labels
         type: List<string>
       - name: comments
@@ -39,3 +49,17 @@ objects:
         type: List<timestamp>
       - name: priorities
         type: List<TaskPriority>
+
+  - name: TaskSearchRestricted
+    fields:
+      - name: tenantId
+        type: string
+      - name: conditionalText
+        type: string
+        permissions:
+          read:
+            - rbac: Admin
+              abac: [TenantId]
+    abac:
+      - name: TenantId
+        field: tenantId
