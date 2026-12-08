@@ -26,6 +26,7 @@ type postgresDocumentPlan struct {
 	Package, Directory, DocumentImport string
 	Imports                            []string
 	Fields                             []postgresRecordField
+	HasMaps                            bool
 }
 
 func planPostgresDocument(params GenParams, shape string, documents map[string]postgresDocumentPlan) (postgresDocumentPlan, error) {
@@ -64,8 +65,14 @@ func planEmbeddedObject(params GenParams, shape string, documents, pending map[s
 	imports := make(map[string]bool)
 	for _, member := range obj.Fields {
 		field := postgresRecordField{Name: member.Name, GoName: utils.UCC(member.Name), Required: member.Required}
-		if !field.setScalarValue(params.Registry, member.Type) {
-			child, err := planEmbeddedObject(params, member.Type, documents, pending)
+		memberShape := member.Type
+		if value, isMap := member.ParseKeyVal(); isMap {
+			memberShape, field.Map = value, true
+		} else if element, isList := member.ParseList(); isList {
+			memberShape, field.DocumentList = element, true
+		}
+		if !field.setScalarValue(params.Registry, memberShape) {
+			child, err := planEmbeddedObject(params, memberShape, documents, pending)
 			if err != nil {
 				return postgresDocumentPlan{}, fmt.Errorf("embedded model %q field %q: %w", shape, member.Name, err)
 			}
@@ -87,6 +94,10 @@ func planEmbeddedObject(params GenParams, shape string, documents, pending map[s
 		}
 		if field.Codec != "" || field.EnumPackage != "" {
 			imports[params.PkgRoot+"persistence/postgres_value"] = true
+		}
+		if field.Map {
+			plan.HasMaps = true
+			imports[params.PkgRoot+"internal/postgres_json_map"] = true
 		}
 		plan.Fields = append(plan.Fields, field)
 	}

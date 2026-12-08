@@ -45,7 +45,11 @@ func Parse(data []byte) (Object, error) {
 }
 
 func Put[T any](fields Object, name string, field Field[T], required bool, normalize func(*T) (*T, error)) error {
-    return PutWith(fields, name, field, required, func(value *T) ([]byte, error) {
+    return PutWith(fields, name, field, required, ScalarEncoder(normalize))
+}
+
+func ScalarEncoder[T any](normalize func(*T) (*T, error)) func(*T) ([]byte, error) {
+    return func(value *T) ([]byte, error) {
         if normalize != nil {
             var err error
             value, err = normalize(value)
@@ -54,7 +58,7 @@ func Put[T any](fields Object, name string, field Field[T], required bool, norma
             }
         }
         return json.Marshal(value)
-    })
+    }
 }
 
 // PutWith applies the member codec only to a present, non-null value.
@@ -73,7 +77,7 @@ func PutWith[T any](fields Object, name string, field Field[T], required bool, e
     if err != nil {
         return fmt.Errorf("field %q: %w", name, err)
     }
-    if data == nil || bytes.Equal(data, []byte("null")) {
+    if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
         return fmt.Errorf("field %q did not encode a present value", name)
     }
     fields[name] = data
@@ -81,7 +85,11 @@ func PutWith[T any](fields Object, name string, field Field[T], required bool, e
 }
 
 func Take[T any](fields Object, name string, required bool, normalize func(*T) (*T, error)) (Field[T], error) {
-    return TakeWith(fields, name, required, func(data []byte) (*T, error) {
+    return TakeWith(fields, name, required, ScalarDecoder(normalize))
+}
+
+func ScalarDecoder[T any](normalize func(*T) (*T, error)) func([]byte) (*T, error) {
+    return func(data []byte) (*T, error) {
         value := new(T)
         if err := json.Unmarshal(data, value); err != nil {
             return nil, err
@@ -90,7 +98,7 @@ func Take[T any](fields Object, name string, required bool, normalize func(*T) (
             return normalize(value)
         }
         return value, nil
-    })
+    }
 }
 
 // TakeWith validates a field and consumes its key. Any remaining keys in the
@@ -122,6 +130,23 @@ func RejectUnknown(fields Object) error {
     return nil
 }
 
+func PutCollection[C, T any](fields Object, name string, field Field[C], required bool,
+    encode func(C, func(*T) ([]byte, error)) ([]byte, error), encodeElement func(*T) ([]byte, error),
+) error {
+    return PutWith(fields, name, field, required, func(value *C) ([]byte, error) {
+        return encode(*value, encodeElement)
+    })
+}
+
+func TakeCollection[C, T any](fields Object, name string, required bool,
+    decode func([]byte, func([]byte) (*T, error)) (C, error), decodeElement func([]byte) (*T, error),
+) (Field[C], error) {
+    return TakeWith(fields, name, required, func(data []byte) (*C, error) {
+        value, err := decode(data, decodeElement)
+        return &value, err
+    })
+}
+
 func EncodeList[T any](values []T, encode func(*T) ([]byte, error)) ([]byte, error) {
     if values == nil {
         return nil, nil
@@ -132,8 +157,8 @@ func EncodeList[T any](values []T, encode func(*T) ([]byte, error)) ([]byte, err
         if err != nil {
             return nil, fmt.Errorf("encode JSONB list element %d: %w", index, err)
         }
-        if data == nil {
-            return nil, fmt.Errorf("JSONB list element %d requires an object", index)
+        if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+            return nil, fmt.Errorf("JSONB list element %d requires a present value", index)
         }
         documents[index] = data
     }
@@ -156,12 +181,15 @@ func DecodeList[T any](data []byte, decode func([]byte) (*T, error)) ([]T, error
     }
     values := make([]T, len(documents))
     for index, document := range documents {
+        if bytes.Equal(document, []byte("null")) {
+            return nil, fmt.Errorf("decode JSONB list element %d: expected a present value", index)
+        }
         value, err := decode(document)
         if err != nil {
             return nil, fmt.Errorf("decode JSONB list element %d: %w", index, err)
         }
         if value == nil {
-            return nil, fmt.Errorf("JSONB list element %d requires an object", index)
+            return nil, fmt.Errorf("JSONB list element %d requires a present value", index)
         }
         values[index] = *value
     }

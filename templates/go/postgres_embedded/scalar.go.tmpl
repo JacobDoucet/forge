@@ -12,7 +12,7 @@ import (
 
 type Record struct {
     {{- range .Fields }}
-    {{ .GoName }} postgres_document.Field[{{ .Type }}]
+    {{ .GoName }} postgres_document.Field[{{ if .Map }}map[string]*{{ else if .DocumentList }}[]{{ end }}{{ .Type }}]
     {{- end }}
 }
 
@@ -22,7 +22,11 @@ func Encode(record *Record) ([]byte, error) {
     }
     fields := make(postgres_document.Object)
     {{- range .Fields }}
-    {{- if .DocumentPackage }}
+    {{- if or .Map .DocumentList }}
+    if err := postgres_document.PutCollection(fields, {{ quote .Name }}, record.{{ .GoName }}, {{ .Required }},
+        {{ if .Map }}postgres_json_map.EncodeValues{{ else }}postgres_document.EncodeList{{ end }}[{{ .Type }}], {{ template "encodeElement" . }},
+    ); err != nil {
+    {{- else if .DocumentPackage }}
     if err := postgres_document.PutWith(fields, {{ quote .Name }}, record.{{ .GoName }}, {{ .Required }}, {{ .DocumentPackage }}.Encode); err != nil {
     {{- else }}
     if err := postgres_document.Put(fields, {{ quote .Name }}, record.{{ .GoName }}, {{ .Required }}, {{ template "normalizer" . }}); err != nil {
@@ -40,7 +44,11 @@ func Decode(data []byte) (*Record, error) {
     }
     var record Record
     {{- range .Fields }}
-    {{- if .DocumentPackage }}
+    {{- if or .Map .DocumentList }}
+    record.{{ .GoName }}, err = postgres_document.TakeCollection(fields, {{ quote .Name }}, {{ .Required }},
+        {{ if .Map }}postgres_json_map.DecodeValues{{ else }}postgres_document.DecodeList{{ end }}[{{ .Type }}], {{ template "decodeElement" . }},
+    )
+    {{- else if .DocumentPackage }}
     record.{{ .GoName }}, err = postgres_document.TakeWith(fields, {{ quote .Name }}, {{ .Required }}, {{ .DocumentPackage }}.Decode)
     {{- else }}
     record.{{ .GoName }}, err = postgres_document.Take[{{ .Type }}](fields, {{ quote .Name }}, {{ .Required }}, {{ template "normalizer" . }})
@@ -59,5 +67,17 @@ func Decode(data []byte) (*Record, error) {
 {{- if .Codec -}}postgres_value.{{ .Codec }}
 {{- else if .EnumPackage -}}postgres_value.Enum({{ .EnumPackage }}.Validate)
 {{- else -}}nil
+{{- end -}}
+{{- end -}}
+
+{{- define "encodeElement" -}}
+{{- if .DocumentPackage -}}{{ .DocumentPackage }}.Encode
+{{- else -}}postgres_document.ScalarEncoder[{{ .Type }}]({{ template "normalizer" . }})
+{{- end -}}
+{{- end -}}
+
+{{- define "decodeElement" -}}
+{{- if .DocumentPackage -}}{{ .DocumentPackage }}.Decode
+{{- else -}}postgres_document.ScalarDecoder[{{ .Type }}]({{ template "normalizer" . }})
 {{- end -}}
 {{- end -}}

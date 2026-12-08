@@ -2,6 +2,7 @@
 package postgres_json_map
 
 import (
+    "bytes"
     "encoding/json"
     "fmt"
     "maps"
@@ -33,7 +34,7 @@ func Decode[T any](data []byte, normalize func(*T) (*T, error)) (map[string]*T, 
     return normalizeEntries(decoded, normalize)
 }
 
-func EncodeDocuments[T any](value map[string]*T, encode func(*T) ([]byte, error)) ([]byte, error) {
+func EncodeValues[T any](value map[string]*T, encode func(*T) ([]byte, error)) ([]byte, error) {
     if value == nil {
         return nil, nil
     }
@@ -42,8 +43,8 @@ func EncodeDocuments[T any](value map[string]*T, encode func(*T) ([]byte, error)
         if err != nil {
             return nil, err
         }
-        if data == nil {
-            return nil, fmt.Errorf("present map value requires a JSONB object")
+        if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+            return nil, fmt.Errorf("expected an encoded value for the present map entry")
         }
         document := json.RawMessage(data)
         return &document, nil
@@ -54,7 +55,7 @@ func EncodeDocuments[T any](value map[string]*T, encode func(*T) ([]byte, error)
     return json.Marshal(documents)
 }
 
-func DecodeDocuments[T any](data []byte, decode func([]byte) (*T, error)) (map[string]*T, error) {
+func DecodeValues[T any](data []byte, decode func([]byte) (*T, error)) (map[string]*T, error) {
     documents, err := parse[json.RawMessage](data)
     if err != nil {
         return nil, err
@@ -65,7 +66,7 @@ func DecodeDocuments[T any](data []byte, decode func([]byte) (*T, error)) (map[s
             return nil, err
         }
         if value == nil {
-            return nil, fmt.Errorf("present map value requires a JSONB object")
+            return nil, fmt.Errorf("expected a decoded value for the present map entry")
         }
         return value, nil
     })

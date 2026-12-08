@@ -90,6 +90,9 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_array/array.go", Data: source})
 	}
+	for _, document := range embedded {
+		hasMaps = hasMaps || document.HasMaps
+	}
 	if hasMaps {
 		source, err := renderPostgresCodec("postgres_json_map", postgresJSONMapTemplate, params.PkgRoot)
 		if err != nil {
