@@ -59,6 +59,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		}
 		genFile(templates.GetGoPackageDirname(o)+"/model.go", NewObjModelGoGenerator, objCtx)
 		genFile(templates.GetGoPackageDirname(o)+"/projection.go", NewObjModelProjectionGoGenerator, objCtx)
+		genFile(templates.GetGoPackageDirname(o)+"/projection_mongo.go", NewObjModelMongoProjectionGoGenerator, objCtx)
 		genFile(templates.GetGoPackageDirname(o)+"/mongo.go", NewObjModelMongoGoGenerator, objCtx)
 		genFile(templates.GetGoPackageDirname(o)+"/http.go", NewObjModelHTTPGoGenerator, objCtx)
 
