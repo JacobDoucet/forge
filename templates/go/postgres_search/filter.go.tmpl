@@ -46,8 +46,8 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
         terms = append(terms, postgresSearchArrayElement({{quote .Field}}, *{{.Access}}, {{.Negated}}))
         {{- else if .ArrayEmpty }}
         terms = append(terms, postgresSearchArrayEmpty({{quote .Field}}, *{{.Access}}))
-        {{- else if .Presence }}
-        terms = append(terms, postgresSearchPresence({{quote .Field}}, *{{.Access}}))
+        {{- else if or .Presence .ListPresence }}
+        terms = append(terms, postgresSearchPresence({{quote .Field}}, *{{.Access}}, {{.ListPresence}}))
         {{- else if .Nested }}
         {{- template "searchOptions" .Children }}
         {{- else }}
@@ -75,10 +75,14 @@ func postgresSearchArrayEmpty(name string, empty bool) mutation.Predicate {
     return mutation.And(field.IsArray(), mutation.Not(lengthZero))
 }
 
-func postgresSearchPresence(name string, present bool) mutation.Predicate {
+func postgresSearchPresence(name string, present, list bool) mutation.Predicate {
     field := mutation.NewField[any](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
     if present {
         return field.Exists()
+    }
+    // Empty treats JSON null as empty; list presence tests the raw key.
+    if list {
+        return mutation.Not(field.Exists())
     }
     return field.IsMissing()
 }

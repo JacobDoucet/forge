@@ -14,7 +14,7 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	type searchOption struct {
 		Access, Field, Comparison                               string
 		Membership, Negated, Presence, ArrayEmpty, ArrayElement bool
-		Nested                                                  bool
+		Nested, ListPresence                                    bool
 		Children                                                []searchOption
 	}
 	type sortOption struct {
@@ -76,6 +76,7 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Presence = name == "id" && op == SearchOperatorExists
 				} else if arrays[name] {
 					next.ArrayEmpty = op == SearchOperatorIsEmpty
+					next.ListPresence = op == SearchOperatorExists && documentPath && leaf
 					next.ArrayElement = op == SearchOperatorEqual || op == SearchOperatorNotEqual
 					if !next.ArrayElement {
 						next.Comparison = comparisons[op]

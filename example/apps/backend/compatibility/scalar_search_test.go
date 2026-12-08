@@ -1024,3 +1024,46 @@ func TestLegacyMongoNestedEnumListFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedScalarListPresence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const nullParent = "000000000000000000000002"
+	const missingLeaf = "000000000000000000000003"
+	const explicitNull = "000000000000000000000004"
+	const empty = "000000000000000000000005"
+	const populated = "000000000000000000000006"
+	const wrongType = "000000000000000000000007"
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, nullParent), "reservation": nil},
+		bson.M{"_id": searchObjectID(t, missingLeaf), "reservation": bson.M{}},
+		bson.M{"_id": searchObjectID(t, explicitNull), "reservation": bson.M{"labels": nil, "priorities": nil}},
+		bson.M{"_id": searchObjectID(t, empty), "reservation": bson.M{"labels": bson.A{}, "priorities": bson.A{}}},
+		bson.M{"_id": searchObjectID(t, populated), "reservation": bson.M{"labels": bson.A{"match"}, "priorities": bson.A{enum_task_priority.Low}}},
+		bson.M{"_id": searchObjectID(t, wrongType), "reservation": bson.M{"labels": bson.M{"wrongType": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		where task_reservation.WhereClause
+		want  []string
+	}{
+		{"present", task_reservation.WhereClause{LabelsExists: scalarSearchValue(true)}, []string{explicitNull, empty, populated, wrongType}},
+		{"missing", task_reservation.WhereClause{LabelsExists: scalarSearchValue(false)}, []string{absent, nullParent, missingLeaf}},
+		{"present and empty", task_reservation.WhereClause{LabelsExists: scalarSearchValue(true), LabelsEmpty: scalarSearchValue(true)}, []string{explicitNull, empty}},
+		{"missing and empty", task_reservation.WhereClause{LabelsExists: scalarSearchValue(false), LabelsEmpty: scalarSearchValue(true)}, []string{absent, nullParent, missingLeaf}},
+		{"membership and presence", task_reservation.WhereClause{LabelsIn: scalarSearchValue([]string{"match"}), LabelsExists: scalarSearchValue(true)}, []string{populated}},
+		{"enum list presence", task_reservation.WhereClause{PrioritiesExists: scalarSearchValue(true)}, []string{explicitNull, empty, populated}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

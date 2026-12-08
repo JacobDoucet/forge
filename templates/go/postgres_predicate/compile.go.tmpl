@@ -125,7 +125,15 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             if len(c.args) >= maxParameters-c.offset {
                 return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
             }
-            source = jsonbListPath(source, c.bindTextArray(column.JSONPath), depth)
+            path := c.bindTextArray(column.JSONPath)
+            if kind == mutation.Exists && column.Spec.Encode != nil {
+                value, err := jsonbPathExpression(source, path, column.Type, "", depth, true)
+                if err != nil {
+                    return "", err
+                }
+                return "(" + value + " IS NOT NULL)", nil
+            }
+            source = jsonbListPath(source, path, depth)
         }
         if column.Spec.Encode == nil || !slices.Contains([]mutation.Kind{
             mutation.Contains, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte,
