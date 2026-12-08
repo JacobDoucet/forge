@@ -18,9 +18,51 @@ type PostgresClientOptions struct {
     {{- end}}
 }
 
+{{- if .Mixed}}
+
+type postgresStoreBinding struct {
+    binding postgres_schema.StoreBinding
+}
+
+func (postgresStoreBinding) isStoreBinding() {}
+
+// BindPostgresStore registers an application-owned PostgreSQL pool and schema.
+func BindPostgresStore(binding postgres_schema.StoreBinding) StoreBinding {
+    return postgresStoreBinding{binding: binding}
+}
+
+// NewMixedStoreBackedClient validates the engine of each named binding before
+// composing the generated MongoDB and PostgreSQL clients.
+func NewMixedStoreBackedClient(ctx context.Context, bindings StoreBindings, options PostgresClientOptions) (*CustomClient, error) {
+    mongoBindings := make(StoreBindings)
+    postgresBindings := make(postgres_schema.StoreBindings)
+    for name, binding := range bindings {
+        switch binding := binding.(type) {
+        case mongoStoreBinding:
+            mongoBindings[name] = binding
+        case postgresStoreBinding:
+            postgresBindings[name] = binding.binding
+        default:
+            return nil, fmt.Errorf("store %q requires a MongoDB or PostgreSQL binding", name)
+        }
+    }
+    databases, err := resolveMongoStoreBindings(mongoBindings)
+    if err != nil {
+        return nil, err
+    }
+    return composePostgresStoreClients(ctx, composeMongoStoreClients(databases), postgresBindings, options)
+}
+{{- else}}
+
 // NewPostgresBackedClient composes generated clients with application-owned
 // PostgreSQL pools. It checks bindings without creating or changing schemas.
 func NewPostgresBackedClient(ctx context.Context, bindings postgres_schema.StoreBindings, options PostgresClientOptions) (*CustomClient, error) {
+    client := NewUnimplementedClient()
+    return composePostgresStoreClients(ctx, &client, bindings, options)
+}
+{{- end}}
+
+func composePostgresStoreClients(ctx context.Context, client *CustomClient, bindings postgres_schema.StoreBindings, options PostgresClientOptions) (*CustomClient, error) {
     if ctx == nil {
         return nil, fmt.Errorf("PostgreSQL client requires a context")
     }
@@ -36,7 +78,6 @@ func NewPostgresBackedClient(ctx context.Context, bindings postgres_schema.Store
         return nil, err
     }
 
-    client := NewUnimplementedClient()
     {{- range .Models}}
     {{.Package}}Client, err := {{.Package}}_api.NewBoundPostgresClient(stores[{{quote .Store}}], options.{{.Model}})
     if err != nil {
@@ -44,5 +85,5 @@ func NewPostgresBackedClient(ctx context.Context, bindings postgres_schema.Store
     }
     client.Use{{.Model}}Client({{.Package}}Client)
     {{- end}}
-    return &client, nil
+    return client, nil
 }

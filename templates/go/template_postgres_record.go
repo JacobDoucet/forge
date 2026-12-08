@@ -369,11 +369,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	files = append(files, documents...)
-	if len(rootModels) != 0 && len(rootModels) == len(tables) && len(params.MongoStores) == 0 &&
-		!slices.ContainsFunc(params.Registry.ListCollections(), func(collection types.Collection) bool {
-			return collection.Type == string(types.CollectionTypeMongo)
-		}) {
-		root, err := renderPostgresRootClient(params, rootModels)
+	hasMongo := slices.ContainsFunc(params.Registry.ListCollections(), func(collection types.Collection) bool {
+		return collection.Type == string(types.CollectionTypeMongo)
+	})
+	if len(rootModels) != 0 && len(rootModels) == len(tables) && hasMongo == (len(params.MongoStores) != 0) {
+		root, err := renderPostgresRootClient(params, rootModels, hasMongo)
 		if err != nil {
 			return nil, fmt.Errorf("generate PostgreSQL root client: %w", err)
 		}
