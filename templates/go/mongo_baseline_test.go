@@ -156,3 +156,63 @@ func TestMongoModelGenerationBoundary(t *testing.T) {
 		t.Errorf("expected logical model with HTTP conversion and no BSON import, got:\n%s", logical)
 	}
 }
+
+func TestMutationEmissionDependsOnMongoModel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		withMongo bool
+	}{
+		{name: "custom collections"},
+		{name: "custom collections with Mongo Event", withMongo: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := types.NewRegistry("example.com/model/", "")
+			objects := []types.Object{
+				{Name: "ActorTrace", Fields: []types.Field{{Name: "at", Type: "timestamp"}}},
+				{Name: "Note", Collection: []types.Collection{{Type: "custom", Name: "notes"}}},
+			}
+			if tc.withMongo {
+				objects = append(objects, types.Object{
+					Name: "Event", Collection: []types.Collection{{Type: "mongo", Name: "events"}},
+				})
+			}
+			for _, obj := range objects {
+				if err := registry.RegisterObject(obj); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := registry.BuildRefs(); err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := Gen(GenParams{Registry: registry})
+			if err != nil {
+				t.Fatal(err)
+			}
+			emitted := make(map[string]bool, len(output))
+			for _, file := range output {
+				emitted[file.Path] = true
+				if !tc.withMongo && strings.HasPrefix(file.Path, "mutation/") &&
+					strings.Contains(string(file.Data), "go.mongodb.org/mongo-driver") {
+					t.Errorf("unexpected MongoDB import in %s", file.Path)
+				}
+			}
+			for _, path := range []string{
+				"mutation/core/contract.go", "mutation/core/result.go", "mutation/core/access.go", "mutation/typed.go",
+			} {
+				if !emitted[path] {
+					t.Errorf("missing shared mutation file %s", path)
+				}
+			}
+			for _, path := range []string{
+				"mutation/core/projected.go", "mutation/mongocompiler/authorize.go",
+				"mutation/mongocompiler/compiler.go", "mutation/mongocompiler/execute.go",
+				"mutation/mongocompiler/lookup.go", "event_api/mutation.go",
+			} {
+				if emitted[path] != tc.withMongo {
+					t.Errorf("emission of %s is %t, want %t", path, emitted[path], tc.withMongo)
+				}
+			}
+		})
+	}
+}
