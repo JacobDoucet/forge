@@ -11,7 +11,7 @@ import (
     {{quote (print .PkgRoot "internal/postgres_trace")}}
     mutation {{quote (print .PkgRoot "mutation/core")}}
     {{quote (print .PkgRoot "permissions")}}
-    {{- if .SearchDocuments}}
+    {{- if or .SearchDocuments .SearchArrayText}}
     {{quote (print .PkgRoot "persistence/postgres_value")}}
     {{- end}}
 )
@@ -26,11 +26,13 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
     {{- range .SearchArrays }}
     {{quote .Name}}: {
         SQL: {{quote .SQL}},
+        Type: {{quote .Type}},
         Spec: mutation.FieldSpec{
             Model: {{quote $.Model}},
             Name: {{quote .Name}},
             Path: {{quote .Name}},
             Array: true,
+            Encode: {{.Encode}},
         },
     },
     {{- end}}

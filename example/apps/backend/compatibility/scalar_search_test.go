@@ -267,7 +267,7 @@ func TestLegacyMongoNestedTextFilters(t *testing.T) {
 	}
 }
 
-func TestLegacyMongoNativeArrayEmptiness(t *testing.T) {
+func TestLegacyMongoNativeArrayFilters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
@@ -277,13 +277,14 @@ func TestLegacyMongoNativeArrayEmptiness(t *testing.T) {
 	const zero = "000000000000000000000004"
 	const repeated = "000000000000000000000005"
 	const nonempty = "000000000000000000000006"
+	const literal = "O'Reilly $2"
 	if _, err := col.InsertMany(ctx, []any{
 		bson.M{"_id": searchObjectID(t, missing), "requiredTags": bson.A{}},
 		bson.M{"_id": searchObjectID(t, explicitNull), "requiredTags": bson.A{""}, "tags": nil},
 		bson.M{"_id": searchObjectID(t, empty), "requiredTags": bson.A{""}, "tags": bson.A{}},
 		bson.M{"_id": searchObjectID(t, zero), "requiredTags": bson.A{}, "tags": bson.A{""}},
 		bson.M{"_id": searchObjectID(t, repeated), "requiredTags": bson.A{""}, "tags": bson.A{"same", "same"}},
-		bson.M{"_id": searchObjectID(t, nonempty), "requiredTags": bson.A{"value"}, "tags": bson.A{"value"}},
+		bson.M{"_id": searchObjectID(t, nonempty), "requiredTags": bson.A{"value"}, "tags": bson.A{literal}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +299,14 @@ func TestLegacyMongoNativeArrayEmptiness(t *testing.T) {
 		{"required empty", task.WhereClause{RequiredTagsEmpty: scalarSearchValue(true)}, []string{missing, zero}},
 		{"required nonempty", task.WhereClause{RequiredTagsEmpty: scalarSearchValue(false)}, []string{explicitNull, empty, repeated, nonempty}},
 		{"combined", task.WhereClause{RequiredTagsEmpty: scalarSearchValue(false), TagsEmpty: scalarSearchValue(true)}, []string{explicitNull, empty}},
+
+		{"literal text equality", task.WhereClause{TagsEq: scalarSearchValue(literal)}, []string{nonempty}},
+		{"case differs", task.WhereClause{TagsEq: scalarSearchValue(strings.ToLower(literal))}, nil},
+		{"empty string is an element", task.WhereClause{TagsEq: scalarSearchValue("")}, []string{zero}},
+		{"duplicates still match once", task.WhereClause{TagsEq: scalarSearchValue("same")}, []string{repeated}},
+		{"negative includes absent and empty", task.WhereClause{TagsNe: scalarSearchValue("same")}, []string{missing, explicitNull, empty, zero, nonempty}},
+		{"same field equality and inequality", task.WhereClause{TagsEq: scalarSearchValue(literal), TagsNe: scalarSearchValue("same")}, []string{nonempty}},
+		{"same field contradiction", task.WhereClause{TagsEq: scalarSearchValue("same"), TagsNe: scalarSearchValue("same")}, nil},
 		{"ID outside list filter", task.WhereClause{IdEq: scalarSearchValue(zero), TagsEmpty: scalarSearchValue(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

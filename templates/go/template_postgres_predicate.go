@@ -34,6 +34,7 @@ type postgresPredicatePlan struct {
 	AuditFields             []postgresAuditField
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
+	SearchArrayText         bool
 }
 
 func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan) (postgresPredicatePlan, error) {
@@ -66,12 +67,6 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 	}
 	imports := make(map[string]bool)
 	for _, column := range table.Columns {
-		if column.Array {
-			plan.SearchArrays = append(plan.SearchArrays, postgresPredicateField{
-				Name: column.Name.String(), SQL: column.Name.SQL(),
-			})
-			continue
-		}
 		name := column.Name.String()
 		field := postgresPredicateField{Name: name, SQL: column.Name.SQL(), Required: column.Required, Accessor: utils.UCC(name)}
 		switch column.Kind {
@@ -92,7 +87,12 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			field.Type = "pg_catalog.int8"
 			field.Ordered = true
 			field.Encode = "mutation.EncodeScalar[int64]"
-			if logical, _ := obj.GetField(name); logical.Type == string(types.FieldTypeInt) {
+			logical, _ := obj.GetField(name)
+			elementType := logical.Type
+			if element, list := logical.ParseList(); list {
+				elementType = element
+			}
+			if elementType == string(types.FieldTypeInt) {
 				field.Encode = "postgres_predicate.Operand(func(v int) (int64, error) { return int64(v), nil })"
 			}
 		case postgres.Timestamp:
@@ -112,6 +112,11 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			continue
 		default:
 			return postgresPredicatePlan{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
+		}
+		if column.Array {
+			plan.SearchArrays = append(plan.SearchArrays, field)
+			plan.SearchArrayText = plan.SearchArrayText || column.Kind == postgres.Text
+			continue
 		}
 		logical, found := obj.GetField(name)
 		if !found {
