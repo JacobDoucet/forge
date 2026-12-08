@@ -159,6 +159,12 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to read spec directory: %w", err)
 	}
 
+	var topology *types.PersistenceTopology
+	if config != nil {
+		topology = config.Persistence
+	}
+	var topologyObjects []types.Object
+
 	modelRegistry := types.NewRegistry(goPkgRoot, kotlinPkgRoot)
 
 	actorRoleObj := types.Object{
@@ -192,11 +198,22 @@ func runBuild(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("failed to parse YAML file %s: %w", filename, err)
 		}
 
+		if topology != nil {
+			topologyObjects = append(topologyObjects, objDef.Objects...)
+			continue
+		}
 		for _, o := range objDef.Objects {
 			if err = modelRegistry.RegisterIfActor(o); err != nil {
 				return fmt.Errorf("failed to register actor from %s: %w", filename, err)
 			}
 		}
+	}
+
+	if topology != nil {
+		if _, err := topology.ResolveBindings(topologyObjects); err != nil {
+			return fmt.Errorf("invalid persistence topology: %w", err)
+		}
+		return errors.New("named persistence store generation requires store-aware client wiring")
 	}
 
 	modelTypes := make(map[string]struct{})

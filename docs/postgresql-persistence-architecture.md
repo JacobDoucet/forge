@@ -16,7 +16,18 @@ A store name identifies a persistence and transaction boundary. The project decl
 
 An existing declaration such as `collection: {type: mongo, name: tasks}` continues to use the implicit single Mongo store through the existing constructor. An explicit topology must bind each persisted collection unambiguously. In a mixed project, legacy declarations without a store may use the implicit Mongo binding only when the topology explicitly supplies that binding. Never select a store by engine, declaration order or the availability of another binding. Embedded models have no binding. Custom clients remain supported through their existing composition boundary and advertise capabilities explicitly.
 
-A mixed application could declare `work` (PostgreSQL), `directory` (MongoDB) and `archive` (PostgreSQL), then bind Task and Attempt to `work`, Account to `directory`, and ArchivedTask to `archive`. The two PostgreSQL stores remain independent even if an operator points them at the same physical service. Collection or table names can repeat in different named stores. Names within a store must be unique after engine-specific identifier validation. These examples describe the logical configuration. The exact YAML and Go constructor signatures require collision and compatibility fixtures in [#28](https://github.com/JacobDoucet/forge/issues/28).
+A mixed application could declare `work` (PostgreSQL), `directory` (MongoDB) and `archive` (PostgreSQL), then bind Task and Attempt to `work`, Account to `directory`, and ArchivedTask to `archive`. The two PostgreSQL stores remain independent even if an operator points them at the same physical service. Collection or table names can repeat in different named stores. Names within a store must be unique after engine-specific identifier validation. The validation increment of [#28](https://github.com/JacobDoucet/forge/issues/28) accepts the following logical declarations in `.forge.yml`:
+
+```yaml
+persistence:
+  stores:
+    default: mongo
+    work: postgres
+    archive: postgres
+  eventStore: work
+```
+
+A managed model names its store on its existing collection entry, for example `collection: [{name: tasks, store: work}]`. The store determines the engine. An explicit collection `type` must agree with it. Store names use lowercase letters, digits, underscores and hyphens, and start with a letter. An unqualified legacy `type: mongo` collection and an omitted `eventStore` require an explicitly declared Mongo store named `default` in this topology. Custom collections retain application-owned composition and cannot specify a named store. The CLI validates declarations and reports that named generation requires store-aware client wiring until that wiring lands. Existing projects with no `persistence` block keep their legacy generation path.
 
 Reject undeclared and inconsistent model bindings at generation. Store-aware initialization fails on missing, nil, wrong-engine or unrecognized runtime bindings. Register each model and initialize or verify its schema only through its bound store. Adapters expose typed operations, with parameterized pgx SQL and identifiers derived from validated generated metadata. Validate case and length collisions and quote identifiers centrally. Runtime values never supply identifiers, raw predicates or SQL fragments.
 

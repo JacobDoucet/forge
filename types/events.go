@@ -5,6 +5,8 @@ import (
 	"sort"
 )
 
+const eventCollectionName = "events"
+
 type EventRegistry interface {
 	RegisterEvent(event string) error
 	GetEnums() []Enum
@@ -69,7 +71,7 @@ func (e *eventRegistry) GetObjects(permissions *ObjectPermissions) []Object {
 				Methods:  []string{"GET"},
 			},
 			Collection: []Collection{
-				{Type: "mongo", Name: "events"},
+				{Type: "mongo", Name: eventCollectionName},
 			},
 			Fields: []Field{
 				{Name: "type", Type: "EventType"},
