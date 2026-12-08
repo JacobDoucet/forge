@@ -21,8 +21,8 @@ var postgresPatchTemplate string
 var postgresPredicateModelTemplate string
 
 type postgresPredicateField struct {
-	Name, SQL, Type, Encode, GoType, EnumPackage string
-	Ordered, Writable, Required, RequiredText    bool
+	Name, SQL, Type, Encode, GoType, EnumPackage, Accessor string
+	Ordered, Writable, Required, RequiredText              bool
 }
 
 type postgresPredicatePlan struct {
@@ -67,7 +67,7 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			continue
 		}
 		name := column.Name.String()
-		field := postgresPredicateField{Name: name, SQL: column.Name.SQL(), Required: column.Required}
+		field := postgresPredicateField{Name: name, SQL: column.Name.SQL(), Required: column.Required, Accessor: utils.UCC(name)}
 		switch column.Kind {
 		case postgres.CanonicalID:
 			field.Type = "pg_catalog.text"

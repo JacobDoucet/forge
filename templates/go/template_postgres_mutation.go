@@ -4,8 +4,6 @@ import (
 	_ "embed"
 	"maps"
 	"slices"
-
-	"github.com/JacobDoucet/forge/utils"
 )
 
 //go:embed postgres_patch/fields.go.tmpl
@@ -34,7 +32,7 @@ func renderPostgresMutationFields(p postgresPredicatePlan) ([]byte, error) {
 		if field.GoType == "time.Time" {
 			imports["time"] = true
 		}
-		d := descriptor{Name: field.Name, Accessor: utils.UCC(field.Name), GoType: field.GoType}
+		d := descriptor{Name: field.Name, Accessor: field.Accessor, GoType: field.GoType}
 		if field.Ordered {
 			d.Constructor, d.Capability = "ReadOrderedField", "OrderedGuard"
 			if field.Writable {

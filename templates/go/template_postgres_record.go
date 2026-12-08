@@ -87,9 +87,17 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL patch authorization: %w", err)
 		}
-		identity, err := genPostgresPatchIdentity(params)
+		identity, err := genPostgresActorIdentity(params)
 		if err != nil {
-			return nil, fmt.Errorf("render PostgreSQL patch identity: %w", err)
+			return nil, fmt.Errorf("render PostgreSQL actor identity: %w", err)
+		}
+		scope, err := renderPostgresTemplate("postgres_authorization_scope", postgresScopeTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL authorization scope: %w", err)
+		}
+		read, err := renderPostgresTemplate("postgres_read", postgresReadTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL record lookup: %w", err)
 		}
 		capabilities, err := renderPostgresTemplate("postgres_patch_fields", postgresPatchFieldsTemplate, nil)
 		if err != nil {
@@ -98,7 +106,9 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		files = append(files,
 			templates.OutFile{Path: params.OutDir + "mutation/scalar_patch.go", Data: capabilities},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/authorize.go", Data: authorize},
-			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/identity.go", Data: identity},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/identity.go", Data: identity},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/scope.go", Data: scope},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_read/read.go", Data: read},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/patch.go", Data: patch},
 		)
@@ -161,6 +171,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/predicate.go", Data: predicate},
 			templates.OutFile{Path: params.OutDir + "mutation/fields/" + record.Package + "/fields.go", Data: mutationFields},
 		)
+		read, err := renderPostgresTemplate("postgres_read_model", postgresReadModelTemplate, predicatePlan)
+		if err != nil {
+			return nil, fmt.Errorf("model %q read by ID: %w", table.Model, err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/read.go", Data: read})
 		model, found := params.Registry.Get(table.Model)
 		if !found {
 			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
