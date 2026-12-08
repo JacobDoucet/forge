@@ -48,6 +48,9 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	}
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
 	for _, field := range predicate.SearchDocuments {
+		if field.ProjectionOnly {
+			continue
+		}
 		documents[field.Name] = len(field.Path) != 0
 		if field.JSONList {
 			documentLists[field.Name] = true

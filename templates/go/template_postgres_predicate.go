@@ -38,7 +38,7 @@ type postgresPageMember struct {
 	Path                                         []string
 	Parents                                      []postgresPageParent
 	Depth                                        int
-	Required, PublicInt                          bool
+	Required, PublicInt, Map                     bool
 }
 
 type postgresPredicatePlan struct {
@@ -56,6 +56,7 @@ type postgresPredicatePlan struct {
 	HasDirectScalarMaps     bool
 	PageMembers             []postgresPageMember
 	HasPageParents          bool
+	HasPageMaps             bool
 	SearchArrayText         bool
 	SearchDocumentNormalize bool
 	SearchDocumentImports   []string

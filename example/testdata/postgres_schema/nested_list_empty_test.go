@@ -120,6 +120,7 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		{"protected ancestor", &collection_members.WhereClause{PrivateBranch: &collection_branch.WhereClause{LabelsEmpty: nestedListValue(true)}}, worker, core.ErrUnauthorized},
 		{"document traversal", &collection_members.WhereClause{Profiles: &document.WhereClause{CountEq: nestedListValue(int64(0))}}, super, core.ErrUnsupported},
 		{"scalar element filter", &collection_members.WhereClause{LabelsEq: nestedListValue("value")}, super, core.ErrUnsupported},
+		{"map presence", &collection_members.WhereClause{NumbersExists: nestedListValue(true)}, super, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			filter, args, err := preparePostgresSearchFilter(ctx, store, tc.actor, nested_collection_record.WhereClause{Body: tc.body}, 0)
@@ -128,7 +129,7 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 			}
 		})
 	}
-	for _, field := range []string{"body.profiles", "body.profiles.count"} {
+	for _, field := range []string{"body.profiles", "body.profiles.count", "body.documents", "body.deep.values.key"} {
 		rows, selected, total, err := record.ReadSearchPage(ctx, store, super, nil, []string{field}, nil, postgres_read.PageBounds{Limit: 2})
 		if rows != nil || selected != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("filter metadata granted projection of %s: %+v, %v, %d, %v", field, rows, selected, total, err)

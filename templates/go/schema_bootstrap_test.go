@@ -182,37 +182,52 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 
 func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
 	const pkgRoot = "example.com/nested-only/"
-	registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{"work": types.StorePostgres})
-	for _, object := range []types.Object{
-		{Name: "ActorTrace"},
-		{Name: "Settings", Fields: []types.Field{{Name: "labels", Type: "KeyVal<string>"}, {Name: "enabled", Type: "bool"}}},
-		{
-			Name:       "Preferences",
-			Fields:     []types.Field{{Name: "settings", Type: "Settings"}},
-			Collection: []types.Collection{{Name: "preferences", Type: "postgres", Store: "work"}},
-		},
+	for _, tc := range []struct {
+		name, mapType, decoder string
+		normalize              bool
+	}{
+		{"text map", "KeyVal<string>", "ScalarDecoder[string](postgres_value.Text)", true},
+		{"integer map", "KeyVal<int64>", "ScalarDecoder[int64](nil)", false},
 	} {
-		if err := registry.RegisterObject(object); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := renderPostgresRecords(GenParams{Registry: registry, PkgRoot: pkgRoot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mapCodec bool
-	var read []byte
-	for _, file := range files {
-		mapCodec = mapCodec || file.Path == "internal/postgres_json_map/map.go"
-		if file.Path == "internal/postgres_record/preferences/read.go" {
-			read = file.Data
-		}
-	}
-	if !mapCodec {
-		t.Fatal("omitted the JSONB map codec required by an embedded map")
-	}
-	if !bytes.Contains(read, []byte("mutation.EncodeScalar[bool]")) || bytes.Contains(read, []byte("persistence/postgres_value")) {
-		t.Fatal("boolean-only embedded search emitted incorrect operand code or imports")
+		t.Run(tc.name, func(t *testing.T) {
+			registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{"work": types.StorePostgres})
+			for _, object := range []types.Object{
+				{Name: "ActorTrace"},
+				{Name: "Settings", Fields: []types.Field{{Name: "labels", Type: tc.mapType}, {Name: "enabled", Type: "bool"}}},
+				{
+					Name:       "Preferences",
+					Fields:     []types.Field{{Name: "settings", Type: "Settings"}},
+					Collection: []types.Collection{{Name: "preferences", Type: "postgres", Store: "work"}},
+				},
+			} {
+				if err := registry.RegisterObject(object); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files, err := renderPostgresRecords(GenParams{Registry: registry, PkgRoot: pkgRoot})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var mapCodec bool
+			var read []byte
+			for _, file := range files {
+				mapCodec = mapCodec || file.Path == "internal/postgres_json_map/map.go"
+				if file.Path == "internal/postgres_record/preferences/read.go" {
+					read = file.Data
+				}
+			}
+			if !mapCodec {
+				t.Fatal("omitted the JSONB map codec required by an embedded map")
+			}
+			if !bytes.Contains(read, []byte("mutation.EncodeScalar[bool]")) {
+				t.Fatal("boolean-only embedded search emitted incorrect operand code")
+			}
+			if bytes.Contains(read, []byte("persistence/postgres_value")) != tc.normalize ||
+				!bytes.Contains(read, []byte("postgres_json_map.DecodeValues[")) ||
+				!bytes.Contains(read, []byte(tc.decoder)) {
+				t.Fatalf("map projection emitted incorrect decoder or value imports for %s", tc.mapType)
+			}
+		})
 	}
 }
 
@@ -278,7 +293,10 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "body", Type: "Envelope"}, {Name: "details", Type: "EmptyDetails"}},
 		Collection: []types.Collection{{Name: "nested_records", Store: "work"}},
 	}
-	collectionBranch := types.Object{Name: "CollectionBranch", Fields: []types.Field{{Name: "labels", Type: "List<string>"}}}
+	collectionBranch := types.Object{Name: "CollectionBranch", Fields: []types.Field{
+		{Name: "labels", Type: "List<string>"},
+		{Name: "values", Type: "KeyVal<string>"},
+	}}
 	collections := types.Object{Name: "CollectionMembers", Fields: []types.Field{
 		{Name: "deep", Type: "CollectionBranch"},
 		{Name: "privateBranch", Type: "CollectionBranch", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
@@ -287,6 +305,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "numbers", Type: "KeyVal<int64>"},
 		{Name: "observedAt", Type: "List<timestamp>"},
 		{Name: "profiles", Type: "List<Document>"},
+		{Name: "secretValues", Type: "KeyVal<string>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "sizes", Type: "List<int64>"},
 		{Name: "states", Type: "List<State>", Required: true},
 	}}
