@@ -11,6 +11,7 @@ import (
 
 	"example.com/forge-bootstrap-fixture/generated/document"
 	"example.com/forge-bootstrap-fixture/generated/document_group"
+	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_document"
 	embedded "example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
@@ -116,8 +117,8 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 		{"descendant role required for empty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(true)}, core.ErrUnauthorized},
 		{"descendant role required for nonempty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnauthorized},
 		{"unsupported storage list", privileged, document_group.WhereClause{UnsupportedEmpty: documentListFilterValue(true)}, core.ErrUnsupported},
-		{"unsupported timestamp list member", privileged, document_group.WhereClause{Profiles: &document.WhereClause{ObservedAtEq: documentListFilterValue(time.Time{})}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
-		{"unsupported timestamp list member bound", privileged, document_group.WhereClause{Profiles: &document.WhereClause{ObservedAtGt: documentListFilterValue(time.Time{})}}, core.ErrUnsupported},
+		{"unsupported enum list member", privileged, document_group.WhereClause{Profiles: &document.WhereClause{StateEq: documentListFilterValue(enum_state.Value("ready"))}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
+		{"unsupported enum list member bound", privileged, document_group.WhereClause{Profiles: &document.WhereClause{StateGt: documentListFilterValue(enum_state.Value("draft"))}}, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sql, args, err := preparePostgresSearchFilter(ctx, store, tc.actor, tc.where, 0)

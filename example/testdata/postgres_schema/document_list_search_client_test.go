@@ -480,3 +480,97 @@ func TestGeneratedDocumentListBooleanMemberFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedDocumentListTimestampMemberFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_timestamp_filter", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const exact = "000000000000000000000004"
+	const adjacent = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const invalid = "000000000000000000000007"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
+        ($1,'absent',NULL),($2,'empty','[]'),
+        ($3,'null or omitted','[{"count":1,"observedAt":null},{"count":2}]'),
+        ($4,'exact','[{"count":1,"observedAt":"2026-12-08T10:14:02.123901+01:00","privateObservedAt":"2026-12-08T09:14:02.123Z"},
+                       {"count":2,"observedAt":"2026-12-08T09:14:02.123Z"}]'),
+        ($5,'adjacent','[{"count":1,"observedAt":"2026-12-08T09:14:02.124Z"}]'),
+        ($6,'mixed','[{"count":1,"observedAt":"2026-12-08T09:14:02.122Z"},{"count":2,"observedAt":"2026-12-08T09:14:02.125Z"}]'),
+        ($7,'invalid','[{"count":1,"observedAt":"2026-02-30T09:14:02Z"},{"count":2,"observedAt":"2026-12-08T09:14:02+24:00"},
+                         {"count":3,"observedAt":"not a timestamp"},{"count":4,"observedAt":0}]')`,
+		absent, empty, nullOrOmitted, exact, adjacent, mixed, invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := NewProjection(false)
+	projection.Id = true
+	path := []string{"observedAt"}
+	base := time.Date(2026, time.December, 8, 4, 14, 2, 123999999, time.FixedZone("fixture", -5*60*60))
+	normalized := base.UTC().Truncate(time.Millisecond)
+	later := normalized.Add(time.Millisecond)
+	operands := []time.Time{base, base.Add(time.Millisecond)}
+	var noOperands []time.Time
+	for _, tc := range []struct {
+		name  string
+		where document.WhereClause
+		args  []any
+		want  []string
+	}{
+		{"equivalent offsets and truncated fractions", document.WhereClause{ObservedAtEq: &base}, []any{path, normalized}, []string{exact}},
+		{"normalized membership", document.WhereClause{ObservedAtIn: &operands}, []any{path, normalized, later}, []string{exact, adjacent}},
+		{"inequality", document.WhereClause{ObservedAtNe: &base}, []any{path, normalized}, []string{absent, empty, nullOrOmitted, adjacent, mixed, invalid}},
+		{"negative membership", document.WhereClause{ObservedAtNin: &operands}, []any{path, normalized, later}, []string{absent, empty, nullOrOmitted, mixed, invalid}},
+		{"exclusive lower bound", document.WhereClause{ObservedAtGt: &base}, []any{path, normalized}, []string{adjacent, mixed}},
+		{"inclusive lower bound", document.WhereClause{ObservedAtGte: &base}, []any{path, normalized}, []string{exact, adjacent, mixed}},
+		{"exclusive upper bound", document.WhereClause{ObservedAtLt: &base}, []any{path, normalized}, []string{mixed}},
+		{"separate elements satisfy bounds", document.WhereClause{ObservedAtGt: &base, ObservedAtLt: &base}, []any{path, normalized, path, normalized}, []string{mixed}},
+		{"empty membership", document.WhereClause{ObservedAtIn: &noOperands}, nil, nil},
+		{"empty negative membership", document.WhereClause{ObservedAtNin: &noOperands}, nil, []string{absent, empty, nullOrOmitted, exact, adjacent, mixed, invalid}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := document_list_search_record.WhereClause{Profiles: &tc.where}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, "2026-12-08") {
+				t.Fatalf("unexpected timestamp predicate %q, %v, %v", filter, args, err)
+			}
+			result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible != projection {
+				t.Fatalf("timestamp member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("timestamp member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	protected := document_list_search_record.WhereClause{Profiles: &document.WhereClause{PrivateObservedAtEq: &base}}
+	result, _, err := client.Search(ctx, permissions.NewSuperActor(), protected, QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != exact {
+		t.Fatalf("readable protected timestamp filter returned %+v, %v", result, err)
+	}
+	for _, where := range []document_list_search_record.WhereClause{
+		protected,
+		{Profiles: &document.WhereClause{PrivateObservedAtNin: &noOperands}},
+		{PrivateProfiles: &document.WhereClause{ObservedAtLt: &base}},
+	} {
+		trace.Statement = ""
+		result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
+			visible != (Projection{}) || trace.Statement != "" {
+			t.Fatalf("protected timestamp filter reached PostgreSQL: %+v, %+v, %v", result, visible, err)
+		}
+	}
+}

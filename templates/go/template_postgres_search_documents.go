@@ -78,7 +78,7 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 			switch leaf.Type {
 			case "pg_catalog.text":
 				leaf.ListScalarMember = leaf.StorageType == "string"
-			case "pg_catalog.int4", "pg_catalog.int8", "pg_catalog.bool":
+			case "pg_catalog.int4", "pg_catalog.int8", "pg_catalog.bool", "pg_catalog.timestamptz":
 				leaf.ListScalarMember = true
 			}
 		}
