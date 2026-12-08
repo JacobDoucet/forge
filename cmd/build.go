@@ -166,6 +166,9 @@ func runBuild(cmd *cobra.Command, args []string) error {
 	var topologyObjects []types.Object
 
 	modelRegistry := types.NewRegistry(goPkgRoot, kotlinPkgRoot)
+	if topology != nil {
+		modelRegistry = types.NewRegistryWithStores(goPkgRoot, kotlinPkgRoot, topology.Stores)
+	}
 
 	actorRoleObj := types.Object{
 		Name: "ActorRole",
@@ -200,7 +203,6 @@ func runBuild(cmd *cobra.Command, args []string) error {
 
 		if topology != nil {
 			topologyObjects = append(topologyObjects, objDef.Objects...)
-			continue
 		}
 		for _, o := range objDef.Objects {
 			if err = modelRegistry.RegisterIfActor(o); err != nil {
@@ -209,11 +211,25 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	boundCollections := make(map[string]types.Collection)
+	var mongoStores []string
 	if topology != nil {
-		if _, err := topology.ResolveBindings(topologyObjects); err != nil {
+		bindings, err := topology.ResolveBindings(topologyObjects)
+		if err != nil {
 			return fmt.Errorf("invalid persistence topology: %w", err)
 		}
-		return errors.New("named persistence store generation requires store-aware client wiring")
+		for store := range topology.Stores {
+			mongoStores = append(mongoStores, store)
+		}
+		sort.Strings(mongoStores)
+		for _, store := range mongoStores {
+			if topology.Stores[store] != types.StoreMongo {
+				return fmt.Errorf("store %q needs PostgreSQL client generation", store)
+			}
+		}
+		for _, binding := range bindings {
+			boundCollections[binding.Model] = binding.Collection
+		}
 	}
 
 	modelTypes := make(map[string]struct{})
@@ -251,6 +267,9 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		}
 
 		for _, o := range objDef.Objects {
+			if collection, ok := boundCollections[o.Name]; ok {
+				o.Collection = []types.Collection{collection}
+			}
 			if err := modelRegistry.RegisterObject(o); err != nil {
 				return fmt.Errorf("failed to register object %s from %s: %w", o.Name, filename, err)
 			}
@@ -302,6 +321,9 @@ func runBuild(cmd *cobra.Command, args []string) error {
 
 	// Register the event objects
 	for _, eventObj := range modelRegistry.GetEventObjects(eventPermissions) {
+		if collection, ok := boundCollections[eventObj.Name]; ok {
+			eventObj.Collection = []types.Collection{collection}
+		}
 		if err := modelRegistry.RegisterObject(eventObj); err != nil {
 			return errors.Join(err, fmt.Errorf("failed to register event object %s", eventObj.Name))
 		}
@@ -324,6 +346,11 @@ func runBuild(cmd *cobra.Command, args []string) error {
 	if err = modelRegistry.Validate(); err != nil {
 		return fmt.Errorf("validation failed: %w", err)
 	}
+	if topology != nil {
+		if err := validateNamedMongoReferences(modelRegistry); err != nil {
+			return err
+		}
+	}
 	fmt.Println("Successfully validated spec")
 
 	fmt.Println("Generating models...")
@@ -338,9 +365,10 @@ func runBuild(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("goPkgRoot is required when generating Go code")
 		}
 		goFiles, err := model_template_go.Gen(model_template_go.GenParams{
-			Registry: modelRegistry,
-			OutDir:   goOutDir,
-			PkgRoot:  goPkgRoot,
+			Registry:    modelRegistry,
+			OutDir:      goOutDir,
+			MongoStores: mongoStores,
+			PkgRoot:     goPkgRoot,
 		})
 		if err != nil {
 			return errors.Join(err, fmt.Errorf("failed to generate Go files"))

@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JacobDoucet/forge/types"
 )
 
-func TestBuildRefusesNamedTopologyBeforeGeneration(t *testing.T) {
+func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
 	previousConfig := configFile
 	previousSpec := specDir
 	previousGoOut, previousGoRoot := goOutDir, goPkgRoot
@@ -19,7 +21,7 @@ func TestBuildRefusesNamedTopologyBeforeGeneration(t *testing.T) {
 	for _, tc := range []struct {
 		store, extraConfig, want string
 	}{
-		{"work", "", "requires store-aware client wiring"},
+		{"work", "", "needs PostgreSQL client generation"},
 		{"missing", "", "refers to unknown store"},
 		{"work", "  endpoint: local\n", "unknown persistence field"},
 	} {
@@ -59,5 +61,27 @@ persistence:
 				t.Fatal("generated output from unsupported store configuration")
 			}
 		})
+	}
+}
+
+func TestNamedMongoReferencesRejectCrossStoreTargets(t *testing.T) {
+	registry := types.NewRegistryWithStores("example.com/probe/", "", map[string]types.StoreEngine{
+		"default": types.StoreMongo, "archive": types.StoreMongo,
+	})
+	for _, obj := range []types.Object{
+		{Name: "Remote", Collection: []types.Collection{{Type: "mongo", Name: "items", Store: "archive"}}},
+		{Name: "Link", Fields: []types.Field{{Name: "target", Type: "Ref<Remote>"}}},
+		{
+			Name: "Local", Collection: []types.Collection{{Type: "mongo", Name: "items", Store: "default"}},
+			Fields: []types.Field{{Name: "links", Type: "List<Link>"}},
+		},
+	} {
+		if err := registry.RegisterObject(obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := validateNamedMongoReferences(registry)
+	if err == nil || !strings.Contains(err.Error(), "Local.links.target") {
+		t.Fatalf("cross-store nested reference error = %v", err)
 	}
 }

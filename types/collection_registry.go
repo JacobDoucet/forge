@@ -10,24 +10,30 @@ type CollectionRegistry interface {
 
 func newCollectionRegistry() CollectionRegistry {
 	return &collectionRegistry{
-		collections: make(map[string]Collection),
+		collections: make(map[collectionKey]Collection),
 	}
 }
 
+type collectionKey struct {
+	store string
+	name  string
+}
+
 type collectionRegistry struct {
-	collections map[string]Collection
+	collections map[collectionKey]Collection
 }
 
 func (r *collectionRegistry) Get(name string) (Collection, bool) {
-	coll, ok := r.collections[name]
+	coll, ok := r.collections[collectionKey{name: name}]
 	return coll, ok
 }
 
 func (r *collectionRegistry) Register(coll Collection) error {
-	if _, ok := r.collections[coll.Name]; ok {
+	key := collectionKey{store: coll.Store, name: coll.Name}
+	if _, ok := r.collections[key]; ok {
 		return fmt.Errorf("collection %s already registered", coll.Name)
 	}
-	r.collections[coll.Name] = coll
+	r.collections[key] = coll
 	return nil
 }
 

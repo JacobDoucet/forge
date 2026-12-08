@@ -18,9 +18,15 @@ type Collection struct {
 	Store string `yaml:"store,omitempty"`
 }
 
-func (c *Collection) Validate(registry Registry) error {
+func (c *Collection) Validate(reg Registry) error {
 	if c.Store != "" {
-		return fmt.Errorf("named collection store %q requires explicit persistence configuration", c.Store)
+		configured, ok := reg.(*registry)
+		if !ok || len(configured.stores) == 0 {
+			return fmt.Errorf("named collection store %q requires explicit persistence configuration", c.Store)
+		}
+		if engine, ok := configured.stores[c.Store]; !ok || string(engine) != c.Type {
+			return fmt.Errorf("collection %q does not match configured store %q", c.Name, c.Store)
+		}
 	}
 	if c.Name == "" {
 		return errors.New("collection name is required")

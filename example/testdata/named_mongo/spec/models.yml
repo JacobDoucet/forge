@@ -1,0 +1,29 @@
+permissions:
+  rbac:
+    - name: User
+events:
+  - ItemCreated
+objects:
+  - name: LiveItem
+    fields:
+      - name: label
+        type: string
+        required: true
+    collection:
+      - type: mongo
+        name: items
+  - name: ArchivedItem
+    fields:
+      - name: label
+        type: string
+        required: true
+    collection:
+      - name: items
+        store: archive
+  - name: RemoteItem
+    fields:
+      - name: label
+        type: string
+    collection:
+      - name: remote_items
+        type: custom

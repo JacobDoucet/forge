@@ -128,6 +128,8 @@ jobs:
       - name: Test generated backend and compatibility fixtures
         working-directory: example/apps/backend
         run: go test -count=1 -timeout=10m ./...
+      - name: Test named MongoDB store routing
+        run: bash scripts/test-named-mongo.sh "$RUNNER_TEMP/forge"
 
   postgres:
     needs: resolve
