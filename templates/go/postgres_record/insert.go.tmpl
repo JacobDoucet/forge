@@ -26,29 +26,13 @@ type InsertResult struct {
     AffectedRows int64
 }
 
-// Insert persists one complete record in its declared PostgreSQL store.
+// Insert persists and verifies one complete record before commit.
 func Insert(ctx context.Context, store postgres_binding.Store, row FullRow) (InsertResult, error) {
-    {{- if .SupportsInsert }}
-    if store.Name() != StoreName {
-        return InsertResult{}, fmt.Errorf("PostgreSQL model requires store %q, got %q", StoreName, store.Name())
-    }
-    id, parameters, err := prepareInsert(row)
+    results, err := InsertBatch(ctx, store, []FullRow{row})
     if err != nil {
         return InsertResult{}, err
     }
-    const insertValues = " (" + ColumnsWithAudit + ") VALUES (" + {{ quote .InsertParameters }} + ")"
-    tag, err := store.Executor().Exec(ctx, "INSERT INTO " + store.Table(TableName) + insertValues, parameters...)
-    if err != nil {
-        return InsertResult{}, fmt.Errorf("insert PostgreSQL table %q: %w", TableName, err)
-    }
-    affected := tag.RowsAffected()
-    if affected != 1 {
-        return InsertResult{}, fmt.Errorf("%w: got %d", postgres_binding.ErrInsertCount, affected)
-    }
-    return InsertResult{Id: id, AffectedRows: affected}, nil
-    {{- else }}
-    return InsertResult{}, postgres_binding.ErrUnsupportedInsert
-    {{- end }}
+    return results[0], nil
 }
 
 // InsertBatch commits only a fully validated batch and returns IDs in input order.

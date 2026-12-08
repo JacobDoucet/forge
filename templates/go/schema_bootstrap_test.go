@@ -117,7 +117,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/"+name] = data
 		}
-		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go", "delete_client_test.go", "lookup_client_test.go", "update_client_test.go", "batch_create_client_test.go"} {
+		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go", "delete_client_test.go", "lookup_client_test.go", "update_client_test.go", "batch_create_client_test.go", "verified_create_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
