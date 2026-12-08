@@ -28,6 +28,7 @@ var (
 
 var ErrUnsupportedInsert = errors.New("PostgreSQL insert requires a complete model record")
 var ErrInsertCount = errors.New("PostgreSQL insert affected an unexpected number of rows")
+var ErrInsertState = errors.New("PostgreSQL insert did not preserve the expected records")
 var ErrInvalidInsertRecord = errors.New("invalid PostgreSQL insert record")
 var ErrInsertBatchLimit = errors.New("PostgreSQL insert batch exceeds the protocol parameter limit")
 var ErrInsertCommitUnknown = errors.New("PostgreSQL insert batch commit was not acknowledged")
@@ -129,8 +130,8 @@ func (store Store) Table(table string) string {
 }
 
 // ExecuteInsertBatch owns the transaction for one generated insert statement.
-// It rolls back an uncommitted batch whose affected-row count is unexpected.
-func (store Store) ExecuteInsertBatch(ctx context.Context, statement string, parameters []any, want int64) error {
+// It checks the affected count and verifies stored records before commit.
+func (store Store) ExecuteInsertBatch(ctx context.Context, statement string, parameters []any, want int64, verify func(Executor) error) error {
     err := store.write(ctx, pgx.TxOptions{}, func(tx Executor) (bool, error) {
         tag, err := tx.Exec(ctx, statement, parameters...)
         if err != nil {
@@ -138,6 +139,12 @@ func (store Store) ExecuteInsertBatch(ctx context.Context, statement string, par
         }
         if affected := tag.RowsAffected(); affected != want {
             return false, fmt.Errorf("%w: expected %d rows, got %d", ErrInsertCount, want, affected)
+        }
+        if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+            return false, fmt.Errorf("check PostgreSQL insert constraints: %w", err)
+        }
+        if err := verify(tx); err != nil {
+            return false, err
         }
         return true, nil
     })

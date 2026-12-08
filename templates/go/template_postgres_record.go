@@ -201,8 +201,15 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)
 		}
 		if create != nil {
-			path := params.OutDir + record.Package + "_api/postgres_create.go"
-			files = append(files, templates.OutFile{Path: path, Data: create})
+			batch, err := renderPostgresTemplate("postgres_batch_create", postgresBatchCreateTemplate, predicatePlan)
+			if err != nil {
+				return nil, fmt.Errorf("model %q authorized PostgreSQL batch creation: %w", table.Model, err)
+			}
+			apiPath := params.OutDir + record.Package + "_api/"
+			files = append(files,
+				templates.OutFile{Path: apiPath + "postgres_create.go", Data: create},
+				templates.OutFile{Path: apiPath + "batch_create.go", Data: batch},
+			)
 		}
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
 		if supportsLookup {

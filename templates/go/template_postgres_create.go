@@ -9,6 +9,9 @@ import (
 	"github.com/JacobDoucet/forge/utils"
 )
 
+//go:embed postgres_create/batch.go.tmpl
+var postgresBatchCreateTemplate string
+
 //go:embed postgres_create/create.go.tmpl
 var postgresCreateTemplate string
 

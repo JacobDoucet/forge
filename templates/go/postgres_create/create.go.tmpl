@@ -20,12 +20,21 @@ type postgresCreateBackend struct {
 
 type postgresCreateClient struct {
     Client
+    store postgres_binding.Store
+    batchAllowed bool
 }
 
 func newPostgresCreateClient(store postgres_binding.Store, hooks ...Hooks) Client {
     createHooks := append([]Hooks(nil), hooks...)
     createHooks = append(createHooks, Hooks{OnBeforeCreate: postgresCreatePreflight})
-    return &postgresCreateClient{Client: New(&postgresCreateBackend{store: store}, createHooks...)}
+    batchAllowed := true
+    for _, hook := range hooks {
+        if hook.OnBeforeCreate != nil || hook.OnCreate != nil {
+            batchAllowed = false
+            break
+        }
+    }
+    return &postgresCreateClient{Client: New(&postgresCreateBackend{store: store}, createHooks...), store: store, batchAllowed: batchAllowed}
 }
 
 func postgresCreatePreflight(ctx context.Context, actor permissions.Actor, obj model.Model, selection model.Projection) (model.Model, model.Projection, error) {
@@ -47,12 +56,17 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
     if result.Id == "" {
         return model.Model{}, model.Projection{}, coded_error.NewUnexpectedError("PostgreSQL create did not produce an identifier")
     }
+    response, visible, _ := postgresCreateProjection(actor, result, written)
+    return response, visible, nil
+}
+
+func postgresCreateProjection(actor permissions.Actor, result model.Model, written model.Projection) (model.Model, model.Projection, bool) {
     query := model.WhereClause{IdEq: &result.Id}
     {{- range .ScopeFields }}
     query.{{ . }}Eq = &result.{{ . }}
     {{- end }}
     if _, err := model.ApplyActorReadPermissionsToWhereClause(actor, query); err != nil {
-        return model.Model{}, model.NewProjection(false), nil
+        return model.Model{}, model.NewProjection(false), false
     }
     visible := model.ProjectReadPermissions(written, actor)
     response := model.Model{Id: result.Id}
@@ -64,16 +78,32 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
     if visible.Created {
         response.Created = result.Created
     }
-    return response, visible, nil
+    return response, visible, true
 }
 
 func (backend *postgresCreateBackend) Create(ctx context.Context, obj model.Model, selection model.Projection) (model.Model, error) {
+    row, result, err := preparePostgresCreateRow(obj, selection)
+    if err != nil {
+        return model.Model{}, err
+    }
+    inserted, err := postgres_record.Insert(ctx, backend.store, row)
+    if errors.Is(err, postgres_binding.ErrInvalidInsertRecord) {
+        return model.Model{}, coded_error.NewInvalidRequestError("invalid PostgreSQL create record")
+    }
+    if err != nil {
+        return model.Model{}, coded_error.NewUnexpectedError("PostgreSQL create failed")
+    }
+    result.Id = inserted.Id
+    return result, nil
+}
+
+func preparePostgresCreateRow(obj model.Model, selection model.Projection) (postgres_record.FullRow, model.Model, error) {
     if !selection.Created || obj.Id != "" {
-        return model.Model{}, coded_error.NewInvalidRequestError("PostgreSQL create requires a generated ID and actor trace")
+        return postgres_record.FullRow{}, model.Model{}, coded_error.NewInvalidRequestError("PostgreSQL create requires a generated ID and actor trace")
     }
     {{- range .ScopeFields }}
     if !selection.{{ . }} || obj.{{ . }} == "" {
-        return model.Model{}, coded_error.NewUnauthorizedError("create requires a writable access-scope field")
+        return postgres_record.FullRow{}, model.Model{}, coded_error.NewUnauthorizedError("create requires a writable access-scope field")
     }
     {{- end }}
     var row postgres_record.FullRow
@@ -83,7 +113,7 @@ func (backend *postgresCreateBackend) Create(ctx context.Context, obj model.Mode
         {{- if .Timestamp }}
         value, err := postgres_value.Timestamp(&obj.{{ .GoName }})
         if err != nil {
-            return model.Model{}, coded_error.NewInvalidRequestError({{ quote (print "invalid timestamp in field " .LogicalName) }})
+            return postgres_record.FullRow{}, model.Model{}, coded_error.NewInvalidRequestError({{ quote (print "invalid timestamp in field " .LogicalName) }})
         }
         row.{{ .GoName }} = value
         result.{{ .GoName }} = *value
@@ -99,19 +129,11 @@ func (backend *postgresCreateBackend) Create(ctx context.Context, obj model.Mode
     {{- end }}
     at, err := postgres_value.Timestamp(&obj.Created.At)
     if err != nil {
-        return model.Model{}, coded_error.NewUnexpectedError("PostgreSQL actor trace could not be encoded")
+        return postgres_record.FullRow{}, model.Model{}, coded_error.NewUnexpectedError("PostgreSQL actor trace could not be encoded")
     }
     obj.Created.At = *at
     row.Audit.Created = &obj.Created
     result.Created = obj.Created
 
-    inserted, err := postgres_record.Insert(ctx, backend.store, row)
-    if errors.Is(err, postgres_binding.ErrInvalidInsertRecord) {
-        return model.Model{}, coded_error.NewInvalidRequestError("invalid PostgreSQL create record")
-    }
-    if err != nil {
-        return model.Model{}, coded_error.NewUnexpectedError("PostgreSQL create failed")
-    }
-    result.Id = inserted.Id
-    return result, nil
+    return row, result, nil
 }
