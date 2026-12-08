@@ -149,19 +149,21 @@ func TestLegacyMongoScalarSearchOrder(t *testing.T) {
 	projection.Title = true
 	actor := permissions.NewSuperActor()
 	for _, tc := range []struct {
-		name        string
-		sort        task.SortParams
-		limit, skip int
-		want        []string
+		name               string
+		sort               task.SortParams
+		limit, skip, total int
+		where              task.WhereClause
+		want               []string
 	}{
-		{"ascending then descending", task.SortParams{AssigneeId: 2, Title: -3}, 5, 0, []string{missing, empty, highTitle, lowTitle, last}},
-		{"descending then ascending", task.SortParams{AssigneeId: -2, Title: 3}, 5, 0, []string{last, lowTitle, highTitle, empty, missing}},
-		{"offset in ascending order", task.SortParams{AssigneeId: 2, Title: -3}, 2, 2, []string{highTitle, lowTitle}},
-		{"offset in descending order", task.SortParams{AssigneeId: -2, Title: 3}, 2, 1, []string{lowTitle, highTitle}},
-		{"offset past matching rows", task.SortParams{AssigneeId: 2, Title: -3}, 2, 5, nil},
+		{"ascending then descending", task.SortParams{AssigneeId: 2, Title: -3}, 5, 0, 5, task.WhereClause{}, []string{missing, empty, highTitle, lowTitle, last}},
+		{"descending then ascending", task.SortParams{AssigneeId: -2, Title: 3}, 5, 0, 5, task.WhereClause{}, []string{last, lowTitle, highTitle, empty, missing}},
+		{"offset in ascending order", task.SortParams{AssigneeId: 2, Title: -3}, 2, 2, 5, task.WhereClause{}, []string{highTitle, lowTitle}},
+		{"offset in descending order", task.SortParams{AssigneeId: -2, Title: 3}, 2, 1, 5, task.WhereClause{}, []string{lowTitle, highTitle}},
+		{"offset past matching rows", task.SortParams{AssigneeId: 2, Title: -3}, 2, 5, 5, task.WhereClause{}, nil},
+		{"filtered count before offset", task.SortParams{AssigneeId: 2, Title: -3}, 1, 1, 2, task.WhereClause{AssigneeIdEq: scalarSearchValue("A")}, []string{lowTitle}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			page, _, err := client.Search(ctx, actor, task.WhereClause{}, task_api.QueryOptions{Projection: &projection, Sort: tc.sort, Limit: tc.limit, Skip: tc.skip})
+			page, _, err := client.Search(ctx, actor, tc.where, task_api.QueryOptions{Projection: &projection, Sort: tc.sort, Limit: tc.limit, Skip: tc.skip})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,8 +171,8 @@ func TestLegacyMongoScalarSearchOrder(t *testing.T) {
 			for _, row := range page.Data {
 				ids = append(ids, row.Id)
 			}
-			if !slices.Equal(ids, tc.want) {
-				t.Fatalf("ordered row IDs %v, want %v", ids, tc.want)
+			if !slices.Equal(ids, tc.want) || page.Total != tc.total || page.Skip != tc.skip {
+				t.Fatalf("ordered row IDs %v, total=%d, skip=%d, want %v, %d, %d", ids, page.Total, page.Skip, tc.want, tc.total, tc.skip)
 			}
 		})
 	}

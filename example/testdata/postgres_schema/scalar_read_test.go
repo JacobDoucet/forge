@@ -144,13 +144,13 @@ func TestAuthoritativeScalarReadRejectsReplica(t *testing.T) {
 
 	for _, searchID := range []string{id, "000000000000000000000001"} {
 		rows, projection, err := readPostgresSearchPage(ctx, replicaStores["work"], actor, create_record.WhereClause{IdEq: &searchID}, NewProjection(true), create_record.SortParams{}, postgres_read.PageBounds{Limit: 2})
-		if rows != nil || projection != (Projection{}) || !errors.Is(err, postgres_read.ErrReadReplica) {
+		if rows.Data != nil || rows.Total != 0 || rows.Skip != 0 || projection != (Projection{}) || !errors.Is(err, postgres_read.ErrReadReplica) {
 			t.Fatalf("authoritative search on standby returned %+v, %+v and %v", rows, projection, err)
 		}
 	}
 
 	rows, projection, err := readPostgresSearchOptions(ctx, replicaStores["work"], actor, create_record.WhereClause{IdEq: &id}, QueryOptions{Limit: 2, Skip: 1})
-	if rows != nil || projection != (Projection{}) || !errors.Is(err, postgres_read.ErrReadReplica) {
+	if rows.Data != nil || rows.Total != 0 || rows.Skip != 0 || projection != (Projection{}) || !errors.Is(err, postgres_read.ErrReadReplica) {
 		t.Fatalf("offset masked standby: %+v, %+v, %v", rows, projection, err)
 	}
 
