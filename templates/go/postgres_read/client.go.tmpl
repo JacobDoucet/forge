@@ -144,10 +144,13 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
         }
         observed := result
         observed.Data = slices.Clone(result.Data)
-        {{- if or .SearchArrays .SearchScalarMaps .HasPageCollections}}
+        {{- if or .SearchArrays .SearchScalarMaps .HasPageCollections .SearchDocumentLists}}
         // Each hook owns its copy of the mutable collection fields.
         for i := range observed.Data {
             {{- range .SearchArrays}}
+            observed.Data[i].{{.Accessor}} = slices.Clone(observed.Data[i].{{.Accessor}})
+            {{- end}}
+            {{- range .SearchDocumentLists}}
             observed.Data[i].{{.Accessor}} = slices.Clone(observed.Data[i].{{.Accessor}})
             {{- end}}
             {{- range .SearchScalarMaps}}
@@ -395,38 +398,51 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
         {{- $projection = printf "%s.%sFields" $projection .Accessor}}
         {{- end}}
         {{$projection}}.{{.Accessor}} = true
+        {{- $output := printf "value.%s" .ModelPath}}
+        {{- if .ListElements}}
+        {{- $output = printf "value.%s[i].%s" .Root .Accessor}}
+        if row.{{.Root}} != nil {
+            ensurePostgresReadDocumentList(&value.{{.Root}}, len(row.{{.Root}}))
+            for i := range row.{{.Root}} {
+                member, _ := row.{{.Root}}[i].{{.Accessor}}.Value()
+        {{- else}}
         if parent0 := row.{{.Root}}; parent0 != nil {
             {{- range .Parents}}
             if parent{{.Reached}}, _ := parent{{.Previous}}.{{.Accessor}}.Value(); parent{{.Reached}} != nil {
             {{- end}}
             member, _ := parent{{.Depth}}.{{.Accessor}}.Value()
+        {{- end}}
             if member != nil {
                 {{- if and .Map .PublicInt}}
                 converted, err := postgresReadIntMap(*member)
                 if err != nil {
                     return Model{}, Projection{}, err
                 }
-                value.{{.ModelPath}} = converted
+                {{$output}} = converted
                 {{- else if .Map}}
-                value.{{.ModelPath}} = postgresReadMap(*member)
+                {{$output}} = postgresReadMap(*member)
                 {{- else if and .ElementType .PublicInt}}
                 converted, err := postgresReadIntList(*member)
                 if err != nil {
                     return Model{}, Projection{}, err
                 }
-                value.{{.ModelPath}} = converted
+                {{$output}} = converted
                 {{- else if .PublicInt}}
                 converted := int(*member)
                 if int64(converted) != *member {
                     return Model{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search returned an integer document member outside the supported range")
                 }
-                value.{{.ModelPath}} = converted
+                {{$output}} = converted
                 {{- else}}
-                value.{{.ModelPath}} = *member
+                {{$output}} = *member
                 {{- end}}
             }
+            {{- if .ListElements}}
+            }
+            {{- else}}
             {{- range .Parents}}
             }
+            {{- end}}
             {{- end}}
         }
     }
@@ -494,6 +510,14 @@ func postgresReadIntMap(source map[string]*int64) (map[string]int, error) {
         result[key] = converted
     }
     return result, nil
+}
+{{- end}}
+
+{{- if .HasListPageMembers}}
+func ensurePostgresReadDocumentList[T any](destination *[]T, count int) {
+    if *destination == nil {
+        *destination = make([]T, count)
+    }
 }
 {{- end}}
 

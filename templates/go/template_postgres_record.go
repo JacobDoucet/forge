@@ -481,7 +481,7 @@ func supportsPostgresSearchDocuments(record postgresRecordPlan, members []postgr
 		if field.DocumentPackage == "" {
 			continue
 		}
-		if field.Map || field.DocumentList || !supportsPostgresSearchObject(field.Name, byPackage[field.DocumentPackage], byPackage, selectable) {
+		if field.Map || !supportsPostgresSearchObject(field.Name, byPackage[field.DocumentPackage], byPackage, selectable) {
 			return false
 		}
 	}

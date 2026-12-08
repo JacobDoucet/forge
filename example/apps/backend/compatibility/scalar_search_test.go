@@ -783,3 +783,47 @@ func TestLegacyMongoNestedScalarCollectionProjection(t *testing.T) {
 		t.Fatalf("populated collection value changed: %+v", row)
 	}
 }
+
+func TestLegacyMongoDocumentListMemberProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const present = "000000000000000000000004"
+	const exact = int64(9007199254740993)
+	first := bson.M{"text": "first", "sequence": exact, "authorId": "unselected"}
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, null), "comments": nil},
+		bson.M{"_id": searchObjectID(t, empty), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, present), "comments": bson.A{first, bson.M{"sequence": nil, "authorId": "unselected"}, first}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projection := task_api.NewProjection(false)
+	projection.Id, projection.Comments = true, true
+	projection.CommentsFields.Text, projection.CommentsFields.Sequence = true, true
+	client := task_api.NewMongoBackedClient(db)
+	result, visible, err := client.Search(ctx, permissions.NewSuperActor(), task.WhereClause{}, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 4 || len(result.Data) != 4 || visible != projection {
+		t.Fatalf("document list MongoDB Search returned %+v, %+v, %v", result, visible, err)
+	}
+	rows := make(map[string][]task_comment.Model, len(result.Data))
+	for _, row := range result.Data {
+		rows[row.Id] = row.Comments
+	}
+	for _, id := range []string{absent, null} {
+		if list, ok := rows[id]; !ok || list != nil {
+			t.Fatalf("missing or null document list changed at %s: %+v", id, list)
+		}
+	}
+	if list := rows[empty]; list == nil || len(list) != 0 {
+		t.Fatalf("empty document list changed: %+v", list)
+	}
+	want := []task_comment.Model{{Text: "first", Sequence: exact}, {}, {Text: "first", Sequence: exact}}
+	if !slices.Equal(rows[present], want) {
+		t.Fatalf("projected document list changed order or values: %+v", rows[present])
+	}
+}
