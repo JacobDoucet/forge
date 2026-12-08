@@ -137,7 +137,10 @@ func DecodeProjectedMember[T any](data []byte, required bool, normalize func(*T)
         fields["member"] = members[0]
     }
     value, err := Take(fields, "member", required, normalize)
-    return value, true, err
+    if err != nil {
+        return Field[T]{}, false, fmt.Errorf("invalid projected JSONB member")
+    }
+    return value, true, nil
 }
 
 func RejectUnknown(fields Object) error {
