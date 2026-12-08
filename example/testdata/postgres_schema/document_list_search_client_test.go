@@ -127,13 +127,16 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 	store := postgres_search_fixture.Stores(t, ctx, "document_list_text_filter", trace)[record.StoreName]
 	worker := &postgres_search_fixture.Worker{}
 	const literal = "Quoted ' $3"
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
 	const emptyText = "000000000000000000000004"
 	const repeated = "000000000000000000000005"
 	const oneMatch = "000000000000000000000006"
 	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
-        ('000000000000000000000001','absent',NULL),
-        ('000000000000000000000002','empty','[]'),
-        ('000000000000000000000003','null or omitted','[{"count":1,"nullableText":null},{"count":2}]'),
+        ($6,'absent',NULL),
+        ($7,'empty','[]'),
+        ($8,'null or omitted','[{"count":1,"nullableText":null},{"count":2}]'),
         ($1,'empty text','[{"count":1,"nullableText":""}]'),
         ($2,'repeated',pg_catalog.jsonb_build_array(
             pg_catalog.jsonb_build_object('count',1,'nullableText',$4::pg_catalog.text,'privateText','hidden'),
@@ -141,7 +144,7 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
         ($3,'one match',pg_catalog.jsonb_build_array(
             pg_catalog.jsonb_build_object('count',3,'nullableText',$5::pg_catalog.text),
             pg_catalog.jsonb_build_object('count',4,'nullableText',$4::pg_catalog.text)))`,
-		emptyText, repeated, oneMatch, literal, strings.ToLower(literal))
+		emptyText, repeated, oneMatch, literal, strings.ToLower(literal), absent, empty, nullOrOmitted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +190,48 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 		}
 	}
 
+	different := literal
+	operands := []string{"", literal}
+	var noOperands []string
+	for _, tc := range []struct {
+		name  string
+		where document.WhereClause
+		args  []any
+		want  []string
+	}{
+		{"membership", document.WhereClause{NullableTextIn: &operands}, []any{path, "", literal}, []string{emptyText, repeated, oneMatch}},
+		{"inequality", document.WhereClause{NullableTextNe: &different}, []any{path, literal}, []string{absent, empty, nullOrOmitted, emptyText}},
+		{"negative membership", document.WhereClause{NullableTextNin: &operands}, []any{path, "", literal}, []string{absent, empty, nullOrOmitted}},
+		{"empty positive membership", document.WhereClause{NullableTextIn: &noOperands}, nil, nil},
+		{"empty negative membership", document.WhereClause{NullableTextNin: &noOperands}, nil, []string{absent, empty, nullOrOmitted, emptyText, repeated, oneMatch}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := document_list_search_record.WhereClause{Profiles: &tc.where}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, literal) ||
+				strings.Contains(filter, "jsonb_array_elements") != (len(tc.args) > 0) {
+				t.Fatalf("unexpected bound member predicate %q, %v, %v", filter, args, err)
+			}
+			result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible != projection {
+				t.Fatalf("member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	tooManyParameters := document_list_search_record.WhereClause{Profiles: &document.WhereClause{NullableTextIn: &operands}}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, worker, tooManyParameters, 65533)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("member filter exceeded its parameter budget: %q, %v, %v", filter, args, err)
+	}
+
 	_, err = store.Executor().Exec(ctx, "UPDATE "+store.Table(record.TableName)+` SET "privateProfiles"='[{"count":1,"nullableText":"hidden"}]' WHERE id=$1`, repeated)
 	if err != nil {
 		t.Fatal(err)
@@ -212,9 +257,21 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 		}
 	}
 
+	for _, protected := range []document_list_search_record.WhereClause{
+		{Profiles: &document.WhereClause{PrivateTextNin: &noOperands}},
+		{PrivateProfiles: &document.WhereClause{NullableTextIn: &noOperands}},
+	} {
+		trace.Statement = ""
+		result, visible, err := client.Search(ctx, worker, protected, QueryOptions{Projection: &projection})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Data != nil ||
+			result.Total != 0 || visible != (Projection{}) || trace.Statement != "" {
+			t.Fatalf("empty membership skipped member authorization: %+v, %+v, %v, query %q", result, visible, err, trace.Statement)
+		}
+	}
+
 	field := core.NewField[string](core.FieldSpec{Model: "DocumentListSearchRecord", Name: "profiles.nullableText"})
-	unsupported := field.Ne(literal)
-	filter, args, err := record.AuthorizeSearchFilter(ctx, store, worker, &unsupported, 0)
+	unsupported := field.Exists()
+	filter, args, err = record.AuthorizeSearchFilter(ctx, store, worker, &unsupported, 0)
 	if filter != "" || args != nil || !errors.Is(err, core.ErrUnsupported) {
 		t.Fatalf("unsupported internal member predicate reached SQL: %q, %v, %v", filter, args, err)
 	}
