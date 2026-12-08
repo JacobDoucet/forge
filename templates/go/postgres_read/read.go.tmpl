@@ -92,7 +92,7 @@ func (authority Authority) compileSearchFilter(scope mutation.Predicate, predica
     }
     caller := *predicate
     schema := postgres_predicate.Schema(searchColumns)
-    if err := schema.CheckPredicateAccess(caller, func(field mutation.FieldSpec) error {
+    if err := schema.CheckSearchPredicateAccess(caller, func(field mutation.FieldSpec) error {
         if !authority.canRead(field.Name) {
             return mutation.ErrUnauthorized
         }
@@ -100,7 +100,7 @@ func (authority Authority) compileSearchFilter(scope mutation.Predicate, predica
     }); err != nil {
         return "", nil, err
     }
-    callerFilter, callerValues, err := postgres_predicate.Compile(searchColumns, caller, offset+len(values))
+    callerFilter, callerValues, err := postgres_predicate.CompileSearch(searchColumns, caller, offset+len(values))
     if err != nil {
         return "", nil, err
     }

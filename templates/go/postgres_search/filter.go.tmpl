@@ -24,26 +24,32 @@ func preparePostgresSearchFilter(ctx context.Context, store postgres_binding.Sto
 
 func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, error) {
     var terms []mutation.Predicate
-    {{- range .Options }}
-    if where.{{.Property}} != nil {
-        {{- if .Comparison }}
-        terms = append(terms, postgresSearchComparison({{quote .Field}}, *where.{{.Property}}, mutation.{{.Comparison}}))
-        {{- else if .Membership }}
-        values := *where.{{.Property}}
-        if len(values) > mutation.MaxPredicateOperands {
-            return nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Property}})
-        }
-        terms = append(terms, postgresSearchMembership({{quote .Field}}, values, {{.Negated}}))
-        {{- else }}
-        return nil, fmt.Errorf("%w: PostgreSQL search option %s", mutation.ErrUnsupported, {{quote .Property}})
-        {{- end }}
-    }
-    {{- end }}
+    {{- template "searchOptions" .Options }}
     if len(terms) == 0 {
         return nil, nil
     }
     return mutation.Where(mutation.And(terms...)), nil
 }
+
+{{- define "searchOptions" }}
+    {{- range . }}
+    if {{.Access}} != nil {
+        {{- if .Comparison }}
+        terms = append(terms, postgresSearchComparison({{quote .Field}}, *{{.Access}}, mutation.{{.Comparison}}))
+        {{- else if .Membership }}
+        values := *{{.Access}}
+        if len(values) > mutation.MaxPredicateOperands {
+            return nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Field}})
+        }
+        terms = append(terms, postgresSearchMembership({{quote .Field}}, values, {{.Negated}}))
+        {{- else if .Nested }}
+        {{- template "searchOptions" .Children }}
+        {{- else }}
+        return nil, fmt.Errorf("%w: PostgreSQL search option %s", mutation.ErrUnsupported, {{quote .Access}})
+        {{- end }}
+    }
+    {{- end }}
+{{- end }}
 
 func postgresSearchComparison[T any](name string, value T, operator mutation.Kind) mutation.Predicate {
     field := mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
@@ -66,13 +72,6 @@ func postgresSearchComparison[T any](name string, value T, operator mutation.Kin
 
 func postgresSearchMembership[T any](name string, values []T, negated bool) mutation.Predicate {
     field := mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
-    if len(values) == 0 {
-        // Keep a reference to the field through authorization for both cases.
-        if negated {
-            return mutation.Or(field.Exists(), field.IsMissing())
-        }
-        return mutation.And(field.Exists(), field.IsMissing())
-    }
     if negated {
         return field.NotIn(values...)
     }

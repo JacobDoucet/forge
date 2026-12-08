@@ -12,8 +12,10 @@ var postgresSearchFilterTemplate string
 
 func renderPostgresSearchFilter(params GenParams, model types.Object, predicate postgresPredicatePlan) ([]byte, error) {
 	type searchOption struct {
-		Property, Field, Comparison string
-		Membership, Negated         bool
+		Access, Field, Comparison string
+		Membership, Negated       bool
+		Nested                    bool
+		Children                  []searchOption
 	}
 	type sortOption struct {
 		Property, Field string
@@ -36,18 +38,40 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 		SearchOperatorLessThan:           "Lt",
 		SearchOperatorLessThanOrEqual:    "Lte",
 	}
-	for _, field := range model.ListFields() {
-		for _, option := range getWhereClause(field, params.Registry) {
-			op := option.Operator
-			next := searchOption{Property: option.FormatSearchOptionName(), Field: field.Name}
-			if scalar[field.Name] {
-				next.Comparison = comparisons[op]
-				next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
-				next.Negated = op == SearchOperatorNotIn
-			}
-			plan.Options = append(plan.Options, next)
-		}
+	documents := make(map[string]bool, len(predicate.SearchDocuments))
+	for _, field := range predicate.SearchDocuments {
+		documents[field.Name] = len(field.Path) != 0
 	}
+	var options func(types.Object, string, string) []searchOption
+	options = func(object types.Object, parent, access string) []searchOption {
+		var result []searchOption
+		for _, field := range object.ListFields() {
+			name := mutationJoin(parent, field.Name)
+			leaf, documentPath := documents[name]
+			for _, option := range getWhereClause(field, params.Registry) {
+				op := option.Operator
+				next := searchOption{Access: access + "." + option.FormatSearchOptionName(), Field: name}
+				if scalar[name] {
+					next.Comparison = comparisons[op]
+					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
+					next.Negated = op == SearchOperatorNotIn
+				} else if documentPath && leaf {
+					if op == SearchOperatorEqual {
+						next.Comparison = comparisons[op]
+					}
+					next.Membership = op == SearchOperatorIn
+				} else if documentPath && op == SearchOperatorNestedObject {
+					if child, ok := mutationEmbedded(field, params.Registry); ok {
+						next.Nested = true
+						next.Children = options(child, name, next.Access)
+					}
+				}
+				result = append(result, next)
+			}
+		}
+		return result
+	}
+	plan.Options = options(model, "", "where")
 	for _, field := range templates.ListAllIndexFields(model) {
 		plan.SortOptions = append(plan.SortOptions, sortOption{
 			Property: field.FormatSortParam(), Field: field.Name, Supported: scalar[field.Name],

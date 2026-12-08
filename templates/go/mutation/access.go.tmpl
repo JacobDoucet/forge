@@ -37,6 +37,14 @@ func (s Schema) CheckPredicateAccess(predicate Predicate, read func(FieldSpec) e
     return s.visitPredicateFields(predicate, read)
 }
 
+// CheckSearchPredicateAccess includes the fields of empty membership predicates.
+func (s Schema) CheckSearchPredicateAccess(predicate Predicate, read func(FieldSpec) error) error {
+    if err := s.ValidateSearchPredicate(predicate); err != nil {
+        return err
+    }
+    return s.visitPredicateFields(predicate, read)
+}
+
 func (s Schema) visitPredicateFields(predicate Predicate, read func(FieldSpec) error) error {
     switch predicate.Kind() {
     case AndKind, OrKind, NotKind:

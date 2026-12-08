@@ -11,6 +11,8 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_reservation"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -75,33 +77,40 @@ func TestLegacyMongoScalarSearchFilter(t *testing.T) {
 		{"conjunction", task.WhereClause{DescriptionIn: scalarSearchValue([]string{text, ""}), Counter32Eq: scalarSearchValue(int32(0))}, []string{empty}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			where, err := tc.where.ToMongoWhereClause()
-			if err != nil {
-				t.Fatal(err)
-			}
-			query, err := where.GetLookupQuery()
-			if err != nil {
-				t.Fatal(err)
-			}
-			cursor, err := col.Find(ctx, query, options.Find().SetProjection(bson.M{"_id": 1}).SetSort(bson.D{{Key: "_id", Value: 1}}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var rows []struct {
-				ID primitive.ObjectID `bson:"_id"`
-			}
-			if err := cursor.All(ctx, &rows); err != nil {
-				t.Fatal(err)
-			}
-			got := make([]string, 0, len(rows))
-			for _, row := range rows {
-				got = append(got, row.ID.Hex())
-			}
+			got := searchMongoFixtureIDs(t, ctx, col, tc.where)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("matched %v, want %v", got, tc.want)
 			}
 		})
 	}
+}
+
+func searchMongoFixtureIDs(t *testing.T, ctx context.Context, col *mongo.Collection, where task.WhereClause) []string {
+	t.Helper()
+
+	mongoWhere, err := where.ToMongoWhereClause()
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := mongoWhere.GetLookupQuery()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := col.Find(ctx, query, options.Find().SetProjection(bson.M{"_id": 1}).SetSort(bson.D{{Key: "_id", Value: 1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		ID primitive.ObjectID `bson:"_id"`
+	}
+	if err := cursor.All(ctx, &rows); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(rows))
+	for _, row := range rows {
+		got = append(got, row.ID.Hex())
+	}
+	return got
 }
 
 func searchObjectID(t *testing.T, value string) primitive.ObjectID {
@@ -188,6 +197,61 @@ func TestLegacyMongoScalarSearchOrder(t *testing.T) {
 			}
 			if !slices.Equal(ids, tc.want) || page.Total != tc.total || page.Skip != tc.skip {
 				t.Fatalf("ordered row IDs %v, total=%d, skip=%d, want %v, %d, %d", ids, page.Total, page.Skip, tc.want, tc.total, tc.skip)
+			}
+		})
+	}
+}
+
+func TestLegacyMongoNestedTextFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+
+	const missingDocument = "000000000000000000000001"
+	const missingLeaf = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const emptyText = "000000000000000000000004"
+	const match = "000000000000000000000005"
+	const other = "000000000000000000000006"
+	const literal = "O'Reilly $3"
+	embedded := func(value any) bson.M {
+		return bson.M{"detail": bson.M{"text": value}}
+	}
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, missingDocument)},
+		bson.M{"_id": searchObjectID(t, missingLeaf), "reservation": bson.M{"detail": bson.M{}}},
+		bson.M{"_id": searchObjectID(t, explicitNull), "reservation": embedded(nil)},
+		bson.M{"_id": searchObjectID(t, emptyText), "reservation": embedded("")},
+		bson.M{"_id": searchObjectID(t, match), "reservation": embedded(literal)},
+		bson.M{"_id": searchObjectID(t, other), "reservation": embedded(strings.ToLower(literal))},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	nested := func(leaf task_comment.WhereClause) task.WhereClause {
+		return task.WhereClause{Reservation: &task_reservation.WhereClause{Detail: &leaf}}
+	}
+	var nilList []string
+	rootAndNested := nested(task_comment.WhereClause{TextIn: scalarSearchValue([]string{literal, ""})})
+	rootAndNested.IdEq = scalarSearchValue(emptyText)
+	for _, tc := range []struct {
+		name  string
+		where task.WhereClause
+		want  []string
+	}{
+		{"empty embedded clause", task.WhereClause{Reservation: &task_reservation.WhereClause{}}, []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other}},
+		{"equality", nested(task_comment.WhereClause{TextEq: scalarSearchValue(literal)}), []string{match}},
+		{"membership", nested(task_comment.WhereClause{TextIn: scalarSearchValue([]string{literal, ""})}), []string{emptyText, match}},
+		{"same-leaf conjunction", nested(task_comment.WhereClause{TextEq: scalarSearchValue(literal), TextIn: scalarSearchValue([]string{literal, ""})}), []string{match}},
+		{"contradictory same-leaf conjunction", nested(task_comment.WhereClause{TextEq: scalarSearchValue(literal), TextIn: scalarSearchValue([]string{""})}), nil},
+		{"empty list", nested(task_comment.WhereClause{TextIn: scalarSearchValue([]string{})}), nil},
+		{"nil list", nested(task_comment.WhereClause{TextIn: &nilList}), nil},
+		{"root and nested conjunction", rootAndNested, []string{emptyText}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, tc.where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
 			}
 		})
 	}

@@ -46,7 +46,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") ||
 			strings.HasPrefix(file.Path, "generated/actor_role/") || strings.HasPrefix(file.Path, "generated/permissions/") ||
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
-			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") {
+			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/nested_record/") || file.Path == "generated/nested_record_api/postgres_search_filter.go" ||
+			strings.HasPrefix(file.Path, "generated/envelope/") || strings.HasPrefix(file.Path, "generated/document/") ||
+			strings.HasPrefix(file.Path, "generated/document_link/") || strings.HasPrefix(file.Path, "generated/empty_details/") {
 			generated[file.Path] = file.Data
 		}
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
@@ -124,6 +127,11 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/create_record_api/"+name] = data
 		}
+		nestedWhere, err := os.ReadFile(filepath.Join(fixture, "nested_where_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated["generated/nested_record_api/nested_where_test.go"] = nestedWhere
 		for path, data := range generated {
 			out := filepath.Join(dir, filepath.FromSlash(path))
 			if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
