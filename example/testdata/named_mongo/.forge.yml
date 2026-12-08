@@ -1,0 +1,9 @@
+specDir: spec
+go:
+  outDir: generated
+  pkgRoot: github.com/JacobDoucet/forge/example/apps/backend/generated
+persistence:
+  stores:
+    default: mongo
+    archive: mongo
+  eventStore: archive

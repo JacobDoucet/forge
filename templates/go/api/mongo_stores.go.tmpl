@@ -1,0 +1,50 @@
+type StoreBinding interface {
+    isStoreBinding()
+}
+
+type mongoStoreBinding struct {
+    database *mongo.Database
+}
+
+func (mongoStoreBinding) isStoreBinding() {}
+
+// BindMongoStore registers a MongoDB handle owned by the application.
+func BindMongoStore(db *mongo.Database) StoreBinding {
+    return mongoStoreBinding{database: db}
+}
+
+type StoreBindings map[string]StoreBinding
+
+// NewStoreBackedClient validates all declared bindings before wiring model clients.
+func NewStoreBackedClient(bindings StoreBindings) (*CustomClient, error) {
+    databases := make(map[string]*mongo.Database)
+    type databaseKey struct {
+        client *mongo.Client
+        name string
+    }
+    boundNames := make(map[databaseKey]string)
+    for _, store := range []string{
+        {{- range ListStoreNames }}
+        {{ printf "%q" . }},
+        {{- end }}
+    } {
+        binding, ok := bindings[store].(mongoStoreBinding)
+        if !ok || binding.database == nil {
+            return nil, fmt.Errorf("store %q requires a MongoDB database binding", store)
+        }
+        key := databaseKey{client: binding.database.Client(), name: binding.database.Name()}
+        if other, exists := boundNames[key]; exists {
+            return nil, fmt.Errorf("stores %q and %q share a MongoDB database on the same client", other, store)
+        }
+        boundNames[key] = store
+        databases[store] = binding.database
+    }
+    if len(bindings) != len(databases) {
+        return nil, fmt.Errorf("unexpected named store binding")
+    }
+    client := NewUnimplementedClient()
+    {{- range ListMongoObjects }}
+    client.Use{{ UCC .Name }}Client({{ GetApiPackageName . }}.NewMongoBackedClient(databases[{{ printf "%q" (GetCollectionStore .) }}]))
+    {{- end }}
+    return &client, nil
+}

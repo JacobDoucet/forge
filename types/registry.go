@@ -3,6 +3,7 @@ package types
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/JacobDoucet/forge/utils"
@@ -45,7 +46,16 @@ type Registry interface {
 }
 
 func NewRegistry(goPkgRoot string, kotlinPkgRoot string) Registry {
+	return newRegistry(goPkgRoot, kotlinPkgRoot, nil)
+}
+
+func NewRegistryWithStores(goPkgRoot, kotlinPkgRoot string, stores map[string]StoreEngine) Registry {
+	return newRegistry(goPkgRoot, kotlinPkgRoot, maps.Clone(stores))
+}
+
+func newRegistry(goPkgRoot, kotlinPkgRoot string, stores map[string]StoreEngine) Registry {
 	return &registry{
+		stores:             stores,
 		pkgRoot:            goPkgRoot,
 		kotlinPkgRoot:      kotlinPkgRoot,
 		objects:            make(map[string]Object),
@@ -60,6 +70,7 @@ func NewRegistry(goPkgRoot string, kotlinPkgRoot string) Registry {
 }
 
 type registry struct {
+	stores             map[string]StoreEngine
 	pkgRoot            string
 	kotlinPkgRoot      string
 	objects            map[string]Object

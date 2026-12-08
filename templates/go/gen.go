@@ -3,6 +3,7 @@ package model_template_go
 import (
 	"embed"
 	"go/format"
+	"slices"
 	"strings"
 	"errors"
 	"fmt"
@@ -19,9 +20,18 @@ type GenParams struct {
 	Registry types.Registry
 	OutDir   string
 	PkgRoot  string
+	MongoStores []string
 }
 
 func Gen(params GenParams) ([]templates.OutFile, error) {
+	for _, collection := range params.Registry.ListCollections() {
+		if collection.Type == string(types.CollectionTypeMongo) &&
+			(collection.Store != "" || len(params.MongoStores) != 0) &&
+			!slices.Contains(params.MongoStores, collection.Store) {
+			return nil, fmt.Errorf("collection %q has no configured MongoDB store for %q", collection.Name, collection.Store)
+		}
+	}
+
 	var outFiles []templates.OutFile
 
 	var err error
@@ -133,7 +143,11 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("http_server/routes.go", NewHTTPServerRoutesGoGenerator, templates.GoTemplateContext{})
 	genFile("api/model.go", NewApiModelGoGenerator, templates.GoTemplateContext{})
-	genFile("api/mongo.go", NewApiMongoGoGenerator, templates.GoTemplateContext{})
+	if len(params.MongoStores) == 0 {
+		genFile("api/mongo.go", NewApiMongoGoGenerator, templates.GoTemplateContext{})
+	} else {
+		genFile("api/mongo.go", newNamedMongoApiGenerator(params.MongoStores), templates.GoTemplateContext{})
+	}
 
 	for _, o := range params.Registry.ListObjects() {
 		if o.HasMCPMethods() {
