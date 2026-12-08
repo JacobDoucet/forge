@@ -116,6 +116,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             Name: {{quote .Name}},
             Path: {{quote .Name}},
             {{- if .ListTextMember}}
+            Ordered: true,
             Encode: {{.Encode}},
             {{- else if .JSONList}}
             Array: true,

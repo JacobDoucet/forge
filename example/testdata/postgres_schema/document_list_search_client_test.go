@@ -190,7 +190,7 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 		}
 	}
 
-	different := literal
+	different, middle := literal, "middle"
 	operands := []string{"", literal}
 	var noOperands []string
 	for _, tc := range []struct {
@@ -204,6 +204,11 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 		{"negative membership", document.WhereClause{NullableTextNin: &operands}, []any{path, "", literal}, []string{absent, empty, nullOrOmitted}},
 		{"empty positive membership", document.WhereClause{NullableTextIn: &noOperands}, nil, nil},
 		{"empty negative membership", document.WhereClause{NullableTextNin: &noOperands}, nil, []string{absent, empty, nullOrOmitted, emptyText, repeated, oneMatch}},
+		{"exclusive lower bound", document.WhereClause{NullableTextGt: &different}, []any{path, literal}, []string{oneMatch}},
+		{"inclusive lower bound", document.WhereClause{NullableTextGte: &different}, []any{path, literal}, []string{repeated, oneMatch}},
+		{"exclusive upper bound", document.WhereClause{NullableTextLt: &different}, []any{path, literal}, []string{emptyText}},
+		{"inclusive upper bound", document.WhereClause{NullableTextLte: &different}, []any{path, literal}, []string{emptyText, repeated, oneMatch}},
+		{"different elements satisfy the bounds", document.WhereClause{NullableTextGt: &middle, NullableTextLt: &middle}, []any{path, middle, path, middle}, []string{oneMatch}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			where := document_list_search_record.WhereClause{Profiles: &tc.where}
@@ -260,12 +265,14 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 	for _, protected := range []document_list_search_record.WhereClause{
 		{Profiles: &document.WhereClause{PrivateTextNin: &noOperands}},
 		{PrivateProfiles: &document.WhereClause{NullableTextIn: &noOperands}},
+		{Profiles: &document.WhereClause{PrivateTextGte: &different}},
+		{PrivateProfiles: &document.WhereClause{NullableTextLt: &different}},
 	} {
 		trace.Statement = ""
 		result, visible, err := client.Search(ctx, worker, protected, QueryOptions{Projection: &projection})
 		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Data != nil ||
 			result.Total != 0 || visible != (Projection{}) || trace.Statement != "" {
-			t.Fatalf("empty membership skipped member authorization: %+v, %+v, %v, query %q", result, visible, err, trace.Statement)
+			t.Fatalf("member predicate skipped authorization: %+v, %+v, %v, query %q", result, visible, err, trace.Statement)
 		}
 	}
 

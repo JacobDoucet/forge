@@ -120,7 +120,7 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             return "", fmt.Errorf("%w: PostgreSQL document-list member requires a direct path", mutation.ErrUnsupported)
         }
         switch kind {
-        case mutation.Eq, mutation.Ne, mutation.In, mutation.NotIn:
+        case mutation.Eq, mutation.Ne, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte:
             // The generated path names a direct text member.
         default:
             return "", fmt.Errorf("%w: unsupported PostgreSQL document-list member predicate %q", mutation.ErrUnsupported, kind)
