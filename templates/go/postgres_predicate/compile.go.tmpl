@@ -120,7 +120,7 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             return "", fmt.Errorf("%w: PostgreSQL document-list member requires a direct path", mutation.ErrUnsupported)
         }
         switch kind {
-        case mutation.Eq, mutation.Ne, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte:
+        case mutation.Exists, mutation.IsMissing, mutation.Eq, mutation.Ne, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte:
             // The generated path names a supported direct scalar member.
         default:
             return "", fmt.Errorf("%w: unsupported PostgreSQL document-list member predicate %q", mutation.ErrUnsupported, kind)
@@ -212,6 +212,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         }
         column.SQL = expression
     }
+    if presence && listSource != "" {
+        match := jsonbDocumentListMemberExists(listSource, column.SQL + " IS NOT NULL")
+        if kind == mutation.IsMissing {
+            return "(NOT " + match + ")", nil
+        }
+        return match, nil
+    }
     switch kind {
     case mutation.Exists:
         return "(" + column.SQL + " IS NOT NULL)", nil
@@ -257,12 +264,16 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     }
     total := "COALESCE(" + comparison + ", FALSE)"
     if listSource != "" {
-        total = fmt.Sprintf("(EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) 'array' THEN %s ELSE '[]'::pg_catalog.jsonb END) AS list_item(element) WHERE %s))", listSource, listSource, total)
+        total = jsonbDocumentListMemberExists(listSource, total)
     }
     if kind == mutation.Ne || kind == mutation.NotIn {
         return "(NOT " + total + ")", nil
     }
     return total, nil
+}
+
+func jsonbDocumentListMemberExists(source, match string) string {
+    return fmt.Sprintf("(EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) 'array' THEN %s ELSE '[]'::pg_catalog.jsonb END) AS list_item(element) WHERE %s))", source, source, match)
 }
 
 func (c *compiler) bindTextArray(values []string) string {

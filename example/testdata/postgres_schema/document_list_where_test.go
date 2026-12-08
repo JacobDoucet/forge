@@ -116,7 +116,7 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 		{"descendant role required for empty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(true)}, core.ErrUnauthorized},
 		{"descendant role required for nonempty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnauthorized},
 		{"unsupported storage list", privileged, document_group.WhereClause{UnsupportedEmpty: documentListFilterValue(true)}, core.ErrUnsupported},
-		{"unsupported enum list member presence", privileged, document_group.WhereClause{Profiles: &document.WhereClause{StateExists: documentListFilterValue(true)}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
+		{"protected enum list member presence", actor, document_group.WhereClause{Profiles: &document.WhereClause{PrivateStateExists: documentListFilterValue(true)}}, core.ErrUnauthorized},
 		{"unsupported document-list member regex", privileged, document_group.WhereClause{Profiles: &document.WhereClause{NullableTextLike: documentListFilterValue("value")}}, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
