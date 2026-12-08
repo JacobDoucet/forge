@@ -27,6 +27,10 @@ func AuthorizeRead(ctx context.Context, store postgres_binding.Store, actor perm
     return ReadAuthority{scope: scope}, err
 }
 
+func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
+    return postgres_read.AuthorizeSearchFilter(ctx, store, StoreName, predicateColumns, postgresAccessPolicy, actor, predicate, offset)
+}
+
 func (authority ReadAuthority) SameActor(actor permissions.Actor) bool {
     return authority.scope.SameActor(actor)
 }

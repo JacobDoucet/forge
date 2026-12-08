@@ -13,21 +13,13 @@ const (
 // guards can reveal persisted values even for a blind assignment.
 func (s Schema) CheckAccess(r Request, check func(FieldSpec,AccessMode)error) error {
 	if err:=s.Validate(r);err!=nil{return err}
-	var visit func(Predicate)error
-	visit=func(p Predicate)error{
-		switch p.Kind(){case AndKind,OrKind,NotKind:
-			for _,c:=range p.Children(){if err:=visit(c);err!=nil{return err}}
-			return nil
-		}
-		f,err:=s.Resolve(p.Model(),p.Field());if err!=nil{return err}
-		return check(f,Read)
-	}
-	if r.Where!=nil{if err:=visit(*r.Where);err!=nil{return err}}
+	read := func(field FieldSpec) error { return check(field, Read) }
+	if r.Where!=nil{if err:=s.visitPredicateFields(*r.Where,read);err!=nil{return err}}
 	for _,o:=range r.Operations{
 		f,err:=s.Resolve(o.Model(),o.Field());if err!=nil{return err}
 		if err=check(f,Write);err!=nil{return err}
 		if err=check(f,Read);err!=nil{return err}
-		if o.Kind()==SetIf{if err=visit(o.Condition());err!=nil{return err}}
+		if o.Kind()==SetIf{if err=s.visitPredicateFields(o.Condition(),read);err!=nil{return err}}
 		if o.Kind()==AppendOriginal||o.Kind()==AddToSetWithOriginal{
 			model,name:=o.Source()
 			src,err:=s.Resolve(model,name);if err!=nil{return err}
@@ -35,4 +27,29 @@ func (s Schema) CheckAccess(r Request, check func(FieldSpec,AccessMode)error) er
 		}
 	}
 	return nil
+}
+
+// CheckPredicateAccess checks every canonical field read by a standalone predicate.
+func (s Schema) CheckPredicateAccess(predicate Predicate, read func(FieldSpec) error) error {
+    if err := s.ValidatePredicate(predicate); err != nil {
+        return err
+    }
+    return s.visitPredicateFields(predicate, read)
+}
+
+func (s Schema) visitPredicateFields(predicate Predicate, read func(FieldSpec) error) error {
+    switch predicate.Kind() {
+    case AndKind, OrKind, NotKind:
+        for _, child := range predicate.Children() {
+            if err := s.visitPredicateFields(child, read); err != nil {
+                return err
+            }
+        }
+        return nil
+    }
+    field, err := s.Resolve(predicate.Model(), predicate.Field())
+    if err != nil {
+        return err
+    }
+    return read(field)
 }
