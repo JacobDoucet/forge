@@ -56,7 +56,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	if len(generated[mapPath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL JSONB map codec")
 	}
-	if len(generated[documentPath]) == 0 || len(generated[embeddedPath+"profile/scalar.go"]) == 0 {
+	if len(generated[documentPath]) == 0 || len(generated[embeddedPath+"document/scalar.go"]) == 0 {
 		t.Fatal("Go generator did not emit the scalar embedded PostgreSQL document codec")
 	}
 	for _, model := range []string{"actor_trace", "nested_settings"} {
@@ -132,13 +132,13 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			{Name: "rank", Type: "int32"},
 			{Name: "state", Type: "State"},
 			{Name: "tags", Type: "List<string>"},
-			{Name: "profile", Type: "Profile"},
+			{Name: "profile", Type: "Document"},
 			{Name: "settings", Type: "NestedSettings"},
 		},
 		Collection: []types.Collection{{Name: "notes", Store: "work"}},
 		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
 	}
-	profile := types.Object{Name: "Profile", Fields: []types.Field{
+	document := types.Object{Name: "Document", Fields: []types.Field{
 		{Name: "count", Type: "int64", Required: true},
 		{Name: "active", Type: "bool"},
 		{Name: "emptyText", Type: "string"},
@@ -179,8 +179,8 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	documentGroup := types.Object{
 		Name: "DocumentGroup",
 		Fields: []types.Field{
-			{Name: "entries", Type: "KeyVal<Profile>"},
-			{Name: "profiles", Type: "List<Profile>"},
+			{Name: "entries", Type: "KeyVal<Document>"},
+			{Name: "profiles", Type: "List<Document>"},
 			{Name: "unsupported", Type: "List<NestedSettings>"},
 		},
 		Collection: []types.Collection{{Name: "document_groups", Store: "work"}},
@@ -213,7 +213,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		}
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
-	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, profile, settings, worker, arrayRecord, mapRecord, documentGroup, actorRole, types.Object{Name: "PostgresSchema"}) {
+	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, document, settings, worker, arrayRecord, mapRecord, documentGroup, actorRole, types.Object{Name: "PostgresSchema"}) {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
 		}

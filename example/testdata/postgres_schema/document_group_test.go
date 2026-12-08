@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_document"
-	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/profile"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/document_group"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
@@ -33,11 +33,11 @@ func TestGeneratedEmbeddedCollectionsOnPostgres(t *testing.T) {
 	if document_group.Columns != wantColumns {
 		t.Fatalf("columns=%s, want %s", document_group.Columns, wantColumns)
 	}
-	first := postgres_profile.Record{
+	first := postgres_embedded_document.Record{
 		Count:        postgres_document.Present(pointer(int64(0))),
 		NullableText: postgres_document.Present[string](nil),
 	}
-	second := postgres_profile.Record{
+	second := postgres_embedded_document.Record{
 		Count:     postgres_document.Present(pointer(int64(1))),
 		EmptyText: postgres_document.Present(pointer("")),
 	}
@@ -48,9 +48,9 @@ func TestGeneratedEmbeddedCollectionsOnPostgres(t *testing.T) {
 		mode pgx.QueryExecMode
 	}{
 		{document_group.Row{Id: absentID}, pgx.QueryExecModeCacheStatement},
-		{document_group.Row{Id: emptyID, Entries: map[string]*postgres_profile.Record{}, Profiles: []postgres_profile.Record{}}, pgx.QueryExecModeExec},
+		{document_group.Row{Id: emptyID, Entries: map[string]*postgres_embedded_document.Record{}, Profiles: []postgres_embedded_document.Record{}}, pgx.QueryExecModeExec},
 		{
-			document_group.Row{Id: presentID, Entries: map[string]*postgres_profile.Record{"null": nil, key: &second}, Profiles: []postgres_profile.Record{first, second, first}},
+			document_group.Row{Id: presentID, Entries: map[string]*postgres_embedded_document.Record{"null": nil, key: &second}, Profiles: []postgres_embedded_document.Record{first, second, first}},
 			pgx.QueryExecModeSimpleProtocol,
 		},
 	} {
@@ -98,8 +98,8 @@ func TestGeneratedEmbeddedCollectionsOnPostgres(t *testing.T) {
 		row       document_group.Row
 		wantError string
 	}{
-		{document_group.Row{Id: presentID, Entries: map[string]*postgres_profile.Record{"invalid": {}}}, `field "entries": map key "invalid"`},
-		{document_group.Row{Id: presentID, Profiles: []postgres_profile.Record{first, {}}}, `field "profiles": encode JSONB list element 1`},
+		{document_group.Row{Id: presentID, Entries: map[string]*postgres_embedded_document.Record{"invalid": {}}}, `field "entries": map key "invalid"`},
+		{document_group.Row{Id: presentID, Profiles: []postgres_embedded_document.Record{first, {}}}, `field "profiles": encode JSONB list element 1`},
 	} {
 		if args, err := document_group.Args(tc.row); args != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
 			t.Errorf("invalid document collection produced args=%v err=%v", args, err)
