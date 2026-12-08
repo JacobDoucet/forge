@@ -24,6 +24,17 @@ func (*Worker) GetActorId() string                { return "worker:search-fixtur
 func (*Worker) GetActorRoles() []actor_role.Model { return nil }
 func (*Worker) GetRoleMap() permissions.RoleMap   { return permissions.BuildRoleMap(nil) }
 
+type QueryTrace struct {
+	Statement string
+}
+
+func (trace *QueryTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	trace.Statement = data.SQL
+	return ctx
+}
+
+func (*QueryTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
 func Stores(t *testing.T, ctx context.Context, purpose string, tracer ...pgx.QueryTracer) map[string]postgres_binding.Store {
 	t.Helper()
 	return stores(t, ctx, purpose, true, tracer)

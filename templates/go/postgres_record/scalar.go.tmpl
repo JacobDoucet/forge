@@ -121,7 +121,7 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     {{- else if and .Map .DocumentPackage }}
     row.{{ .GoName }}, err = postgres_json_map.DecodeValues(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
     {{- else if .Map }}
-    row.{{ .GoName }}, err = postgres_json_map.Decode[{{ .Type }}](json{{ .GoName }}, {{ template "mapNormalizer" . }})
+    row.{{ .GoName }}, err = decodeMap{{ .GoName }}(json{{ .GoName }})
     {{- else if .DocumentList }}
     row.{{ .GoName }}, err = postgres_document.DecodeList(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
     {{- else if .DocumentPackage }}
@@ -135,6 +135,14 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     {{- end }}
     return normalize(row)
 }
+
+{{- range .Fields }}
+{{- if and .Map (not .DocumentPackage) }}
+func decodeMap{{ .GoName }}(data []byte) (map[string]*{{ .Type }}, error) {
+    return postgres_json_map.Decode[{{ .Type }}](data, {{ template "mapNormalizer" . }})
+}
+{{- end }}
+{{- end }}
 
 func normalize(row Row) (Row, error) {
     return normalizeSelected(row, nil)

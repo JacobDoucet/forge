@@ -2,14 +2,20 @@ package bootstrap_test
 
 import (
 	"context"
+	"errors"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/enum_state"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/map_record"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
 )
@@ -123,5 +129,79 @@ func TestGeneratedJSONBMapsOnPostgres(t *testing.T) {
 		if !reflect.DeepEqual(got, map_record.Row{}) || err == nil || !strings.Contains(err.Error(), tc.field) {
 			t.Errorf("invalid projection for %s produced row=%+v, err=%v", tc.field, got, err)
 		}
+	}
+}
+
+func TestGeneratedMapSearchProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "map_projection", trace)[map_record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	super := permissions.NewSuperActor()
+	const first = "000000000000000000000001"
+	const second = "000000000000000000000002"
+	const precise = int64(9007199254740993)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(map_record.TableName)+`
+        (id,flags,large,ranks,states,texts,times)
+        VALUES ($1,'{}',NULL,'{"restricted":"wrong type"}',NULL,'{}',NULL),
+               ($2,'{"false":false}',pg_catalog.jsonb_build_object('exact',$3::bigint),
+                '{"max":2147483647}','{"r":"ready"}','{"x.y":null,"":""}',
+                '{"before":"1969-12-31T18:59:59.999999999-05:00"}')`, first, second, precise)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds := postgres_read.PageBounds{Limit: 2}
+	selection := []string{"ranks", "texts", "large", "flags", "states", "times"}
+	rows, fields, count, err := map_record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	if err != nil || count != 2 || len(rows) != 2 || !slices.Equal(fields, selection[1:]) ||
+		strings.Contains(trace.Statement, `"ranks"`) || !strings.Contains(trace.Statement, `candidate."texts"`) {
+		t.Fatalf("map authorization or projection changed: %+v, %v, %d, %v, SQL %q", rows, fields, count, err, trace.Statement)
+	}
+	if rows[0].Id != first || rows[0].Large != nil || rows[0].Flags == nil || len(rows[0].Flags) != 0 ||
+		rows[0].Texts == nil || len(rows[0].Texts) != 0 || rows[0].States != nil || rows[0].Times != nil || rows[0].Ranks != nil {
+		t.Fatalf("absent and empty maps lost their storage shape: %+v", rows[0])
+	}
+	want := map_record.Row{
+		Id:     second,
+		Texts:  map[string]*string{"x.y": nil, "": pointer("")},
+		Large:  map[string]*int64{"exact": pointer(precise)},
+		Flags:  map[string]*bool{"false": pointer(false)},
+		States: map[string]*enum_state.Value{"r": pointer(enum_state.Ready)},
+		Times:  map[string]*time.Time{"before": pointer(time.UnixMilli(-1).UTC())},
+	}
+	if !reflect.DeepEqual(rows[1].Row, want) {
+		t.Fatalf("present map projection returned %+v, want %+v", rows[1].Row, want)
+	}
+
+	id := core.NewField[string](core.FieldSpec{Model: "MapRecord", Name: "id"})
+	rows, fields, count, err = map_record.ReadSearchPage(ctx, store, super, core.Where(id.Eq(second)), []string{"ranks"}, nil, bounds)
+	if err != nil || count != 1 || len(rows) != 1 || rows[0].Id != second ||
+		!slices.Equal(fields, []string{"ranks"}) || !reflect.DeepEqual(rows[0].Ranks, map[string]*int32{"max": pointer(int32(math.MaxInt32))}) {
+		t.Fatalf("privileged map projection returned %+v, %v, %d, %v", rows, fields, count, err)
+	}
+	if _, _, err := map_record.ReadScalarByID(ctx, store, worker, first, []string{"texts"}); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("scalar ID lookup accepted a map projection: %v", err)
+	}
+	if _, _, _, err := map_record.ReadSearchPage(ctx, store, worker, nil, nil, []postgres_read.SortTerm{{Field: "texts"}}, bounds); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("map projection widened sorting: %v", err)
+	}
+
+	for _, tc := range []struct{ field, invalid string }{
+		{"large", `{"bad":9223372036854775808}`},
+		{"states", `{"bad":"unknown"}`},
+		{"times", `{"bad":"wrong time"}`},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			// Field names are fixed fixture metadata. The malformed values are bound.
+			quoted := pgx.Identifier{tc.field}.Sanitize()
+			if _, err := store.Executor().Exec(ctx, "UPDATE "+store.Table(map_record.TableName)+" SET "+quoted+" = $1::pg_catalog.jsonb WHERE id = $2", tc.invalid, second); err != nil {
+				t.Fatal(err)
+			}
+			rows, fields, count, err := map_record.ReadSearchPage(ctx, store, worker, nil, []string{tc.field}, nil, bounds)
+			if err == nil || !strings.Contains(err.Error(), tc.field) || rows != nil || fields != nil || count != 0 {
+				t.Fatalf("malformed second row exposed a partial page: %+v, %v, %d, %v", rows, fields, count, err)
+			}
+		})
 	}
 }

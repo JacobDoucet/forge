@@ -187,21 +187,10 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 	}
 }
 
-type arrayProjectionTrace struct {
-	statement string
-}
-
-func (trace *arrayProjectionTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	trace.statement = data.SQL
-	return ctx
-}
-
-func (*arrayProjectionTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestGeneratedNativeArrayProjection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	trace := &arrayProjectionTrace{}
+	trace := &postgres_search_fixture.QueryTrace{}
 	store := postgres_search_fixture.Stores(t, ctx, "array_projection", trace)[record.StoreName]
 	actor := &postgres_search_fixture.Worker{}
 	const first = "000000000000000000000001"
@@ -221,8 +210,8 @@ func TestGeneratedNativeArrayProjection(t *testing.T) {
 	rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, demand, nil, bounds)
 	if err != nil || total != 3 || len(rows) != 3 ||
 		!slices.Equal(fields, []string{"texts", "bits", "counters", "sizes"}) ||
-		strings.Contains(trace.statement, `"ranks"`) || !strings.Contains(trace.statement, `candidate."sizes"`) {
-		t.Fatalf("incorrect array projection: %+v, %v, %d, %v; SQL %q", rows, fields, total, err, trace.statement)
+		strings.Contains(trace.Statement, `"ranks"`) || !strings.Contains(trace.Statement, `candidate."sizes"`) {
+		t.Fatalf("incorrect array projection: %+v, %v, %d, %v; SQL %q", rows, fields, total, err, trace.Statement)
 	}
 	if rows[0].Id != first || rows[0].Texts != nil || rows[0].Bits == nil || len(rows[0].Bits) != 0 || rows[0].Counters != nil || rows[0].Sizes != nil ||
 		rows[1].Id != second || rows[1].Texts == nil || len(rows[1].Texts) != 0 || rows[1].Counters == nil || len(rows[1].Counters) != 0 || rows[1].Sizes == nil || len(rows[1].Sizes) != 0 ||
