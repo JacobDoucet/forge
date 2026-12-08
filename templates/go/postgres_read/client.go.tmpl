@@ -97,12 +97,16 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
     return value, visible, nil
 }
 
-func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, limit int) ([]Model, Projection, error) {
+func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, sort model.SortParams, limit int) ([]Model, Projection, error) {
     predicate, err := postgresSearchPredicate(where)
     if err != nil {
         return nil, Projection{}, err
     }
-    rows, selected, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), limit)
+    order, err := postgresSearchOrder(sort)
+    if err != nil {
+        return nil, Projection{}, err
+    }
+    rows, selected, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), order, limit)
     if err != nil {
         return nil, Projection{}, err
     }

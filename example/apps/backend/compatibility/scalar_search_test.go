@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -18,27 +20,9 @@ import (
 func scalarSearchValue[T any](value T) *T { return &value }
 
 func TestLegacyMongoScalarSearchFilter(t *testing.T) {
-	uri := os.Getenv("FORGE_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("FORGE_TEST_MONGO_URI not configured")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := client.Database("forge_scalar_search_" + primitive.NewObjectID().Hex())
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := db.Drop(cleanup); err != nil {
-			t.Errorf("drop fixture: %v", err)
-		}
-		if err := client.Disconnect(cleanup); err != nil {
-			t.Errorf("disconnect fixture: %v", err)
-		}
-	})
+	db := scalarSearchMongoFixture(t, ctx)
 	col := db.Collection("tasks")
 	const first = "00000000000000000000000a"
 	const second = "00000000000000000000000b"
@@ -112,4 +96,78 @@ func searchObjectID(t *testing.T, value string) primitive.ObjectID {
 		t.Fatal(err)
 	}
 	return id
+}
+
+func scalarSearchMongoFixture(t *testing.T, ctx context.Context) *mongo.Database {
+	t.Helper()
+	uri := os.Getenv("FORGE_TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("FORGE_TEST_MONGO_URI not configured")
+	}
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := client.Database("forge_scalar_search_" + primitive.NewObjectID().Hex())
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := db.Drop(cleanup); err != nil {
+			t.Errorf("drop fixture: %v", err)
+		}
+		if err := client.Disconnect(cleanup); err != nil {
+			t.Errorf("disconnect fixture: %v", err)
+		}
+	})
+	return db
+}
+
+func TestLegacyMongoScalarSearchOrder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const missing = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const lowTitle = "000000000000000000000004"
+	const highTitle = "000000000000000000000005"
+	const last = "000000000000000000000006"
+	fixtures := []any{
+		bson.M{"_id": searchObjectID(t, last), "title": "last", "status": "pending", "assigneeId": "z"},
+		bson.M{"_id": searchObjectID(t, highTitle), "title": "Zulu", "status": "pending", "assigneeId": "A"},
+		bson.M{"_id": searchObjectID(t, lowTitle), "title": "Alpha", "status": "pending", "assigneeId": "A"},
+		bson.M{"_id": searchObjectID(t, empty), "title": "empty", "status": "pending", "assigneeId": ""},
+		bson.M{"_id": searchObjectID(t, missing), "title": "missing", "status": "pending"},
+	}
+	if _, err := db.Collection("tasks").InsertMany(ctx, fixtures); err != nil {
+		t.Fatal(err)
+	}
+
+	client := task_api.NewMongoBackedClient(db)
+	projection := task_api.NewProjection(false)
+	projection.Id = true
+	projection.AssigneeId = true
+	projection.Title = true
+	actor := permissions.NewSuperActor()
+	for _, tc := range []struct {
+		name string
+		sort task.SortParams
+		want []string
+	}{
+		{"ascending then descending", task.SortParams{AssigneeId: 2, Title: -3}, []string{missing, empty, highTitle, lowTitle, last}},
+		{"descending then ascending", task.SortParams{AssigneeId: -2, Title: 3}, []string{last, lowTitle, highTitle, empty, missing}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, _, err := client.Search(ctx, actor, task.WhereClause{}, task_api.QueryOptions{Projection: &projection, Sort: tc.sort, Limit: 5})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := make([]string, 0, len(page.Data))
+			for _, row := range page.Data {
+				ids = append(ids, row.Id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("ordered row IDs %v, want %v", ids, tc.want)
+			}
+		})
+	}
 }

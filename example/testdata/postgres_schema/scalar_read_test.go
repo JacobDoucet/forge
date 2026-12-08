@@ -143,7 +143,7 @@ func TestAuthoritativeScalarReadRejectsReplica(t *testing.T) {
 	}
 
 	for _, searchID := range []string{id, "000000000000000000000001"} {
-		rows, projection, err := readPostgresSearchPage(ctx, replicaStores["work"], actor, create_record.WhereClause{IdEq: &searchID}, NewProjection(true), 2)
+		rows, projection, err := readPostgresSearchPage(ctx, replicaStores["work"], actor, create_record.WhereClause{IdEq: &searchID}, NewProjection(true), create_record.SortParams{}, 2)
 		if rows != nil || projection != (Projection{}) || !errors.Is(err, postgres_read.ErrReadReplica) {
 			t.Fatalf("authoritative search on standby returned %+v, %+v and %v", rows, projection, err)
 		}

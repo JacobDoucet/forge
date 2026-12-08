@@ -3,6 +3,7 @@ package model_template_go
 import (
 	_ "embed"
 
+	"github.com/JacobDoucet/forge/templates"
 	"github.com/JacobDoucet/forge/types"
 )
 
@@ -14,9 +15,14 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 		Property, Field string
 		Equal, In       bool
 	}
+	type sortOption struct {
+		Property, Field string
+		Supported       bool
+	}
 	plan := struct {
 		Package, Model, PkgRoot string
 		Options                 []searchOption
+		SortOptions             []sortOption
 	}{Package: predicate.Package, Model: model.Name, PkgRoot: params.PkgRoot}
 	scalar := make(map[string]bool, len(predicate.Fields))
 	for _, field := range predicate.Fields {
@@ -32,5 +38,11 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 			})
 		}
 	}
+	for _, field := range templates.ListAllIndexFields(model) {
+		plan.SortOptions = append(plan.SortOptions, sortOption{
+			Property: field.FormatSortParam(), Field: field.Name, Supported: scalar[field.Name],
+		})
+	}
+
 	return renderPostgresTemplate("postgres_search_filter", postgresSearchFilterTemplate, plan)
 }
