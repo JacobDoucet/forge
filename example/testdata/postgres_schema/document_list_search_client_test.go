@@ -294,3 +294,97 @@ func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
 		t.Fatalf("unlisted document-list member entered Search validation: %v", err)
 	}
 }
+
+func TestGeneratedDocumentListIntegerMemberFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_integer_filter", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const exact = "000000000000000000000004"
+	const adjacent = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const outOfRange = "000000000000000000000007"
+	const fractional = "000000000000000000000008"
+	const wide int64 = 9007199254740993
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
+        ($1,'absent',NULL),($2,'empty','[]'),
+        ($3,'null or omitted','[{"count":null,"signedRank":null},{}]'),
+        ($4,'exact','[{"count":9007199254740993,"signedRank":-2147483648,"size":-4,"privateCount":11},{"count":9007199254740993}]'),
+        ($5,'adjacent','[{"count":9007199254740992,"signedRank":2147483647,"size":0}]'),
+        ($6,'mixed','[{"count":0},{"count":9007199254740994}]'),
+        ($7,'out of range','[{"count":9223372036854775808,"signedRank":2147483648,"size":-9223372036854775809}]'),
+        ($8,'fractional','[{"count":1.25,"signedRank":1.0,"size":-1.5}]')`,
+		absent, empty, nullOrOmitted, exact, adjacent, mixed, outOfRange, fractional)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := NewProjection(false)
+	projection.Id = true
+	countPath, rankPath, sizePath := []string{"count"}, []string{"signedRank"}, []string{"size"}
+	precise, zero64, zero32, zeroInt, minimumRank := wide, int64(0), int32(0), int(0), int32(-2147483648)
+	operands := []int64{0, precise}
+	var noOperands []int64
+	for _, tc := range []struct {
+		name  string
+		where document.WhereClause
+		args  []any
+		want  []string
+	}{
+		{"exact int64", document.WhereClause{CountEq: &precise}, []any{countPath, precise}, []string{exact}},
+		{"int64 membership", document.WhereClause{CountIn: &operands}, []any{countPath, int64(0), precise}, []string{exact, mixed}},
+		{"int64 inequality", document.WhereClause{CountNe: &precise}, []any{countPath, precise}, []string{absent, empty, nullOrOmitted, adjacent, mixed, outOfRange, fractional}},
+		{"negative membership", document.WhereClause{CountNin: &operands}, []any{countPath, int64(0), precise}, []string{absent, empty, nullOrOmitted, adjacent, outOfRange, fractional}},
+		{"int64 bound excludes malformed numbers", document.WhereClause{CountGt: &zero64}, []any{countPath, int64(0)}, []string{exact, adjacent, mixed}},
+		{"bounds across elements", document.WhereClause{CountGt: &precise, CountLt: &precise}, []any{countPath, precise, countPath, precise}, []string{mixed}},
+		{"int32 width", document.WhereClause{SignedRankGt: &zero32}, []any{rankPath, int32(0)}, []string{adjacent}},
+		{"int32 minimum", document.WhereClause{SignedRankEq: &minimumRank}, []any{rankPath, minimumRank}, []string{exact}},
+		{"Go int encoding", document.WhereClause{SizeLt: &zeroInt}, []any{sizePath, int64(0)}, []string{exact}},
+		{"empty membership", document.WhereClause{CountIn: &noOperands}, nil, nil},
+		{"empty negative membership", document.WhereClause{CountNin: &noOperands}, nil, []string{absent, empty, nullOrOmitted, exact, adjacent, mixed, outOfRange, fractional}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := document_list_search_record.WhereClause{Profiles: &tc.where}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, "9007199254740993") {
+				t.Fatalf("unexpected integer predicate %q, %v, %v", filter, args, err)
+			}
+			result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible != projection {
+				t.Fatalf("integer member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("integer member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	protected := document_list_search_record.WhereClause{Profiles: &document.WhereClause{PrivateCountGt: &zero64}}
+	result, _, err := client.Search(ctx, permissions.NewSuperActor(), protected, QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != exact {
+		t.Fatalf("readable protected integer filter returned %+v, %v", result, err)
+	}
+	for _, where := range []document_list_search_record.WhereClause{
+		protected,
+		{Profiles: &document.WhereClause{PrivateCountNin: &noOperands}},
+		{PrivateProfiles: &document.WhereClause{CountIn: &noOperands}},
+	} {
+		trace.Statement = ""
+		result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
+			visible != (Projection{}) || trace.Statement != "" {
+			t.Fatalf("protected integer filter reached PostgreSQL: %+v, %+v, %v", result, visible, err)
+		}
+	}
+}

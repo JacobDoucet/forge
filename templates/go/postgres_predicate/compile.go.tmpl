@@ -16,7 +16,7 @@ const maxParameters = 65535
 type Column struct {
     SQL, Type string
     JSONPath, EnumValues []string
-    JSONList, ListTextMember bool
+    JSONList, ListScalarMember bool
     Spec mutation.FieldSpec
 }
 
@@ -58,7 +58,7 @@ func Compile(columns map[string]Column, predicate mutation.Predicate, offset int
 
 // SearchSchema binds the list-member allowlist to the typed search columns.
 func SearchSchema(columns map[string]Column) mutation.SearchSchema {
-    return Schema(columns).ForSearch(func(name string) bool { return columns[name].ListTextMember })
+    return Schema(columns).ForSearch(func(name string) bool { return columns[name].ListScalarMember })
 }
 
 // CompileSearch preserves empty membership after caller field authorization.
@@ -115,13 +115,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     kind := predicate.Kind()
     values := predicate.Values()
     var listSource string
-    if column.ListTextMember {
+    if column.ListScalarMember {
         if len(column.JSONPath) != 1 {
             return "", fmt.Errorf("%w: PostgreSQL document-list member requires a direct path", mutation.ErrUnsupported)
         }
         switch kind {
         case mutation.Eq, mutation.Ne, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte:
-            // The generated path names a direct text member.
+            // The generated path names a supported direct scalar member.
         default:
             return "", fmt.Errorf("%w: unsupported PostgreSQL document-list member predicate %q", mutation.ErrUnsupported, kind)
         }

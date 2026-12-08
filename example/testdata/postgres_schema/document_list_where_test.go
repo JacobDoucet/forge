@@ -116,8 +116,8 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 		{"descendant role required for empty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(true)}, core.ErrUnauthorized},
 		{"descendant role required for nonempty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnauthorized},
 		{"unsupported storage list", privileged, document_group.WhereClause{UnsupportedEmpty: documentListFilterValue(true)}, core.ErrUnsupported},
-		{"unsupported integer list member", privileged, document_group.WhereClause{Profiles: &document.WhereClause{CountEq: documentListFilterValue(int64(1))}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
-		{"unsupported integer list member bound", privileged, document_group.WhereClause{Profiles: &document.WhereClause{CountGt: documentListFilterValue(int64(1))}}, core.ErrUnsupported},
+		{"unsupported boolean list member", privileged, document_group.WhereClause{Profiles: &document.WhereClause{ActiveEq: documentListFilterValue(true)}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
+		{"unsupported boolean list member bound", privileged, document_group.WhereClause{Profiles: &document.WhereClause{ActiveGt: documentListFilterValue(false)}}, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sql, args, err := preparePostgresSearchFilter(ctx, store, tc.actor, tc.where, 0)

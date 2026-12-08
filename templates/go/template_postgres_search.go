@@ -49,12 +49,12 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	}
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
 	scalarMaps := make(map[string]bool)
-	listTextMembers, listTextParents := make(map[string]bool), make(map[string]bool)
+	listScalarMembers, listScalarParents := make(map[string]bool), make(map[string]bool)
 	for _, field := range predicate.SearchDocuments {
-		if field.ListTextMember {
-			listTextMembers[field.Name] = true
+		if field.ListScalarMember {
+			listScalarMembers[field.Name] = true
 			parent, _, _ := strings.Cut(field.Name, ".")
-			listTextParents[parent] = true
+			listScalarParents[parent] = true
 		}
 		if field.ProjectionOnly {
 			continue
@@ -94,11 +94,11 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					}
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotEqual || op == SearchOperatorNotIn
-				} else if listTextMembers[name] {
+				} else if listScalarMembers[name] {
 					next.Comparison = comparisons[op]
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotIn
-				} else if op == SearchOperatorNestedObject && ((documentPath && !leaf) || listTextParents[name]) {
+				} else if op == SearchOperatorNestedObject && ((documentPath && !leaf) || listScalarParents[name]) {
 					if child, ok := mutationEmbedded(field, params.Registry); ok {
 						next.Nested = true
 						next.Children = options(child, name, next.Access)

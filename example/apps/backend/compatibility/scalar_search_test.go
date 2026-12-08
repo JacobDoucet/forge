@@ -1175,3 +1175,73 @@ func TestLegacyMongoDocumentListTextFilters(t *testing.T) {
 		t.Fatalf("denied protected member bound returned %+v, %v", result, err)
 	}
 }
+
+func TestLegacyMongoDocumentListIntegerFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const exact = "000000000000000000000004"
+	const adjacent = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const wide int64 = 9007199254740993
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, empty), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, nullOrOmitted), "comments": bson.A{bson.M{"sequence": nil}, bson.M{}}},
+		bson.M{"_id": searchObjectID(t, exact), "comments": bson.A{bson.M{"sequence": wide, "signedRank": int32(-2147483648), "privateSequence": int64(11)}, bson.M{"sequence": wide}}},
+		bson.M{"_id": searchObjectID(t, adjacent), "comments": bson.A{bson.M{"sequence": wide - 1, "signedRank": int32(2147483647)}}},
+		bson.M{"_id": searchObjectID(t, mixed), "comments": bson.A{bson.M{"sequence": int64(0)}, bson.M{"sequence": wide + 1}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := task_api.NewMongoBackedClient(db)
+	guest := &user.Model{Id: "0000000000000000000000fa", ActorRoles: []actor_role.Model{{Role: enum_role.Guest}}}
+	projection := task_api.Projection{Projection: task.Projection{Id: true}}
+	operands := []int64{0, wide}
+	var noOperands []int64
+	for _, tc := range []struct {
+		name  string
+		where task_comment.WhereClause
+		want  []string
+	}{
+		{"exact int64", task_comment.WhereClause{SequenceEq: scalarSearchValue(wide)}, []string{exact}},
+		{"membership", task_comment.WhereClause{SequenceIn: &operands}, []string{exact, mixed}},
+		{"inequality", task_comment.WhereClause{SequenceNe: scalarSearchValue(wide)}, []string{absent, empty, nullOrOmitted, adjacent, mixed}},
+		{"negative membership", task_comment.WhereClause{SequenceNin: &operands}, []string{absent, empty, nullOrOmitted, adjacent}},
+		{"distinct elements satisfy bounds", task_comment.WhereClause{SequenceGt: scalarSearchValue(wide), SequenceLt: scalarSearchValue(wide)}, []string{mixed}},
+		{"ordered int32", task_comment.WhereClause{SignedRankGt: scalarSearchValue(int32(0))}, []string{adjacent}},
+		{"minimum int32", task_comment.WhereClause{SignedRankEq: scalarSearchValue(int32(-2147483648))}, []string{exact}},
+		{"empty membership", task_comment.WhereClause{SequenceIn: &noOperands}, nil},
+		{"empty negative membership", task_comment.WhereClause{SequenceNin: &noOperands}, []string{absent, empty, nullOrOmitted, exact, adjacent, mixed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Comments: &tc.where}
+			result, visible, err := client.Search(ctx, guest, where, task_api.QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection {
+				t.Fatalf("integer member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			slices.Sort(ids)
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("integer member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	protected := task.WhereClause{Comments: &task_comment.WhereClause{PrivateSequenceGt: scalarSearchValue(int64(0))}}
+	admin := &user.Model{Id: guest.Id, ActorRoles: []actor_role.Model{{Role: enum_role.Admin}}}
+	result, _, err := client.Search(ctx, admin, protected, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != exact {
+		t.Fatalf("readable protected integer returned %+v, %v", result, err)
+	}
+	result, _, err = client.Search(ctx, guest, protected, task_api.QueryOptions{Projection: &projection})
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil {
+		t.Fatalf("denied integer filter returned %+v, %v", result, err)
+	}
+}
