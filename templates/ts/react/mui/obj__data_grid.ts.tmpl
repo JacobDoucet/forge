@@ -146,13 +146,13 @@ type {{ UCC $object.Name }}{{ UCC .Name }}DataGridColumnOptions = {
     width?: number;
     sortable?: boolean;
     hideable?: boolean;
-    getValue{{ if not (IsFieldRef .) }}?{{ end }}: (obj: {{ UCC $object.Name }}WithRefs | undefined) => {{ GetColumnTSType . }};
+    getValue{{ if not (IsFieldRef .) }}?{{ end }}: (obj: {{ UCC $object.Name }}WithRefs | undefined) => {{ GetColumnTSType . $object }};
     renderCell?: GridColDef<{{ $object.Name | UCC }}WithRefs>['renderCell'];
     {{- if IsFieldRef . }} {{ $refObj := GetRefFieldObject . }} 
         {{- if and (not (eq $refObj.Name $object.Name)) (HasHTTPMethod $refObj "GET") }}
     optionLabelField: keyof {{ UCC $refObj.Name }};
         {{- end }} 
-    {{- else if IsFieldEnum . }}
+    {{- else if IsEnumColumn . }}
         {{- if IsFieldList . }}
     getOptionLabel: (opt: NonNullable<{{ UCC $object.Name }}WithRefs['{{ LCC $object.Name }}']['{{ LCC .Name }}']>[number]) => string;
         {{- else }}
@@ -172,7 +172,7 @@ export function use{{ UCC $object.Name }}{{ UCC .Name }}DataGridColumn(options: 
         projection: { id: true, [options.optionLabelField]: true },
     });
         {{- end }}
-    {{- else if IsFieldEnum . }} {{ $enum := GetFieldEnum . }}
+    {{- else if IsEnumColumn . }} {{ $enum := GetFieldEnum . }}
     const values = useMemo(() => [
         {{- range $enum.Values }}
             {
@@ -192,7 +192,7 @@ export function use{{ UCC $object.Name }}{{ UCC .Name }}DataGridColumn(options: 
         valueGetter: (_, row) => {
             {{- if IsFieldRef . }}
             return options.getValue(row);
-            {{- else }} {{ $tsType := GetColumnTSType . }}
+            {{- else }} {{ $tsType := GetColumnTSType . $object }}
                 {{- if eq $tsType "Date" }}
             return options.getValue ? options.getValue(row) : new Date(row.{{ LCC $object.Name }}.{{ LCC .Name }} ?? 0);
                 {{- else }}
@@ -208,7 +208,7 @@ export function use{{ UCC $object.Name }}{{ UCC .Name }}DataGridColumn(options: 
             label: obj.{{ LCC $refObj.Name }}[options.optionLabelField],
         })),
             {{- end }}
-        {{- else if IsFieldEnum . }}
+        {{- else if IsEnumColumn . }}
         type: 'singleSelect',
         valueOptions: values,    
         {{- else }}

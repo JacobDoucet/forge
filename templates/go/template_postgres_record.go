@@ -237,7 +237,10 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			)
 		}
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
-		supportsSearch := record.SupportsInsert && !record.HasMaps && !record.HasDocuments && len(model.ListRefFields()) == 0
+		hasEmbedded := slices.ContainsFunc(record.Fields, func(field postgresRecordField) bool {
+			return field.DocumentPackage != ""
+		})
+		supportsSearch := record.SupportsInsert && !hasEmbedded && len(model.ListRefFields()) == 0
 		if supportsLookup || supportsSearch {
 			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
 				postgresPredicatePlan

@@ -4,6 +4,9 @@ package {{.Package}}_api
 import (
     "context"
     "errors"
+    {{- if .SearchScalarMaps}}
+    "maps"
+    {{- end}}
     {{- if .SupportsLookup}}
     "reflect"
     {{- end}}
@@ -141,11 +144,14 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
         }
         observed := result
         observed.Data = slices.Clone(result.Data)
-        {{- if .SearchArrays}}
-        // Each hook owns its copy of the mutable array fields.
+        {{- if or .SearchArrays .SearchScalarMaps}}
+        // Each hook owns its copy of the mutable collection fields.
         for i := range observed.Data {
             {{- range .SearchArrays}}
             observed.Data[i].{{.Accessor}} = slices.Clone(observed.Data[i].{{.Accessor}})
+            {{- end}}
+            {{- range .SearchScalarMaps}}
+            observed.Data[i].{{.Accessor}} = maps.Clone(observed.Data[i].{{.Accessor}})
             {{- end}}
         }
         {{- end}}
@@ -305,6 +311,11 @@ func postgresReadFields(projection Projection) []string {
         fields = append(fields, {{quote .Name}})
     }
     {{- end}}
+    {{- range .SearchScalarMaps}}
+    if projection.{{.Accessor}} {
+        fields = append(fields, {{quote .Name}})
+    }
+    {{- end}}
     {{- range .AuditFields}}
     if projection.{{.GoName}} {
         fields = append(fields, {{quote .Name}})
@@ -353,6 +364,28 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
         {{- end}}
     }
     {{- end}}
+    {{- range .SearchScalarMaps}}
+    if slices.Contains(selected, {{quote .Name}}) {
+        visible.{{.Accessor}} = true
+        {{- if eq .GoType "int"}}
+        if row.{{.Accessor}} != nil {
+            value.{{.Accessor}} = make(map[string]int, len(row.{{.Accessor}}))
+            for key, item := range row.{{.Accessor}} {
+                var converted int
+                if item != nil {
+                    converted = int(*item)
+                    if int64(converted) != *item {
+                        return Model{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search returned an integer map value outside the supported range")
+                    }
+                }
+                value.{{.Accessor}}[key] = converted
+            }
+        }
+        {{- else}}
+        value.{{.Accessor}} = postgresReadMap(row.{{.Accessor}})
+        {{- end}}
+    }
+    {{- end}}
     {{- range .AuditFields}}
     if slices.Contains(selected, {{quote .Name}}) {
         visible.{{.GoName}} = true
@@ -362,6 +395,25 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
     {{- end}}
     return value, visible, nil
 }
+
+{{- if .HasDirectScalarMaps}}
+func postgresReadMap[T any](source map[string]*T) map[string]T {
+    if source == nil {
+        return nil
+    }
+    result := make(map[string]T, len(source))
+    for key, item := range source {
+        // A stored null retains its key and maps to the Go zero value,
+        // matching the legacy BSON decoder for maps of nonpointer values.
+        var value T
+        if item != nil {
+            value = *item
+        }
+        result[key] = value
+    }
+    return result
+}
+{{- end}}
 
 func postgresLookupTrace(trace *actor_trace.Model, projection actor_trace.Projection) actor_trace.Model {
     var visible actor_trace.Model

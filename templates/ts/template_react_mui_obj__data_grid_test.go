@@ -67,3 +67,52 @@ func TestDataGridReferenceSearchCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestDataGridMapColumnsUseMapValueTypes(t *testing.T) {
+	registry := types.NewRegistry("example/models/", "example")
+	if err := registry.RegisterEnum(types.Enum{Name: "Priority", Type: types.FieldTypeString, Values: []string{"low", "high"}}); err != nil {
+		t.Fatal(err)
+	}
+	source := types.Object{
+		Name:       "Source",
+		Collection: []types.Collection{{Name: "sources", Type: "mongo"}},
+		HTTP:       types.ObjectHTTPDef{Methods: []string{"GET"}},
+		Fields: []types.Field{
+			{Name: "numbers", Type: "KeyVal<int64>"},
+			{Name: "times", Type: "KeyVal<timestamp>"},
+			{Name: "priorities", Type: "KeyVal<Priority>"},
+			{Name: "lastSeen", Type: "timestamp"},
+		},
+	}
+	if err := registry.RegisterObject(source); err != nil {
+		t.Fatal(err)
+	}
+	gen, err := NewReactMUIObjDataGridApiTsGenerator(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := gen(templates.TSTemplateContext{Name: source.Name, Object: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(output)
+	for _, field := range []string{"Numbers", "Times", "Priorities"} {
+		_, section, found := strings.Cut(got, "type Source"+field+"DataGridColumnOptions")
+		if !found {
+			t.Errorf("generated grid missing map column %s", field)
+			continue
+		}
+		section, _, _ = strings.Cut(section, "\n}\n")
+		if !strings.Contains(section, `=> SourceWithRefs["source"]["`+strings.ToLower(field)+`"]`) || !strings.Contains(section, "type: undefined,") {
+			t.Errorf("generated %s column uses an incorrect getter or GridColType:\n%s", field, section)
+		}
+		if strings.Contains(section, "singleSelect") || strings.Contains(section, "new Date(") {
+			t.Errorf("generated %s column uses a scalar grid conversion", field)
+		}
+	}
+	_, timestamp, _ := strings.Cut(got, "export function useSourceLastSeenDataGridColumn")
+	timestamp, _, _ = strings.Cut(timestamp, "\n}\n")
+	if !strings.Contains(timestamp, "type: \"date\"") || !strings.Contains(timestamp, "new Date(") {
+		t.Errorf("generated scalar timestamp column lost its date conversion")
+	}
+}

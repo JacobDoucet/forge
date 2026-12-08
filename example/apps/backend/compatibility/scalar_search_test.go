@@ -2,6 +2,7 @@ package compatibility
 
 import (
 	"context"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -592,5 +593,38 @@ func TestLegacyMongoNestedTimestampFilters(t *testing.T) {
 				t.Fatalf("matched %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLegacyMongoScalarMapSearchProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const populated = "000000000000000000000003"
+	const exact = int64(9007199254740993)
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, empty), "countersByName": bson.M{}},
+		bson.M{"_id": searchObjectID(t, populated), "countersByName": bson.M{"null": nil, "exact": exact}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := task_api.NewMongoBackedClient(db)
+	actor := permissions.NewSuperActor()
+	projection := task_api.NewProjection(false)
+	projection.Id, projection.CountersByName = true, true
+	result, visible, err := client.Search(ctx, actor, task.WhereClause{}, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 3 || len(result.Data) != 3 || !visible.CountersByName {
+		t.Fatalf("map Search returned %+v, %+v, %v", result, visible, err)
+	}
+	byID := make(map[string]map[string]int64, len(result.Data))
+	for _, row := range result.Data {
+		byID[row.Id] = row.CountersByName
+	}
+	if _, ok := byID[absent]; !ok || byID[absent] != nil || byID[empty] == nil || len(byID[empty]) != 0 ||
+		!maps.Equal(byID[populated], map[string]int64{"null": 0, "exact": exact}) {
+		t.Fatalf("unexpected scalar map shape: %+v", byID)
 	}
 }

@@ -58,11 +58,11 @@ func TestGeneratedJSONBMapsOnPostgres(t *testing.T) {
 	const absentID = "000000000000000000000001"
 	const presentID = "000000000000000000000002"
 	const key = "dot.key'水"
-	const columns = `"id", "flags", "large", "ranks", "states", "texts", "times"`
+	const columns = `"id", "flags", "large", "ranks", "sizes", "states", "texts", "times"`
 	if map_record.Columns != columns {
 		t.Fatalf("columns=%s, want %s", map_record.Columns, columns)
 	}
-	const insert = `INSERT INTO ` + map_record.Table + ` (` + map_record.Columns + `) VALUES ($1,$2,$3,$4,$5,$6,$7)`
+	const insert = `INSERT INTO ` + map_record.Table + ` (` + map_record.Columns + `) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`
 	const selectRow = `SELECT ` + map_record.Columns + ` FROM ` + map_record.Table + ` WHERE id = $1`
 	inputTime := time.Date(1969, 12, 31, 18, 59, 59, 999999999, time.FixedZone("west", -5*3600))
 	originalTime := inputTime
@@ -116,9 +116,9 @@ func TestGeneratedJSONBMapsOnPostgres(t *testing.T) {
 		{"texts", `'[]'::jsonb`},
 		{"times", `'{"x":"9999-12-31T23:59:59-01:00"}'::jsonb`},
 	} {
-		expressions := make([]string, 0, 7)
+		expressions := make([]string, 0, 8)
 		expressions = append(expressions, "$1::text", "'{}'::jsonb")
-		for _, field := range []string{"large", "ranks", "states", "texts", "times"} {
+		for _, field := range []string{"large", "ranks", "sizes", "states", "texts", "times"} {
 			if field == tc.field {
 				expressions = append(expressions, tc.value)
 			} else {

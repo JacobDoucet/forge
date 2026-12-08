@@ -3,12 +3,14 @@ package model_template_ts
 import (
 	"bytes"
 	_ "embed"
+	"fmt"
 	"sort"
 	"strings"
 	"text/template"
 
 	"github.com/JacobDoucet/forge/templates"
 	"github.com/JacobDoucet/forge/types"
+	"github.com/JacobDoucet/forge/utils"
 )
 
 //go:embed react/mui/obj__data_grid.ts.tmpl
@@ -114,6 +116,9 @@ func NewReactMUIObjDataGridApiTsGeneratorWithTier(registry types.Registry, muiTi
 				return objs
 			},
 			"GetColumnType": func(field types.Field) string {
+				if _, isMap := field.ParseKeyVal(); isMap {
+					return "undefined"
+				}
 				fieldRootType, rootType, _ := field.ResolveRootType(registry)
 				if rootType == types.RootFieldTypePrimitive {
 					tsType := strings.TrimSuffix(getTSType(field, registry), "[]")
@@ -124,7 +129,10 @@ func NewReactMUIObjDataGridApiTsGeneratorWithTier(registry types.Registry, muiTi
 				}
 				return "undefined"
 			},
-			"GetColumnTSType": func(field types.Field) string {
+			"GetColumnTSType": func(field types.Field, obj types.Object) string {
+				if _, isMap := field.ParseKeyVal(); isMap {
+					return fmt.Sprintf("%sWithRefs[%q][%q]", utils.UCC(obj.Name), utils.LCC(obj.Name), utils.LCC(field.Name))
+				}
 				fieldRootType, rootType, _ := field.ResolveRootType(registry)
 				if rootType == types.RootFieldTypePrimitive {
 					tsType := strings.TrimSuffix(getTSType(field, registry), "[]")
@@ -134,6 +142,11 @@ func NewReactMUIObjDataGridApiTsGeneratorWithTier(registry types.Registry, muiTi
 					return tsType
 				}
 				return "string"
+			},
+			"IsEnumColumn": func(field types.Field) bool {
+				_, isMap := field.ParseKeyVal()
+				_, rootClass, _ := field.ResolveRootType(registry)
+				return !isMap && rootClass == types.RootFieldTypeEnum
 			},
 			"GetFieldEnum": func(field types.Field) types.Enum {
 				if rootType, rootClass, _ := field.ResolveRootType(registry); rootClass == types.RootFieldTypeEnum {
