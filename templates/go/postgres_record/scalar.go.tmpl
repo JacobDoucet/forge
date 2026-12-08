@@ -13,29 +13,46 @@ import (
 const Table = {{ quote .Table }}
 const Columns = {{ quote .Columns }}
 
-// Row is the scalar portion of a database row. A nil scalar denotes SQL NULL.
+// Row is the native scalar and array portion of a database row. A nil field
+// denotes SQL NULL. A non-nil empty slice is an empty PostgreSQL array.
 type Row struct {
     Id string
     {{- range .Fields }}
-    {{ .GoName }} *{{ .Type }}
+    {{ .GoName }} {{ if .Array }}[]{{ else }}*{{ end }}{{ .Type }}
     {{- end }}
 }
 
-// Args validates a complete scalar row and returns arguments in Columns order.
+// Args validates the native columns and returns arguments in Columns order.
 func Args(row Row) ([]any, error) {
     row, err := normalize(row)
     if err != nil {
         return nil, err
     }
-    return []any{row.Id{{ range .Fields }}, scalar(row.{{ .GoName }}){{ end }}}, nil
+    return []any{row.Id{{ range .Fields }}, {{ if .Array }}slices.Clone{{ else }}scalar{{ end }}(row.{{ .GoName }}){{ end }}}, nil
 }
 
-// Scan reads the scalar projection defined by Columns from a pgx row or rows.
+// Scan reads the native columns from a pgx row or rows in Columns order.
 func Scan(source interface{ Scan(...any) error }) (Row, error) {
     var row Row
-    if err := source.Scan(&row.Id{{ range .Fields }}, &row.{{ .GoName }}{{ end }}); err != nil {
+    {{- range .Fields }}
+    {{- if .Array }}
+    var array{{ .GoName }} postgres_array.Value[{{ .Type }}]
+    {{- end }}
+    {{- end }}
+    if err := source.Scan(&row.Id{{ range .Fields }}, &{{ if .Array }}array{{ else }}row.{{ end }}{{ .GoName }}{{ end }}); err != nil {
         return Row{}, err
     }
+    {{- if .HasArrays }}
+    var err error
+    {{- end }}
+    {{- range .Fields }}
+    {{- if .Array }}
+    row.{{ .GoName }}, err = array{{ .GoName }}.Values()
+    if err != nil {
+        return Row{}, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
+    }
+    {{- end }}
+    {{- end }}
     return normalize(row)
 }
 
@@ -52,10 +69,18 @@ func normalize(row Row) (Row, error) {
     }
     {{- end }}
     {{- if .Codec }}
+    {{- if .Array }}
+    for index := range row.{{ .GoName }} {
+        if _, err := postgres_value.{{ .Codec }}(&row.{{ .GoName }}[index]); err != nil {
+            return Row{}, fmt.Errorf("field %q element %d: %w", {{ quote .Name }}, index, err)
+        }
+    }
+    {{- else }}
     row.{{ .GoName }}, err = postgres_value.{{ .Codec }}(row.{{ .GoName }})
     if err != nil {
         return Row{}, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
     }
+    {{- end }}
     {{- end }}
     {{- if .EnumPackage }}
     if row.{{ .GoName }} != nil {
@@ -68,7 +93,7 @@ func normalize(row Row) (Row, error) {
     return row, nil
 }
 
-{{ if .Fields -}}
+{{ if .HasScalars -}}
 func scalar[T any](value *T) any {
     if value == nil {
         return nil
