@@ -204,8 +204,8 @@ func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 				if strings.HasPrefix(file.Path, "internal/postgres_record/") {
 					t.Errorf("unexpected PostgreSQL scalar record %s", file.Path)
 				}
-				if file.Path == "internal/postgres_trace/trace.go" {
-					t.Error("emitted PostgreSQL actor trace codec without a PostgreSQL model")
+				if strings.HasPrefix(file.Path, "internal/postgres_trace/") {
+					t.Errorf("unexpected PostgreSQL actor trace file %s", file.Path)
 				}
 				if file.Path == "internal/postgres_array/array.go" {
 					t.Error("emitted PostgreSQL array codec without a PostgreSQL model")

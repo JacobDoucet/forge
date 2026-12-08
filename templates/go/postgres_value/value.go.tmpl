@@ -71,3 +71,12 @@ func Enum[T ~string](validate func(T) error) func(*T) (*T, error) {
         return value, nil
     }
 }
+
+// JSONBArgument passes present JSON as text because pgx infers bytea from a
+// byte slice when PostgreSQL parameter types have not been prepared.
+func JSONBArgument(data []byte) any {
+    if data == nil {
+        return nil
+    }
+    return string(data)
+}
