@@ -197,3 +197,125 @@ func TestGeneratedPostgresUniqueLookupRejectsUnexpectedCardinality(t *testing.T)
 		t.Fatalf("unexpected cardinality returned %+v, %+v, %v, hook=%v", row, visible, err, afterSearch)
 	}
 }
+
+func TestGeneratedPostgresCompoundUniqueLookup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "compound_lookup", trace)[record.StoreName]
+	table := store.Table(record.TableName)
+	const first = "000000000000000000000001"
+	const second = "000000000000000000000002"
+	const foreign = "000000000000000000000003"
+	const wide int64 = 9007199254740993
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+`
+        (id,label,"tenantId","counter32","counter64","privateKey") VALUES
+        ($1,'first','alpha',7,$4,'protected'),
+        ($2,'second','alpha',7,-1,NULL),
+        ($3,'foreign','beta',7,8,NULL),
+        ('000000000000000000000004','null first','alpha',7,NULL,NULL),
+        ('000000000000000000000005','null second','alpha',7,NULL,NULL)`, first, second, foreign, wide)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,label,"tenantId","counter32","counter64") VALUES
+        ('000000000000000000000006','distinct label','beta',7,$1)`, wide)
+	var constraint *pgconn.PgError
+	if !errors.As(err, &constraint) || constraint.Code != "23505" {
+		t.Fatalf("compound key constraint did not reject the repeated tuple: %v", err)
+	}
+	var indexKeys []string
+	err = store.Executor().QueryRow(ctx, `SELECT pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY k.ordinality)
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+        CROSS JOIN LATERAL pg_catalog.unnest(i.indkey::pg_catalog.int2[]) WITH ORDINALITY k(attnum, ordinality)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+        WHERE i.indrelid = pg_catalog.to_regclass($1) AND c.relname = $2 AND i.indisunique`,
+		table, constraint.ConstraintName).Scan(&indexKeys)
+	if err != nil || !slices.Equal(indexKeys, []string{"counter32", "counter64"}) {
+		t.Fatalf("duplicate was rejected by an unexpected index with keys %v: %v", indexKeys, err)
+	}
+
+	actor := &fixtureActor{role: enum_role.TenantUser, tenant: "alpha"}
+	projection := NewProjection(false)
+	projection.Id, projection.Label = true, true
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		suffix int64
+		id     string
+		label  string
+	}{
+		{wide, first, "first"},
+		{-1, second, "second"},
+	} {
+		query := create_record.SelectByByCountersQuery{Counter32: 7, Counter64: tc.suffix}
+		row, selected, err := client.SelectByByCounters(ctx, actor, query, projection)
+		if err != nil || row.Id != tc.id || row.Label != tc.label || row.Counter32 != 0 || row.Counter64 != 0 ||
+			selected != projection || !slices.Equal(trace.Arguments, []any{1, int64(0), "alpha", int32(7), tc.suffix}) {
+			t.Fatalf("compound query %+v returned %+v, %+v, %v, values %v", query, row, selected, err, trace.Arguments)
+		}
+	}
+	for _, suffix := range []int64{0, 8} {
+		query := create_record.SelectByByCountersQuery{Counter32: 7, Counter64: suffix}
+		row, selected, err := client.SelectByByCounters(ctx, actor, query, projection)
+		if row != (Model{}) || selected != (Projection{}) || coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+			t.Fatalf("unmatched compound query %+v returned %+v, %+v, %v", query, row, selected, err)
+		}
+	}
+
+	protectedQuery := create_record.SelectByByLabelAndPrivateKeyQuery{Label: "first", PrivateKey: "protected"}
+	row, selected, err := client.SelectByByLabelAndPrivateKey(ctx, permissions.NewSuperActor(), protectedQuery, projection)
+	if err != nil || row.Id != first || selected != projection {
+		t.Fatalf("authorized compound key returned %+v, %+v, %v", row, selected, err)
+	}
+	for _, label := range []string{"first", "never inserted"} {
+		trace.Statement = ""
+		protectedQuery.Label = label
+		row, selected, err := client.SelectByByLabelAndPrivateKey(ctx, actor, protectedQuery, projection)
+		if row != (Model{}) || selected != (Projection{}) || coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || trace.Statement != "" {
+			t.Fatalf("unreadable compound key returned %+v, %+v, %v, query %q", row, selected, err, trace.Statement)
+		}
+	}
+
+	rewrite := ""
+	client, err = newPostgresMutationClient(store, MutationHooks{}, Hooks{
+		OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where create_record.WhereClause, options QueryOptions) (create_record.WhereClause, QueryOptions, error) {
+			if where.Counter32Eq == nil || where.Counter64Eq == nil || *where.Counter32Eq != 6 || *where.Counter64Eq != 5 {
+				t.Fatalf("lookup hook received incomplete typed keys: %+v", where)
+			}
+			prefix, suffix := int32(7), int64(-1)
+			where.Counter32Eq, where.Counter64Eq = &prefix, &suffix
+			switch rewrite {
+			case "missing prefix":
+				where.Counter32Eq = nil
+			case "missing suffix":
+				where.Counter64Eq = nil
+			case "extra key":
+				label := "second"
+				where.LabelEq = &label
+			}
+			return where, options, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := create_record.SelectByByCountersQuery{Counter32: 6, Counter64: 5}
+	row, selected, err = client.SelectByByCounters(ctx, actor, alias, projection)
+	if err != nil || row.Id != second || selected != projection {
+		t.Fatalf("compound value rewrite returned %+v, %+v, %v", row, selected, err)
+	}
+	for _, name := range []string{"missing prefix", "missing suffix", "extra key"} {
+		t.Run(name, func(t *testing.T) {
+			rewrite, trace.Statement = name, ""
+			row, selected, err := client.SelectByByCounters(ctx, actor, alias, projection)
+			if row != (Model{}) || selected != (Projection{}) || !errors.Is(err, mutation.ErrUnsupported) || trace.Statement != "" {
+				t.Fatalf("invalid compound rewrite returned %+v, %+v, %v, query %q", row, selected, err, trace.Statement)
+			}
+		})
+	}
+}

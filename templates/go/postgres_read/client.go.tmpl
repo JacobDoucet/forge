@@ -125,7 +125,11 @@ func (client *postgresMutationClient) {{.Method}}(ctx context.Context, actor per
         }
     }
 
-    where := model.WhereClause{ {{.Accessor}}Eq: &query.{{.Accessor}}}
+    where := model.WhereClause{
+        {{- range .Accessors}}
+        {{.}}Eq: &query.{{.}},
+        {{- end}}
+    }
     options := QueryOptions{Projection: &projection, Limit: 1}
     result, visible, err := client.searchAuthorized(ctx, actor, authority, where, options, postgres{{.Method}}SearchShape)
     if err != nil {
@@ -151,11 +155,13 @@ func (client *postgresMutationClient) {{.Method}}(ctx context.Context, actor per
 }
 
 func postgres{{.Method}}SearchShape(where model.WhereClause, options QueryOptions) error {
-    hasKey := where.{{.Accessor}}Eq != nil
-    where.{{.Accessor}}Eq = nil
-    if !hasKey || !reflect.DeepEqual(where, model.WhereClause{}) || options.Limit != 1 ||
+    hasAllKeys := {{range $i, $accessor := .Accessors}}{{if $i}} && {{end}}where.{{$accessor}}Eq != nil{{end}}
+    {{- range .Accessors}}
+    where.{{.}}Eq = nil
+    {{- end}}
+    if !hasAllKeys || !reflect.DeepEqual(where, model.WhereClause{}) || options.Limit != 1 ||
         options.Skip != 0 || !reflect.DeepEqual(options.Sort, model.SortParams{}) {
-        return errors.Join(coded_error.NewInvalidRequestError("PostgreSQL unique lookup requires one equality key"), mutation.ErrUnsupported)
+        return errors.Join(coded_error.NewInvalidRequestError("PostgreSQL unique lookup requires equality on every index key"), mutation.ErrUnsupported)
     }
     return nil
 }
