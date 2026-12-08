@@ -172,7 +172,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			if field.EnumPackage != "" {
 				documentImports[params.PkgRoot+field.EnumPackage] = true
 			}
-			if len(field.Path) > 0 && strings.Count(field.Name, ".") == len(field.Path) {
+			if !field.JSONList && len(field.Path) > 0 && strings.Count(field.Name, ".") == len(field.Path) {
 				root, _, _ := strings.Cut(field.Name, ".")
 				predicatePlan.HasPageParents = predicatePlan.HasPageParents || len(field.Parents) > 0
 				if field.StorageType == "time.Time" {

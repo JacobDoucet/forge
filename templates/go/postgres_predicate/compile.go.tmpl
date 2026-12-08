@@ -109,7 +109,14 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     }
     kind := predicate.Kind()
     if column.JSONList {
-        return jsonListPredicate(column.SQL, predicate)
+        source := column.SQL
+        if depth := len(column.JSONPath); depth > 0 {
+            if len(c.args) >= maxParameters-c.offset {
+                return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
+            }
+            source = jsonbListPath(source, c.bindJSONPath(column.JSONPath), depth)
+        }
+        return jsonListPredicate(source, len(column.JSONPath) > 0, predicate)
     }
     if column.Spec.Array && kind == mutation.IsArray {
         return "(" + column.SQL + " IS NOT NULL)", nil
@@ -152,8 +159,7 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
     }
     if pathPredicate {
-        c.args = append(c.args, slices.Clone(column.JSONPath))
-        path := "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
+        path := c.bindJSONPath(column.JSONPath)
         var domain string
         if bindDomain {
             c.args = append(c.args, slices.Clone(column.EnumValues))
@@ -215,12 +221,35 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     return total, nil
 }
 
-func jsonListPredicate(column string, predicate mutation.Predicate) (string, error) {
+func (c *compiler) bindJSONPath(path []string) string {
+    c.args = append(c.args, slices.Clone(path))
+    return "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
+}
+
+// An absent or JSON null ancestor yields a missing list. A malformed
+// ancestor yields an object marker so it matches neither list condition.
+func jsonbListPath(source, path string, depth int) string {
+    invalid := func(value string) string {
+        return "pg_catalog.jsonb_typeof(" + value + ") OPERATOR(pg_catalog.<>) ALL (ARRAY['object', 'null']::pg_catalog.text[])"
+    }
+    guards := []string{invalid(source)}
+    for prefix := 1; prefix < depth; prefix++ {
+        ancestor := source + " OPERATOR(pg_catalog.#>) (" + path + ")[1:" + strconv.Itoa(prefix) + "]"
+        guards = append(guards, invalid(ancestor))
+    }
+    return "(CASE WHEN " + strings.Join(guards, " OR ") + " THEN '{}'::pg_catalog.jsonb ELSE " +
+        source + " OPERATOR(pg_catalog.#>) " + path + " END)"
+}
+
+func jsonListPredicate(column string, nested bool, predicate mutation.Predicate) (string, error) {
     isArray := "pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'array'"
     switch predicate.Kind() {
     case mutation.IsArray:
         return "COALESCE(" + isArray + ", FALSE)", nil
     case mutation.IsMissing:
+        if nested {
+            return "COALESCE(pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'null', TRUE)", nil
+        }
         return "(" + column + " IS NULL)", nil
     case mutation.LengthEq:
         if predicate.Values()[0] == 0 {

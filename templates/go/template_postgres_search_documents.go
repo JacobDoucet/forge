@@ -11,12 +11,12 @@ import (
 type postgresSearchDocumentField struct {
 	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
 	Path, EnumValues                                             []string
-	Required, PublicInt                                          bool
+	Required, PublicInt, JSONList                                bool
 	Parents                                                      []postgresPageParent
 }
 
-// planPostgresSearchDocuments follows only scalar documents already accepted
-// by the storage planner. The path names are the codec's stored JSON keys.
+// planPostgresSearchDocuments follows object paths accepted by the storage
+// planner. The path names are the codec's stored JSON keys.
 func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan, registry types.Registry) []postgresSearchDocumentField {
 	if !record.HasDocuments {
 		return nil
@@ -46,11 +46,17 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string, parents []postgresPageParent, registry types.Registry) []postgresSearchDocumentField {
 	var fields []postgresSearchDocumentField
 	for _, member := range document.Fields {
-		if member.Map || member.DocumentList || member.Array || strings.ContainsAny(member.Name, ".$") {
+		if member.Map || member.Array || strings.ContainsAny(member.Name, ".$") {
 			continue
 		}
 		name := parent + "." + member.Name
 		current := slices.Concat(path, []string{member.Name})
+		if member.DocumentList {
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Type: "pg_catalog.jsonb", Path: current, JSONList: true,
+			})
+			continue
+		}
 		if member.DocumentPackage != "" {
 			ancestors := slices.Concat(parents, []postgresPageParent{{
 				Accessor: member.GoName, Previous: len(parents), Reached: len(parents) + 1, Required: member.Required,
