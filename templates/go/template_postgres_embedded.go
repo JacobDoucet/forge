@@ -28,10 +28,30 @@ type postgresDocumentPlan struct {
 	Fields                             []postgresRecordField
 }
 
-func planPostgresDocument(params GenParams, shape string) (postgresDocumentPlan, error) {
+func planPostgresDocument(params GenParams, shape string, documents map[string]postgresDocumentPlan) (postgresDocumentPlan, error) {
+	if planned, ok := documents[shape]; ok {
+		return planned, nil
+	}
+	pending := make(map[string]postgresDocumentPlan)
+	plan, err := planEmbeddedObject(params, shape, documents, pending)
+	if err != nil || plan.Package == "" {
+		return plan, err
+	}
+	// Publish dependencies only after a record can use the complete shape.
+	maps.Copy(documents, pending)
+	return plan, nil
+}
+
+func planEmbeddedObject(params GenParams, shape string, documents, pending map[string]postgresDocumentPlan) (postgresDocumentPlan, error) {
+	if planned, ok := documents[shape]; ok {
+		return planned, nil
+	}
+	if planned, ok := pending[shape]; ok {
+		return planned, nil
+	}
 	obj, ok := params.Registry.Get(shape)
-	// Generated actor traces have their own codec. Other container shapes will
-	// become eligible when all their nested values have codecs.
+	// PostgreSQL schema planning has already checked for cyclic object graphs.
+	// Generated actor traces use a separate codec.
 	if !ok || obj.HasCollection() || shape == "ActorTrace" {
 		return postgresDocumentPlan{}, nil
 	}
@@ -45,7 +65,16 @@ func planPostgresDocument(params GenParams, shape string) (postgresDocumentPlan,
 	for _, member := range obj.Fields {
 		field := postgresRecordField{Name: member.Name, GoName: utils.UCC(member.Name), Required: member.Required}
 		if !field.setScalarValue(params.Registry, member.Type) {
-			return postgresDocumentPlan{}, nil
+			child, err := planEmbeddedObject(params, member.Type, documents, pending)
+			if err != nil {
+				return postgresDocumentPlan{}, fmt.Errorf("embedded model %q field %q: %w", shape, member.Name, err)
+			}
+			if child.Package == "" {
+				return postgresDocumentPlan{}, nil
+			}
+			field.DocumentPackage = child.Package
+			field.Type = child.Package + ".Record"
+			imports[params.PkgRoot+"internal/postgres_embedded/"+child.Directory] = true
 		}
 		if !utf8.ValidString(member.Name) || strings.ContainsRune(member.Name, '\x00') {
 			return postgresDocumentPlan{}, fmt.Errorf("embedded model %q has an invalid JSONB field name %q", shape, member.Name)
@@ -62,6 +91,7 @@ func planPostgresDocument(params GenParams, shape string) (postgresDocumentPlan,
 		plan.Fields = append(plan.Fields, field)
 	}
 	plan.Imports = slices.Sorted(maps.Keys(imports))
+	pending[shape] = plan
 	return plan, nil
 }
 

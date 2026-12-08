@@ -22,7 +22,11 @@ func Encode(record *Record) ([]byte, error) {
     }
     fields := make(postgres_document.Object)
     {{- range .Fields }}
+    {{- if .DocumentPackage }}
+    if err := postgres_document.PutWith(fields, {{ quote .Name }}, record.{{ .GoName }}, {{ .Required }}, {{ .DocumentPackage }}.Encode); err != nil {
+    {{- else }}
     if err := postgres_document.Put(fields, {{ quote .Name }}, record.{{ .GoName }}, {{ .Required }}, {{ template "normalizer" . }}); err != nil {
+    {{- end }}
         return nil, err
     }
     {{- end }}
@@ -36,7 +40,11 @@ func Decode(data []byte) (*Record, error) {
     }
     var record Record
     {{- range .Fields }}
+    {{- if .DocumentPackage }}
+    record.{{ .GoName }}, err = postgres_document.TakeWith(fields, {{ quote .Name }}, {{ .Required }}, {{ .DocumentPackage }}.Decode)
+    {{- else }}
     record.{{ .GoName }}, err = postgres_document.Take[{{ .Type }}](fields, {{ quote .Name }}, {{ .Required }}, {{ template "normalizer" . }})
+    {{- end }}
     if err != nil {
         return nil, err
     }

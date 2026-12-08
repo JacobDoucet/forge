@@ -45,31 +45,57 @@ func Parse(data []byte) (Object, error) {
 }
 
 func Put[T any](fields Object, name string, field Field[T], required bool, normalize func(*T) (*T, error)) error {
+    return PutWith(fields, name, field, required, func(value *T) ([]byte, error) {
+        if normalize != nil {
+            var err error
+            value, err = normalize(value)
+            if err != nil {
+                return nil, err
+            }
+        }
+        return json.Marshal(value)
+    })
+}
+
+// PutWith applies the member codec only to a present, non-null value.
+func PutWith[T any](fields Object, name string, field Field[T], required bool, encode func(*T) ([]byte, error)) error {
     if required && field.value == nil {
         return fmt.Errorf("field %q requires a present value", name)
     }
     if !field.present {
         return nil
     }
-    value := field.value
-    if value != nil && normalize != nil {
-        var err error
-        value, err = normalize(value)
-        if err != nil {
-            return fmt.Errorf("field %q: %w", name, err)
-        }
+    if field.value == nil {
+        fields[name] = json.RawMessage("null")
+        return nil
     }
-    data, err := json.Marshal(value)
+    data, err := encode(field.value)
     if err != nil {
-        return fmt.Errorf("encode field %q: %w", name, err)
+        return fmt.Errorf("field %q: %w", name, err)
+    }
+    if data == nil || bytes.Equal(data, []byte("null")) {
+        return fmt.Errorf("field %q did not encode a present value", name)
     }
     fields[name] = data
     return nil
 }
 
-// Take validates a field and consumes its key. Any remaining keys in the
-// parsed object were absent from the generated document shape.
 func Take[T any](fields Object, name string, required bool, normalize func(*T) (*T, error)) (Field[T], error) {
+    return TakeWith(fields, name, required, func(data []byte) (*T, error) {
+        value := new(T)
+        if err := json.Unmarshal(data, value); err != nil {
+            return nil, err
+        }
+        if normalize != nil {
+            return normalize(value)
+        }
+        return value, nil
+    })
+}
+
+// TakeWith validates a field and consumes its key. Any remaining keys in the
+// parsed object were absent from the generated document shape.
+func TakeWith[T any](fields Object, name string, required bool, decode func([]byte) (*T, error)) (Field[T], error) {
     data, present := fields[name]
     if !present || bytes.Equal(data, []byte("null")) {
         if required {
@@ -78,16 +104,12 @@ func Take[T any](fields Object, name string, required bool, normalize func(*T) (
         delete(fields, name)
         return Field[T]{present: present}, nil
     }
-    value := new(T)
-    if err := json.Unmarshal(data, value); err != nil {
-        return Field[T]{}, fmt.Errorf("decode field %q: %w", name, err)
+    value, err := decode(data)
+    if err != nil {
+        return Field[T]{}, fmt.Errorf("field %q: %w", name, err)
     }
-    if normalize != nil {
-        var err error
-        value, err = normalize(value)
-        if err != nil {
-            return Field[T]{}, fmt.Errorf("field %q: %w", name, err)
-        }
+    if value == nil {
+        return Field[T]{}, fmt.Errorf("field %q did not decode a present value", name)
     }
     delete(fields, name)
     return Present(value), nil

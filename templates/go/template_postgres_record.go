@@ -153,17 +153,12 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 				} else if element, isList := spec.ParseList(); isList {
 					shape, field.DocumentList = element, true
 				}
-				document, ok := embedded[shape]
-				if !ok {
-					var err error
-					document, err = planPostgresDocument(params, shape)
-					if err != nil {
-						return postgresRecordPlan{}, fmt.Errorf("column %q: %w", name, err)
-					}
-					if document.Package == "" {
-						continue
-					}
-					embedded[shape] = document
+				document, err := planPostgresDocument(params, shape, embedded)
+				if err != nil {
+					return postgresRecordPlan{}, fmt.Errorf("column %q: %w", name, err)
+				}
+				if document.Package == "" {
+					continue
 				}
 				field.DocumentPackage = document.Package
 				field.Type = document.Package + ".Record"
