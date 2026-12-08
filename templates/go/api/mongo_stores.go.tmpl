@@ -46,15 +46,22 @@ func resolveMongoStoreBindings(bindings StoreBindings) (map[string]*mongo.Databa
 
 // NewStoreBackedClient validates all declared bindings before wiring model clients.
 func NewStoreBackedClient(bindings StoreBindings) (*CustomClient, error) {
+    {{- if HasPostgres}}
+    return nil, fmt.Errorf("mixed persistence requires a mixed-store client constructor")
+}
+
+func composeMongoStoreClients(databases map[string]*mongo.Database) *CustomClient {
+    {{- else}}
     databases, err := resolveMongoStoreBindings(bindings)
     if err != nil {
         return nil, err
     }
+    {{- end}}
     client := NewUnimplementedClient()
     {{- range ListMongoObjects }}
     client.Use{{ UCC .Name }}Client({{ GetApiPackageName . }}.NewMongoBackedClient(databases[{{ printf "%q" (GetCollectionStore .) }}]))
     {{- end }}
-    return &client, nil
+    return &client{{if not HasPostgres}}, nil{{end}}
 }
 
 

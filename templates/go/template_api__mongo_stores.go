@@ -13,7 +13,7 @@ import (
 //go:embed api/mongo_stores.go.tmpl
 var apiMongoStoresTemplate string
 
-func newNamedMongoApiGenerator(stores []string) func(types.Registry) (templates.GoGeneratorFunc, error) {
+func newNamedMongoApiGenerator(stores []string, mixed bool) func(types.Registry) (templates.GoGeneratorFunc, error) {
 	return func(registry types.Registry) (templates.GoGeneratorFunc, error) {
 		var objects []types.Object
 		imports := []string{packageContext, packageFmt, packageMongo}
@@ -27,6 +27,7 @@ func newNamedMongoApiGenerator(stores []string) func(types.Registry) (templates.
 			"GetPackageName":     func(types.Object) string { return "api" },
 			"GetImports":         func(types.Object) []string { return imports },
 			"ListStoreNames":     func() []string { return stores },
+			"HasPostgres":        func() bool { return mixed },
 			"ListMongoObjects":   func() []types.Object { return objects },
 			"GetCollectionStore": func(obj types.Object) string { return obj.Collection[0].Store },
 		})

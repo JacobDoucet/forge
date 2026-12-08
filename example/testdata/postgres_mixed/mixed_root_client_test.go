@@ -1,0 +1,175 @@
+package api_test
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"example.com/forge-bootstrap-fixture/generated/actor_role"
+	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/directory_record"
+	"example.com/forge-bootstrap-fixture/generated/directory_record_api"
+	"example.com/forge-bootstrap-fixture/generated/enum_role"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/work_record"
+	"example.com/forge-bootstrap-fixture/generated/work_record_api"
+	"github.com/jackc/pgx/v5"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+type tenantActor struct{ permissions.SuperActor }
+
+func (actor *tenantActor) Actor() permissions.Actor   { return actor }
+func (*tenantActor) ActorType() permissions.ActorType { return permissions.ActorTypeWorker }
+func (*tenantActor) GetActorId() string               { return "worker:mixed-fixture" }
+func (*tenantActor) GetTenantId() string              { return "alpha" }
+func (*tenantActor) GetActorRoles() []actor_role.Model {
+	return []actor_role.Model{{Role: enum_role.TenantReader, TenantId: "alpha"}}
+}
+func (actor *tenantActor) GetRoleMap() permissions.RoleMap {
+	return permissions.BuildRoleMap(actor.GetActorRoles())
+}
+
+func TestMixedRootClient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	postgres := postgres_search_fixture.Bindings(t, ctx, "mixed_root")
+	directory := fixtureMongo(t, ctx)
+	bindings := api.StoreBindings{
+		"directory": api.BindMongoStore(directory),
+		"work":      api.BindPostgresStore(postgres["work"]),
+		"audit":     api.BindPostgresStore(postgres["audit"]),
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(api.StoreBindings)
+		want string
+	}{
+		{"missing MongoDB binding", func(b api.StoreBindings) { delete(b, "directory") }, `store "directory" requires a MongoDB`},
+		{"missing PostgreSQL binding", func(b api.StoreBindings) { delete(b, "work") }, `store "work" requires a PostgreSQL`},
+		{"unexpected binding", func(b api.StoreBindings) { b["extra"] = b["work"] }, "unexpected PostgreSQL schema store binding"},
+		{"wrong engine", func(b api.StoreBindings) { b["directory"], b["work"] = b["work"], b["directory"] }, `store "directory" requires a MongoDB`},
+		{"nil binding", func(b api.StoreBindings) { b["directory"] = nil }, `store "directory" requires a MongoDB or PostgreSQL binding`},
+		{"nil MongoDB handle", func(b api.StoreBindings) { b["directory"] = api.BindMongoStore(nil) }, `store "directory" requires a MongoDB`},
+		{"nil PostgreSQL handle", func(b api.StoreBindings) { b["work"] = api.BindPostgresStore(postgres_schema.StoreBinding{}) }, `store "work" requires a PostgreSQL`},
+		{"wrong PostgreSQL schema", func(b api.StoreBindings) {
+			b["work"] = api.BindPostgresStore(postgres_schema.StoreBinding{
+				Pool: postgres["work"].Pool, Schema: postgres["audit"].Schema,
+			})
+		}, "requires current schema"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requested := maps.Clone(bindings)
+			tc.edit(requested)
+			client, err := api.NewMixedStoreBackedClient(ctx, requested, api.PostgresClientOptions{})
+			if client != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("invalid binding set returned %v, %v", client, err)
+			}
+		})
+	}
+	if client, err := api.NewStoreBackedClient(api.StoreBindings{"directory": bindings["directory"]}); client != nil ||
+		err == nil || !strings.Contains(err.Error(), "mixed persistence") {
+		t.Fatalf("MongoDB-only constructor exposed a partial root: %v, %v", client, err)
+	}
+
+	searchCalls := 0
+	root, err := api.NewMixedStoreBackedClient(ctx, bindings, api.PostgresClientOptions{
+		WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
+			OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
+				searchCalls++
+				return err
+			},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres_schema.CreateStoreSchemas(ctx, postgres); err != nil {
+		t.Fatal(err)
+	}
+	const id = "000000000000000000000001"
+	const foreign = "000000000000000000000002"
+	work := postgres["work"]
+	table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+	if _, err := work.Pool.Exec(ctx, "INSERT INTO "+table+`(id,label,"tenantId",secret) VALUES
+		($1,'postgres','alpha','restricted'),($2,'foreign','beta','restricted')`, id, foreign); err != nil {
+		t.Fatal(err)
+	}
+	recordID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignID, err := primitive.ObjectIDFromHex(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directory.Collection("records").InsertMany(ctx, []any{
+		bson.M{"_id": recordID, "label": "mongo", "tenantId": "alpha", "secret": "restricted"},
+		bson.M{"_id": foreignID, "label": "foreign", "tenantId": "beta", "secret": "restricted"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var client api.Client = root
+	actor := &tenantActor{}
+	workProjection := work_record_api.NewProjection(false)
+	workProjection.Id, workProjection.Label, workProjection.Secret = true, true, true
+	works, workVisible, err := client.WorkRecord().Search(ctx, actor, work_record.WhereClause{}, work_record_api.QueryOptions{Projection: &workProjection})
+	if err != nil || works.Total != 1 || len(works.Data) != 1 || works.Data[0].Id != id ||
+		works.Data[0].Label != "postgres" || works.Data[0].Secret != "" || workVisible.Secret || !workVisible.Label {
+		t.Fatalf("PostgreSQL Search returned %+v, %+v, %v", works, workVisible, err)
+	}
+	directoryProjection := directory_record_api.NewProjection(false)
+	directoryProjection.Id, directoryProjection.Label, directoryProjection.Secret = true, true, true
+	records, directoryVisible, err := client.DirectoryRecord().Search(ctx, actor, directory_record.WhereClause{},
+		directory_record_api.QueryOptions{Projection: &directoryProjection})
+	if err != nil || records.Total != 1 || len(records.Data) != 1 || records.Data[0].Id != id ||
+		records.Data[0].Label != "mongo" || records.Data[0].Secret != "" || directoryVisible.Secret || !directoryVisible.Label {
+		t.Fatalf("MongoDB Search returned %+v, %+v, %v", records, directoryVisible, err)
+	}
+	if searchCalls != 1 {
+		t.Fatalf("mixed root lost the PostgreSQL Search hook: %d", searchCalls)
+	}
+	if _, err := work_record_api.AsMutationClient(client.WorkRecord()); err != nil {
+		t.Fatalf("mixed root lost the PostgreSQL mutation capability: %v", err)
+	}
+}
+
+func fixtureMongo(t *testing.T, ctx context.Context) *mongo.Database {
+	t.Helper()
+	connection := os.Getenv("FORGE_TEST_MIXED_MONGO_URI")
+	uri, err := url.Parse(connection)
+	if err != nil || uri.Scheme != "mongodb" || uri.Hostname() != "127.0.0.1" || uri.Port() == "" ||
+		uri.User != nil || uri.Path != "" || uri.RawQuery != "" || uri.Fragment != "" {
+		t.Fatal("expected a single disposable loopback MongoDB endpoint")
+	}
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(connection))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := client.Database(fmt.Sprintf("forge_mixed_%d", time.Now().UnixNano()))
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := db.Drop(cleanup); err != nil {
+			t.Errorf("drop disposable MongoDB database %q: %v", db.Name(), err)
+		}
+		if err := client.Disconnect(cleanup); err != nil {
+			t.Errorf("disconnect disposable MongoDB client: %v", err)
+		}
+	})
+	if err := client.Ping(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}

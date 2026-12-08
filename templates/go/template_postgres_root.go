@@ -32,11 +32,12 @@ func hasPostgresRootLookups(model types.Object, lookups []postgresUniqueLookup) 
 	return true
 }
 
-func renderPostgresRootClient(params GenParams, models []postgresRootModel) ([]templates.OutFile, error) {
+func renderPostgresRootClient(params GenParams, models []postgresRootModel, mixed bool) ([]templates.OutFile, error) {
 	root, err := renderPostgresTemplate("postgres_root", postgresRootTemplate, struct {
 		PkgRoot string
 		Models  []postgresRootModel
-	}{PkgRoot: params.PkgRoot, Models: models})
+		Mixed   bool
+	}{PkgRoot: params.PkgRoot, Models: models, Mixed: mixed})
 	if err != nil {
 		return nil, err
 	}

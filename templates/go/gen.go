@@ -177,7 +177,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		if len(params.MongoStores) == 0 {
 			genFile("api/mongo.go", NewApiMongoGoGenerator, templates.GoTemplateContext{})
 		} else {
-			genFile("api/mongo.go", newNamedMongoApiGenerator(params.MongoStores), templates.GoTemplateContext{})
+			genFile("api/mongo.go", newNamedMongoApiGenerator(params.MongoStores, schema != nil), templates.GoTemplateContext{})
 		}
 	}
 

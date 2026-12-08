@@ -14,62 +14,87 @@ import (
 
 func TestGeneratedPostgresRootClient(t *testing.T) {
 	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
-	registry := postgresRootRegistry(t, pkgRoot, false)
-	files, err := Gen(GenParams{Registry: registry, PkgRoot: pkgRoot, OutDir: "generated/"})
+	registry := postgresRootRegistry(t, pkgRoot, false, false)
+	dir := generatePostgresRootProject(t, GenParams{Registry: registry, PkgRoot: pkgRoot, OutDir: "generated/"}, "NewPostgresBackedClient")
+	t.Run("PostgreSQL", func(t *testing.T) {
+		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" {
+			t.Skip("run task test:postgres with the disposable database")
+		}
+		runPostgresRootProject(t, dir, "postgres_schema", "root_client_test.go")
+	})
+}
+
+func TestGeneratedPostgresMixedRootClient(t *testing.T) {
+	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
+	registry := postgresRootRegistry(t, pkgRoot, false, true)
+	dir := generatePostgresRootProject(t, GenParams{
+		Registry: registry, PkgRoot: pkgRoot, OutDir: "generated/", MongoStores: []string{"directory"},
+	}, "NewMixedStoreBackedClient")
+	t.Run("PostgreSQLAndMongoDB", func(t *testing.T) {
+		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" || os.Getenv("FORGE_TEST_MIXED_MONGO_URI") == "" {
+			t.Skip("requires both disposable PostgreSQL and MongoDB fixtures")
+		}
+		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_root_client_test.go")
+	})
+}
+
+func generatePostgresRootProject(t *testing.T, params GenParams, constructor string) string {
+	t.Helper()
+	files, err := Gen(params)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	rootFound := false
 	for _, file := range files {
-		rootFound = rootFound || file.Path == "generated/api/postgres.go"
-		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
+		if file.Path == "generated/api/postgres.go" {
+			rootFound = bytes.Contains(file.Data, []byte("func "+constructor+"("))
+		}
+		if len(params.MongoStores) == 0 && bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Fatalf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		out := filepath.Join(dir, filepath.FromSlash(file.Path))
-		if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(out, file.Data, 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeRootFixtureFile(t, dir, file.Path, file.Data)
 	}
 	if !rootFound {
-		t.Fatal("generator did not compose both scalar PostgreSQL clients")
+		t.Fatalf("generator did not emit %s", constructor)
 	}
+	return dir
+}
 
-	t.Run("PostgreSQL", func(t *testing.T) {
-		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" {
-			t.Skip("run task test:postgres with the disposable database")
+func runPostgresRootProject(t *testing.T, dir, moduleDir, testFile string) {
+	t.Helper()
+	fixtures := filepath.Join("..", "..", "example", "testdata")
+	for _, file := range []struct{ source, destination string }{
+		{filepath.Join(moduleDir, "go.mod"), "go.mod"},
+		{filepath.Join(moduleDir, "go.sum"), "go.sum"},
+		{filepath.Join(moduleDir, testFile), filepath.Join("generated", "api", testFile)},
+		{filepath.Join("postgres_schema", "postgres_search_fixture.go"), "generated/internal/postgres_search_fixture/fixture.go"},
+	} {
+		data, err := os.ReadFile(filepath.Join(fixtures, file.source))
+		if err != nil {
+			t.Fatal(err)
 		}
-		fixture := filepath.Join("..", "..", "example", "testdata", "postgres_schema")
-		for _, file := range []struct{ source, destination string }{
-			{"go.mod", "go.mod"},
-			{"go.sum", "go.sum"},
-			{"root_client_test.go", "generated/api/root_client_test.go"},
-			{"postgres_search_fixture.go", "generated/internal/postgres_search_fixture/fixture.go"},
-		} {
-			data, err := os.ReadFile(filepath.Join(fixture, file.source))
-			if err != nil {
-				t.Fatal(err)
-			}
-			out := filepath.Join(dir, file.destination)
-			if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(out, data, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "./...")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off")
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("generated PostgreSQL root client: %v\n%s", err, output)
-		}
-	})
+		writeRootFixtureFile(t, dir, file.destination, data)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated PostgreSQL root client: %v\n%s", err, output)
+	}
+}
+
+func writeRootFixtureFile(t *testing.T, dir, name string, data []byte) {
+	t.Helper()
+	out := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
@@ -84,7 +109,7 @@ func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files, err := Gen(GenParams{
-				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTP),
+				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTP, false),
 				PkgRoot:  pkgRoot, OutDir: "generated/", MongoStores: tc.mongo,
 			})
 			if err != nil {
@@ -99,11 +124,13 @@ func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	}
 }
 
-func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP bool) types.Registry {
+func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP, mixed bool) types.Registry {
 	t.Helper()
-	registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{
-		"work": types.StorePostgres, "audit": types.StorePostgres,
-	})
+	stores := map[string]types.StoreEngine{"work": types.StorePostgres, "audit": types.StorePostgres}
+	if mixed {
+		stores["directory"] = types.StoreMongo
+	}
+	registry := types.NewRegistryWithStores(pkgRoot, "", stores)
 	actorRole := types.Object{Name: "ActorRole", Fields: []types.Field{{Name: "role", Type: "Role"}}}
 	if err := registry.RegisterPermissions(&actorRole, types.PermissionsDef{
 		Abac: []types.PermissionsAbacDef{{Name: "TenantId", FieldType: "string"}},
@@ -114,8 +141,12 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP bool) types.R
 	if err := registry.RegisterEvent("RecordCreated"); err != nil {
 		t.Fatal(err)
 	}
+	modelNames := []string{"AuditRecord", "WorkRecord", "worker"}
+	if mixed {
+		modelNames = append(modelNames, "DirectoryRecord")
+	}
 	for _, enum := range append(registry.GetEventEnums(), types.Enum{
-		Name: "Model", Type: types.FieldTypeString, Values: []string{"AuditRecord", "WorkRecord", "worker"},
+		Name: "Model", Type: types.FieldTypeString, Values: modelNames,
 	}) {
 		if err := registry.RegisterEnum(enum); err != nil {
 			t.Fatal(err)
@@ -166,7 +197,17 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP bool) types.R
 			objects[i].HTTP = types.ObjectHTTPDef{}
 		}
 	}
-	for _, object := range append(objects, work, worker, audit, actorRole) {
+	objects = append(objects, work, worker, audit, actorRole)
+	if mixed {
+		objects = append(objects, types.Object{
+			Name:        "DirectoryRecord",
+			Fields:      fields(),
+			Collection:  []types.Collection{{Type: "mongo", Name: "records", Store: "directory"}},
+			Permissions: permissions,
+			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
+		})
+	}
+	for _, object := range objects {
 		if err := registry.RegisterObject(object); err != nil {
 			t.Fatal(err)
 		}
