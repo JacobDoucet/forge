@@ -49,6 +49,8 @@ The internal PostgreSQL records use the schema plan for quoted table names, colu
 
 The internal actor trace codec converts the existing generated `ActorTrace` model into JSONB with the logical field names `actorType`, `actorName`, `actorId` and `at`. It preserves opaque actor IDs and normalizes timestamps to UTC milliseconds. SQL NULL represents an absent trace. A present trace requires all four fields and preserves explicit zero values. The authorized client continues to own trace creation and application during writes.
 
+Generated full records pair ordinary values with the built-in audit columns from the same logical metadata. The composed record binds and scans `created`, `updated` and actor-specific `updatedBy` fields with the other columns in one pgx operation. A malformed audit value fails the full record scan.
+
 | Logical field | PostgreSQL representation |
 | --- | --- |
 | `bool`, `string`, enum | `boolean`, binary-comparable `text`, checked `text` with declared enum wire values |

@@ -44,7 +44,8 @@ func (o *Object) HasCollectionType(t CollectionType) bool {
 	return false
 }
 
-func getCreatedUpdatedFields(registry Registry) []Field {
+// GeneratedAuditFields returns the actor trace fields on managed models.
+func GeneratedAuditFields(registry Registry) []Field {
 	var actorSpecificFields []Field
 	for _, actorType := range registry.ListActorTypes() {
 		actorSpecificFields = append(actorSpecificFields, Field{
@@ -171,7 +172,7 @@ func (o *Object) Validate(registry Registry) error {
 
 func (o *Object) buildFieldMap(registry Registry) error {
 	if o.HasCollection() {
-		o.Fields = append(o.Fields, getCreatedUpdatedFields(registry)...)
+		o.Fields = append(o.Fields, GeneratedAuditFields(registry)...)
 	}
 
 	o.fieldMap = make(map[string]Field)

@@ -7,6 +7,7 @@ import (
     {{ quote . }}
     {{- end }}
 
+    {{ quote .AuditImport }}
     {{ quote .ValuesImport }}
 )
 
@@ -14,6 +15,7 @@ const Table = {{ quote .Table }}
 const Columns = {{ quote .Columns }}
 const TableName = {{ quote .TableName }}
 const StoreName = {{ quote .StoreName }}
+const ColumnsWithAudit = Columns + ", " + postgres_trace.Columns
 
 // Row is the supported portion of a database row. A nil field denotes SQL
 // NULL. Empty collections are present values.
@@ -22,6 +24,38 @@ type Row struct {
     {{- range .Fields }}
     {{ .GoName }} {{ if or .Array .DocumentList }}[]{{ else if .Map }}map[string]*{{ else }}*{{ end }}{{ .Type }}
     {{- end }}
+}
+
+type FullRow struct {
+    Row
+    Audit postgres_trace.Audit
+}
+
+// ArgsWithAudit binds ordinary and audit values in ColumnsWithAudit order.
+func ArgsWithAudit(row FullRow) ([]any, error) {
+    values, err := Args(row.Row)
+    if err != nil {
+        return nil, err
+    }
+    audit, err := postgres_trace.Args(row.Audit)
+    if err != nil {
+        return nil, err
+    }
+    return append(values, audit...), nil
+}
+
+// ScanWithAudit reads ColumnsWithAudit in a single pgx scan.
+func ScanWithAudit(source interface{ Scan(...any) error }) (FullRow, error) {
+    var traces postgres_trace.Decoder
+    row, err := Scan(traces.WithAudit(source))
+    if err != nil {
+        return FullRow{}, err
+    }
+    audit, err := traces.Values()
+    if err != nil {
+        return FullRow{}, err
+    }
+    return FullRow{Row: row, Audit: audit}, nil
 }
 
 // Args validates the record and returns arguments in Columns order.
@@ -50,7 +84,7 @@ func Args(row Row) ([]any, error) {
         row.Id,
         {{- range .Fields }}
         {{- if or .Map .DocumentPackage }}
-        jsonArgument(json{{ .GoName }}),
+        postgres_value.JSONBArgument(json{{ .GoName }}),
         {{- else if .Array }}
         slices.Clone(row.{{ .GoName }}),
         {{- else }}
@@ -145,17 +179,6 @@ func scalar[T any](value *T) any {
         return nil
     }
     return *value
-}
-{{ end -}}
-
-{{ if or .HasMaps .HasDocuments -}}
-// pgx infers bytea from []byte when parameter OIDs are unavailable. Send a
-// string for a present JSONB value so unprepared queries use the right type.
-func jsonArgument(data []byte) any {
-    if data == nil {
-        return nil
-    }
-    return string(data)
 }
 {{ end -}}
 

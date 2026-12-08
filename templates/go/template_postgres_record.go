@@ -29,6 +29,9 @@ var postgresTraceTemplate string
 //go:embed postgres_json_map/map.go.tmpl
 var postgresJSONMapTemplate string
 
+//go:embed postgres_trace/audit.go.tmpl
+var postgresAuditTemplate string
+
 func renderPostgresTemplate(name, source string, data any) ([]byte, error) {
 	tmpl, err := template.New(name).Funcs(template.FuncMap{"quote": strconv.Quote}).Parse(source)
 	if err != nil {
@@ -48,6 +51,7 @@ type postgresRecordField struct {
 
 type postgresRecordPlan struct {
 	Package, ValuesImport, Table, Columns        string
+	AuditImport                                  string
 	StoreName, TableName                         string
 	Imports                                      []string
 	Fields                                       []postgresRecordField
@@ -66,7 +70,15 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 	var files []templates.OutFile
 	var hasArrays, hasMaps bool
 	embedded := make(map[string]postgresDocumentPlan)
+	var audit *postgresAuditPlan
 	for _, table := range tables {
+		plannedAudit, err := planPostgresAudit(params, table)
+		if err != nil {
+			return nil, fmt.Errorf("model %q: %w", table.Model, err)
+		}
+		if audit == nil {
+			audit = &plannedAudit
+		}
 		record, err := planPostgresRecord(params, table, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", table.Model, err)
@@ -83,6 +95,13 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		files = append(files, templates.OutFile{Path: path, Data: source})
 		hasArrays = hasArrays || record.HasArrays
 		hasMaps = hasMaps || record.HasMaps
+	}
+	if audit != nil {
+		source, err := renderPostgresTemplate("postgres_audit", postgresAuditTemplate, audit)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL audit columns: %w", err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_trace/audit.go", Data: source})
 	}
 	if hasArrays {
 		source, err := format.Source([]byte(postgresArraySource))
@@ -117,6 +136,7 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 	record := postgresRecordPlan{
 		Package:      templates.GetGoPackageDirname(obj),
 		ValuesImport: params.PkgRoot + "persistence/postgres_value",
+		AuditImport:  params.PkgRoot + "internal/postgres_trace",
 		Table:        table.Name.SQL(),
 		TableName:    table.Name.String(),
 		StoreName:    table.Store,
@@ -203,6 +223,37 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 	record.Columns = strings.Join(columns, ", ")
 	record.Imports = slices.Sorted(maps.Keys(imports))
 	return record, nil
+}
+
+type postgresAuditField struct {
+	Name, GoName string
+}
+
+type postgresAuditPlan struct {
+	ModelImport, ValuesImport, Columns string
+	Fields                             []postgresAuditField
+}
+
+func planPostgresAudit(params GenParams, table postgres.Table) (postgresAuditPlan, error) {
+	available := make(map[string]postgres.Column)
+	for _, column := range table.Columns {
+		available[column.Name.String()] = column
+	}
+	plan := postgresAuditPlan{
+		ModelImport:  params.PkgRoot + "actor_trace",
+		ValuesImport: params.PkgRoot + "persistence/postgres_value",
+	}
+	var columns []string
+	for _, field := range types.GeneratedAuditFields(params.Registry) {
+		column, ok := available[field.Name]
+		if !ok || column.Kind != postgres.JSONObject || column.Required {
+			return postgresAuditPlan{}, fmt.Errorf("expected a nullable JSONB audit column %q", field.Name)
+		}
+		columns = append(columns, column.Name.SQL())
+		plan.Fields = append(plan.Fields, postgresAuditField{Name: field.Name, GoName: utils.UCC(field.Name)})
+	}
+	plan.Columns = strings.Join(columns, ", ")
+	return plan, nil
 }
 
 func (field *postgresRecordField) setEnum(enum types.Enum) {
