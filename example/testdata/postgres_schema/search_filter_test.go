@@ -61,6 +61,9 @@ func TestGeneratedScalarSearchFilter(t *testing.T) {
 		{"empty membership", create_record.WhereClause{GuardedIn: searchValue([]string{})}, nil},
 		{"nil slice membership", create_record.WhereClause{GuardedIn: &nilMembers}, nil},
 		{"canonical ID", create_record.WhereClause{IdEq: searchValue(strings.ToUpper(first))}, []string{first}},
+
+		{"canonical ID exists", create_record.WhereClause{IdExists: searchValue(true)}, []string{first, second, empty, missing, explicitNull}},
+		{"canonical ID missing", create_record.WhereClause{IdExists: searchValue(false)}, nil},
 		{"canonical ID membership", create_record.WhereClause{IdIn: searchValue([]string{strings.ToUpper(first), missing})}, []string{first, missing}},
 		{"inequality includes absence", create_record.WhereClause{GuardedNe: searchValue(text)}, []string{second, empty, missing, explicitNull}},
 		{"zero inequality", create_record.WhereClause{Counter32Ne: searchValue(int32(0))}, []string{first, second, missing, explicitNull}},
@@ -122,6 +125,8 @@ func TestGeneratedScalarSearchRejectsUnsupportedAndInvalidTerms(t *testing.T) {
 		where create_record.WhereClause
 		err   error
 	}{
+
+		{"optional scalar presence remains gated", create_record.WhereClause{GuardedExists: searchValue(true)}, core.ErrUnsupported},
 		{"unsupported alongside supported", create_record.WhereClause{LabelEq: searchValue("valid"), GuardedLike: searchValue("other")}, core.ErrUnsupported},
 		{"unsupported alongside empty", create_record.WhereClause{GuardedIn: searchValue([]string{}), Created: &actor_trace.WhereClause{}}, core.ErrUnsupported},
 		{"oversized membership", create_record.WhereClause{GuardedIn: searchValue(make([]string, core.MaxPredicateOperands+1))}, core.ErrInvalid},

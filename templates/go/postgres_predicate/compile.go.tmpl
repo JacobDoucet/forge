@@ -107,16 +107,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: PostgreSQL predicate requires a searchable field", mutation.ErrUnsupported)
     }
     kind := predicate.Kind()
-    if len(column.JSONPath) != 0 && kind != mutation.Eq && kind != mutation.In {
+    presence := kind == mutation.Exists || kind == mutation.IsMissing
+    if len(column.JSONPath) != 0 && !presence && kind != mutation.Eq && kind != mutation.In {
         return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB predicate %q", mutation.ErrUnsupported, kind)
     }
     switch kind {
-    case mutation.Exists:
-        return "(" + column.SQL + " IS NOT NULL)", nil
-    case mutation.IsMissing:
-        return "(" + column.SQL + " IS NULL)", nil
-    case mutation.Eq, mutation.Ne, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte, mutation.In, mutation.NotIn:
-        // Comparisons are totalized below, before negation.
+    case mutation.Exists, mutation.IsMissing, mutation.Eq, mutation.Ne, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte, mutation.In, mutation.NotIn:
+        // Supported leaf operators use the generated field.
     default:
         return "", fmt.Errorf("%w: unsupported PostgreSQL predicate %q", mutation.ErrInvalid, kind)
     }
@@ -141,7 +138,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     if len(column.JSONPath) != 0 {
         c.args = append(c.args, slices.Clone(column.JSONPath))
         path := "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
-        column.SQL = jsonbTextExpression(column.SQL, path, len(column.JSONPath))
+        column.SQL = jsonbPathExpression(column.SQL, path, len(column.JSONPath), presence)
+    }
+    switch kind {
+    case mutation.Exists:
+        return "(" + column.SQL + " IS NOT NULL)", nil
+    case mutation.IsMissing:
+        return "(" + column.SQL + " IS NULL)", nil
     }
     placeholders := make([]string, len(values))
     for index, value := range values {
@@ -171,13 +174,17 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     return total, nil
 }
 
-func jsonbTextExpression(column, path string, depth int) string {
+func jsonbPathExpression(column, path string, depth int, presence bool) string {
     guards := []string{"pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'object'"}
     for prefix := 1; prefix < depth; prefix++ {
         ancestor := column + " OPERATOR(pg_catalog.#>) (" + path + ")[1:" + strconv.Itoa(prefix) + "]"
         guards = append(guards, "pg_catalog.jsonb_typeof(" + ancestor + ") OPERATOR(pg_catalog.=) 'object'")
     }
     leaf := column + " OPERATOR(pg_catalog.#>) " + path
+    if presence {
+        // JSON null is a value here, distinct from an absent path's SQL NULL.
+        return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + leaf + " END)"
+    }
     guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")
     text := column + " OPERATOR(pg_catalog.#>>) " + path
     return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + text + ` END COLLATE pg_catalog."C")`

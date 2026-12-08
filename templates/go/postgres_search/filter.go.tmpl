@@ -42,6 +42,8 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
             return nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Field}})
         }
         terms = append(terms, postgresSearchMembership({{quote .Field}}, values, {{.Negated}}))
+        {{- else if .Presence }}
+        terms = append(terms, postgresSearchPresence({{quote .Field}}, *{{.Access}}))
         {{- else if .Nested }}
         {{- template "searchOptions" .Children }}
         {{- else }}
@@ -50,6 +52,14 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
     }
     {{- end }}
 {{- end }}
+
+func postgresSearchPresence(name string, present bool) mutation.Predicate {
+    field := mutation.NewField[any](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
+    if present {
+        return field.Exists()
+    }
+    return field.IsMissing()
+}
 
 func postgresSearchComparison[T any](name string, value T, operator mutation.Kind) mutation.Predicate {
     field := mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})

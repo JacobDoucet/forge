@@ -12,10 +12,10 @@ var postgresSearchFilterTemplate string
 
 func renderPostgresSearchFilter(params GenParams, model types.Object, predicate postgresPredicatePlan) ([]byte, error) {
 	type searchOption struct {
-		Access, Field, Comparison string
-		Membership, Negated       bool
-		Nested                    bool
-		Children                  []searchOption
+		Access, Field, Comparison     string
+		Membership, Negated, Presence bool
+		Nested                        bool
+		Children                      []searchOption
 	}
 	type sortOption struct {
 		Property, Field string
@@ -55,11 +55,13 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Comparison = comparisons[op]
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotIn
+					next.Presence = name == "id" && op == SearchOperatorExists
 				} else if documentPath && leaf {
 					if op == SearchOperatorEqual {
 						next.Comparison = comparisons[op]
 					}
 					next.Membership = op == SearchOperatorIn
+					next.Presence = op == SearchOperatorExists
 				} else if documentPath && op == SearchOperatorNestedObject {
 					if child, ok := mutationEmbedded(field, params.Registry); ok {
 						next.Nested = true
