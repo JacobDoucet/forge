@@ -64,6 +64,10 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 					}
 
 					for _, field := range obj.Fields {
+						if len(listFieldRBACReadRoles(field)) == 0 && len(listFieldRBACWriteRoles(field)) == 0 {
+							continue
+						}
+						appendIfNotExists(registry.GetGoPkgRoot() + "enum_role")
 						rootType, rootClass, _ := field.ResolveRootType(registry)
 						if rootClass != types.RootFieldTypeObject {
 							continue
@@ -73,9 +77,7 @@ func NewObjModelPermissionsGoGenerator(registry types.Registry) (templates.GoGen
 							continue
 						}
 						embeddedObj, _ := registry.Get(rootType)
-						if len(listFieldRBACReadRoles(field)) > 0 || len(listFieldRBACWriteRoles(field)) > 0 {
-							appendIfNotExists(registry.GetGoPkgRoot() + templates.GetModelPackageName(embeddedObj))
-						}
+						appendIfNotExists(registry.GetGoPkgRoot() + templates.GetModelPackageName(embeddedObj))
 					}
 					return imports
 				},

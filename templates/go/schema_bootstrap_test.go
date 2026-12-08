@@ -48,6 +48,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
 			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_record/") || file.Path == "generated/nested_record_api/postgres_search_filter.go" ||
+			strings.HasPrefix(file.Path, "generated/array_record/") || file.Path == "generated/array_record_api/postgres_search_filter.go" ||
 			strings.HasPrefix(file.Path, "generated/envelope/") || strings.HasPrefix(file.Path, "generated/document/") ||
 			strings.HasPrefix(file.Path, "generated/document_link/") || strings.HasPrefix(file.Path, "generated/empty_details/") {
 			generated[file.Path] = file.Data
@@ -127,11 +128,17 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/create_record_api/"+name] = data
 		}
-		nestedWhere, err := os.ReadFile(filepath.Join(fixture, "nested_where_test.go"))
-		if err != nil {
-			t.Fatal(err)
+		for path, name := range map[string]string{
+			"generated/nested_record_api/nested_where_test.go":      "nested_where_test.go",
+			"generated/array_record_api/array_where_test.go":        "array_where_test.go",
+			"generated/internal/postgres_search_fixture/fixture.go": "postgres_search_fixture.go",
+		} {
+			data, err := os.ReadFile(filepath.Join(fixture, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			generated[path] = data
 		}
-		generated["generated/nested_record_api/nested_where_test.go"] = nestedWhere
 		for path, data := range generated {
 			out := filepath.Join(dir, filepath.FromSlash(path))
 			if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
@@ -307,7 +314,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields: []types.Field{
 			{Name: "bits", Type: "List<bool>", Required: true},
 			{Name: "counters", Type: "List<int64>"},
-			{Name: "ranks", Type: "List<int32>"},
+			{Name: "ranks", Type: "List<int32>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "texts", Type: "List<string>"},
 		},
 		Collection: []types.Collection{{Name: "array_records", Store: "work"}},

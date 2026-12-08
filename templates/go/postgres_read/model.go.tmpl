@@ -23,6 +23,17 @@ var readAuditColumns = map[string]string{
 }
 
 var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[string]postgres_predicate.Column{
+    {{- range .SearchArrays }}
+    {{quote .Name}}: {
+        SQL: {{quote .SQL}},
+        Spec: mutation.FieldSpec{
+            Model: {{quote $.Model}},
+            Name: {{quote .Name}},
+            Path: {{quote .Name}},
+            Array: true,
+        },
+    },
+    {{- end}}
     {{- range .SearchDocuments }}
     {{quote .Name}}: {
         {{- if .Path}}

@@ -42,6 +42,8 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
             return nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Field}})
         }
         terms = append(terms, postgresSearchMembership({{quote .Field}}, values, {{.Negated}}))
+        {{- else if .ArrayEmpty }}
+        terms = append(terms, postgresSearchArrayEmpty({{quote .Field}}, *{{.Access}}))
         {{- else if .Presence }}
         terms = append(terms, postgresSearchPresence({{quote .Field}}, *{{.Access}}))
         {{- else if .Nested }}
@@ -52,6 +54,15 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
     }
     {{- end }}
 {{- end }}
+
+func postgresSearchArrayEmpty(name string, empty bool) mutation.Predicate {
+    field := mutation.NewArrayField[any](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
+    lengthZero := field.LengthEq(0)
+    if empty {
+        return mutation.Or(field.IsMissing(), lengthZero)
+    }
+    return mutation.And(field.Exists(), mutation.Not(lengthZero))
+}
 
 func postgresSearchPresence(name string, present bool) mutation.Predicate {
     field := mutation.NewField[any](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})

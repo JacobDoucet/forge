@@ -266,3 +266,45 @@ func TestLegacyMongoNestedTextFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNativeArrayEmptiness(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const missing = "000000000000000000000001"
+	const explicitNull = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const zero = "000000000000000000000004"
+	const repeated = "000000000000000000000005"
+	const nonempty = "000000000000000000000006"
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, missing), "requiredTags": bson.A{}},
+		bson.M{"_id": searchObjectID(t, explicitNull), "requiredTags": bson.A{""}, "tags": nil},
+		bson.M{"_id": searchObjectID(t, empty), "requiredTags": bson.A{""}, "tags": bson.A{}},
+		bson.M{"_id": searchObjectID(t, zero), "requiredTags": bson.A{}, "tags": bson.A{""}},
+		bson.M{"_id": searchObjectID(t, repeated), "requiredTags": bson.A{""}, "tags": bson.A{"same", "same"}},
+		bson.M{"_id": searchObjectID(t, nonempty), "requiredTags": bson.A{"value"}, "tags": bson.A{"value"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		where task.WhereClause
+		want  []string
+	}{
+		{"optional empty", task.WhereClause{TagsEmpty: scalarSearchValue(true)}, []string{missing, explicitNull, empty}},
+		{"optional nonempty", task.WhereClause{TagsEmpty: scalarSearchValue(false)}, []string{zero, repeated, nonempty}},
+		{"required empty", task.WhereClause{RequiredTagsEmpty: scalarSearchValue(true)}, []string{missing, zero}},
+		{"required nonempty", task.WhereClause{RequiredTagsEmpty: scalarSearchValue(false)}, []string{explicitNull, empty, repeated, nonempty}},
+		{"combined", task.WhereClause{RequiredTagsEmpty: scalarSearchValue(false), TagsEmpty: scalarSearchValue(true)}, []string{explicitNull, empty}},
+		{"ID outside list filter", task.WhereClause{IdEq: scalarSearchValue(zero), TagsEmpty: scalarSearchValue(true)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, tc.where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

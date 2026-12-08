@@ -107,6 +107,9 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: PostgreSQL predicate requires a searchable field", mutation.ErrUnsupported)
     }
     kind := predicate.Kind()
+    if column.Spec.Array && kind == mutation.LengthEq && predicate.Values()[0] == 0 {
+        return "COALESCE(pg_catalog.cardinality(" + column.SQL + ") OPERATOR(pg_catalog.=) 0, FALSE)", nil
+    }
     presence := kind == mutation.Exists || kind == mutation.IsMissing
     if len(column.JSONPath) != 0 && !presence && kind != mutation.Eq && kind != mutation.In {
         return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB predicate %q", mutation.ErrUnsupported, kind)

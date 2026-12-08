@@ -12,10 +12,10 @@ var postgresSearchFilterTemplate string
 
 func renderPostgresSearchFilter(params GenParams, model types.Object, predicate postgresPredicatePlan) ([]byte, error) {
 	type searchOption struct {
-		Access, Field, Comparison     string
-		Membership, Negated, Presence bool
-		Nested                        bool
-		Children                      []searchOption
+		Access, Field, Comparison                 string
+		Membership, Negated, Presence, ArrayEmpty bool
+		Nested                                    bool
+		Children                                  []searchOption
 	}
 	type sortOption struct {
 		Property, Field string
@@ -38,6 +38,10 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 		SearchOperatorLessThan:           "Lt",
 		SearchOperatorLessThanOrEqual:    "Lte",
 	}
+	arrays := make(map[string]bool, len(predicate.SearchArrays))
+	for _, field := range predicate.SearchArrays {
+		arrays[field.Name] = true
+	}
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
 	for _, field := range predicate.SearchDocuments {
 		documents[field.Name] = len(field.Path) != 0
@@ -56,6 +60,8 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotIn
 					next.Presence = name == "id" && op == SearchOperatorExists
+				} else if arrays[name] {
+					next.ArrayEmpty = op == SearchOperatorIsEmpty
 				} else if documentPath && leaf {
 					if op == SearchOperatorEqual {
 						next.Comparison = comparisons[op]
