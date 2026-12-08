@@ -11,6 +11,7 @@ import (
 type postgresSearchDocumentField struct {
 	Name, SQL, Type, Encode, EnumPackage string
 	Path, EnumValues                     []string
+	Required                             bool
 }
 
 // planPostgresSearchDocuments follows only scalar documents already accepted
@@ -61,7 +62,7 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		case member.Codec == "Text" && member.Type == "string":
 			fields = append(fields, postgresSearchDocumentField{
 				Name: name, SQL: column, Path: current, Type: "pg_catalog.text",
-				Encode: "postgres_predicate.Normalize(postgres_value.Text)",
+				Encode: "postgres_predicate.Normalize(postgres_value.Text)", Required: member.Required,
 			})
 		case member.EnumPackage != "":
 			enum, ok := registry.GetEnum(member.LogicalType)

@@ -172,6 +172,12 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			if field.EnumPackage != "" {
 				documentImports[params.PkgRoot+field.EnumPackage] = true
 			}
+			if len(field.Path) == 1 && field.Type == "pg_catalog.text" && field.EnumPackage == "" && strings.Count(field.Name, ".") == 1 {
+				root, _, _ := strings.Cut(field.Name, ".")
+				predicatePlan.PageTextMembers = append(predicatePlan.PageTextMembers, postgresPageTextMember{
+					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[0]), Required: field.Required,
+				})
+			}
 		}
 		predicatePlan.SearchDocumentImports = slices.Sorted(maps.Keys(documentImports))
 		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)

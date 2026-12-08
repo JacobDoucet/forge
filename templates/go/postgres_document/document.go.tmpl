@@ -123,6 +123,23 @@ func TakeWith[T any](fields Object, name string, required bool, decode func([]by
     return Present(value), nil
 }
 
+// DecodeProjectedMember decodes the envelope for a single authorized member.
+func DecodeProjectedMember[T any](data []byte, required bool, normalize func(*T) (*T, error)) (Field[T], bool, error) {
+    if data == nil {
+        return Field[T]{}, false, nil
+    }
+    var members []json.RawMessage
+    if err := json.Unmarshal(data, &members); err != nil || members == nil || len(members) > 1 {
+        return Field[T]{}, false, fmt.Errorf("invalid projected JSONB member")
+    }
+    fields := Object{}
+    if len(members) == 1 {
+        fields["member"] = members[0]
+    }
+    value, err := Take(fields, "member", required, normalize)
+    return value, true, err
+}
+
 func RejectUnknown(fields Object) error {
     if len(fields) != 0 {
         return fmt.Errorf("unexpected JSONB object keys %q", slices.Sorted(maps.Keys(fields)))
