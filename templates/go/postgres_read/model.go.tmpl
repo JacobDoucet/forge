@@ -4,7 +4,7 @@ package {{.Package}}
 import (
     "context"
     "errors"
-    {{- if or .SearchArrays .SearchScalarMaps }}
+    {{- if or .SearchArrays .PageJSONFields }}
     "fmt"
     {{- end}}
     {{- if .SearchArrays }}
@@ -28,7 +28,7 @@ var readAuditColumns = map[string]string{
     {{- end}}
 }
 
-{{- if or .SearchArrays .SearchScalarMaps }}
+{{- if or .SearchArrays .PageJSONFields }}
 var readPageColumns = map[string]string{
     {{- range .AuditFields}}
     {{quote .Name}}: {{quote .SQL}},
@@ -36,7 +36,7 @@ var readPageColumns = map[string]string{
     {{- range .SearchArrays}}
     {{quote .Name}}: {{quote .SQL}},
     {{- end}}
-    {{- range .SearchScalarMaps}}
+    {{- range .PageJSONFields}}
     {{quote .Name}}: {{quote .SQL}},
     {{- end}}
 }
@@ -151,7 +151,7 @@ type PreparedSearch struct {
 }
 
 func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (SearchAuthority, error) {
-    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if or .SearchArrays .SearchScalarMaps}}readPageColumns{{else}}readAuditColumns{{end}}, postgresAccessPolicy, actor)
+    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if or .SearchArrays .PageJSONFields}}readPageColumns{{else}}readAuditColumns{{end}}, postgresAccessPolicy, actor)
     return SearchAuthority{scope: scope}, err
 }
 
@@ -200,7 +200,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- range .SearchArrays}}
     var array{{.Accessor}} postgres_array.Value[{{.ArrayStorageType}}]
     {{- end}}
-    {{- range .SearchScalarMaps}}
+    {{- range .PageJSONFields}}
     var json{{.Accessor}} []byte
     {{- end}}
     var traces postgres_trace.Decoder
@@ -217,7 +217,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         case {{quote .Name}}:
             destinations = append(destinations, &array{{.Accessor}})
         {{- end}}
-        {{- range .SearchScalarMaps}}
+        {{- range .PageJSONFields}}
         case {{quote .Name}}:
             destinations = append(destinations, &json{{.Accessor}})
         {{- end}}
@@ -242,9 +242,9 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         }
     }
     {{- end}}
-    {{- range .SearchScalarMaps}}
+    {{- range .PageJSONFields}}
     if selected[{{quote .Name}}] {
-        row.{{.Accessor}}, err = decodeMap{{.Accessor}}(json{{.Accessor}})
+        row.{{.Accessor}}, err = decodeJSON{{.Accessor}}(json{{.Accessor}})
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote .Name}}, err)
         }
