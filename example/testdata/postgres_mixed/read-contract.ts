@@ -1,0 +1,30 @@
+import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
+import { searchWorkRecords, selectWorkRecordById } from './generated/api/work-record-endpoints';
+
+type Equal<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
+type Expect<T extends true> = T;
+
+type WorkSearch = Parameters<typeof searchWorkRecords>[0];
+type DirectorySearch = Parameters<typeof searchDirectoryRecords>[0];
+type WorkLookup = Parameters<typeof selectWorkRecordById>[0];
+type DirectoryLookup = Parameters<typeof selectDirectoryRecordById>[0];
+type WorkRow = NonNullable<Awaited<ReturnType<typeof searchWorkRecords>>['data']>[number]['workRecord'];
+type DirectoryRow = NonNullable<Awaited<ReturnType<typeof searchDirectoryRecords>>['data']>[number]['directoryRecord'];
+type WorkLookupRow = Awaited<ReturnType<typeof selectWorkRecordById>>['workRecord'];
+type DirectoryLookupRow = Awaited<ReturnType<typeof selectDirectoryRecordById>>['directoryRecord'];
+
+export type MixedReadContract = [
+    Expect<Equal<WorkSearch, DirectorySearch>>,
+    Expect<Equal<WorkLookup, DirectoryLookup>>,
+    Expect<Equal<WorkRow, DirectoryRow>>,
+    Expect<Equal<WorkLookupRow, DirectoryLookupRow>>,
+];
+
+export const mixedSearch = {
+    baseUrl: 'https://forge-fixture.invalid',
+    query: { labelIn: ['alpha-a', 'alpha-b', 'foreign'] },
+    sort: { label: -1 },
+    projection: { id: true, label: true, secret: true },
+    limit: 1,
+    skip: 1,
+} satisfies WorkSearch & DirectorySearch;

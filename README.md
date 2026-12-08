@@ -2,7 +2,7 @@
 
 A comprehensive code generation system that transforms YAML specifications into production-ready full-stack applications with Go, TypeScript, and Kotlin support. This tool automatically generates models, API endpoints, validation logic, permission systems, HTTP handlers, database operations, and React integration—eliminating boilerplate and ensuring consistency across your entire stack.
 
-**Supported Databases:** MongoDB. Go-only mixed MongoDB and PostgreSQL generation is available for supported scalar models. Broader PostgreSQL and SQLite support is planned. [Mixed-store configuration](docs/postgresql-persistence-architecture.md#go-only-mixed-applications)
+**Supported Databases:** MongoDB. Mixed MongoDB and PostgreSQL generation supports Go and optional TypeScript output for supported scalar models. Broader PostgreSQL and SQLite support is planned. [Mixed-store configuration](docs/postgresql-persistence-architecture.md#mixed-applications)
 
 ## Table of Contents
 

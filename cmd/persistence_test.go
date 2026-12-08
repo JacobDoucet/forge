@@ -22,6 +22,7 @@ func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, store, eventStore, extraModel, extraConfig, want string
+		omitGo                                                 bool
 	}{
 		{name: "PostgreSQL Event", store: "work", eventStore: "work", want: "require Event in a MongoDB store"},
 		{name: "unknown store", store: "missing", eventStore: "directory", want: "refers to unknown store"},
@@ -32,10 +33,10 @@ func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
 			extraModel: "    http:\n      endpoint: notes\n      methods: [POST]\n", want: "require supported scalar Go models"},
 		{name: "PostgreSQL MCP write method", store: "work", eventStore: "directory",
 			extraModel: "    mcp:\n      methods: [CREATE]\n", want: "require supported scalar Go models"},
-		{name: "TypeScript output", store: "work", eventStore: "directory",
-			extraConfig: "typescript:\n  outDir: typescript\n", want: "require Go-only generation"},
+		{name: "TypeScript without Go", store: "work", eventStore: "directory", omitGo: true,
+			extraConfig: "typescript:\n  outDir: typescript\n", want: "require Go generation"},
 		{name: "Kotlin output", store: "work", eventStore: "directory",
-			extraConfig: "kotlin:\n  outDir: kotlin\n  pkgRoot: example.probe.generated\n", want: "require Go-only generation"},
+			extraConfig: "kotlin:\n  outDir: kotlin\n  pkgRoot: example.probe.generated\n", want: "support Go and TypeScript output"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -60,11 +61,14 @@ objects:
 			if err := os.WriteFile(filepath.Join(spec, "models.yml"), []byte(models), 0644); err != nil {
 				t.Fatal(err)
 			}
-			config := []byte(`specDir: spec
-go:
+			goConfig := `go:
   outDir: generated
   pkgRoot: example.com/probe/generated
-persistence:
+`
+			if tc.omitGo {
+				goConfig = ""
+			}
+			config := []byte("specDir: spec\n" + goConfig + `persistence:
   stores:
     work: postgres
     directory: mongo

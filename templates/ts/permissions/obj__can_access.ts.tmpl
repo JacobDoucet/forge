@@ -1,6 +1,6 @@
 {{ $object := .Object }}
 {{- if not (eq $object.Name "ActorRole") }}
-import { {{ UCC $object.Name }} } from '../model/{{ KC $object.Name }}-model';
+import { {{ $object.Name }}{{ if ne $object.Name (UCC $object.Name) }} as {{ UCC $object.Name }}{{ end }} } from '../model/{{ KC $object.Name }}-model';
 {{- end }}
 {{- range GetImportObjs $object }}
 import { NewCanRead{{ .Name }}, NewCanWrite{{ .Name }} } from './{{ GetObjPermissionsFilename . }}';

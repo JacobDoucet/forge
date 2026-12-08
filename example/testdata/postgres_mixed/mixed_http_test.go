@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -159,5 +162,23 @@ func TestMixedHTTPReads(t *testing.T) {
 		if result.Code != http.StatusUnauthorized || strings.TrimSpace(result.Body.String()) != string(coded_error.CodeUnauthorized) {
 			t.Fatalf("protected search %s returned %d %s", denied, result.Code, result.Body.String())
 		}
+	}
+
+	if wire := os.Getenv("FORGE_TEST_MIXED_TYPESCRIPT_WIRE"); wire != "" {
+		t.Run("TypeScript clients", func(t *testing.T) {
+			server := httptest.NewServer(handler)
+			defer server.Close()
+			command := exec.CommandContext(ctx, "node",
+				filepath.Join(wire, "read-client.test.cjs"),
+				filepath.Join(wire, "api", "work-record-endpoints.js"),
+				filepath.Join(wire, "api", "directory-record-endpoints.js"),
+				server.URL,
+			)
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("generated TypeScript clients: %v\n%s", err, output)
+			}
+			t.Log(strings.TrimSpace(string(output)))
+		})
 	}
 }

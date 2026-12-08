@@ -228,8 +228,11 @@ func runBuild(cmd *cobra.Command, args []string) error {
 			mongoStores = append(mongoStores, store)
 		}
 		sort.Strings(mongoStores)
-		if hasPostgres && (!shouldGenGo || shouldGenTS || shouldGenKotlin) {
-			return fmt.Errorf("PostgreSQL named stores currently require Go-only generation")
+		if hasPostgres && !shouldGenGo {
+			return fmt.Errorf("PostgreSQL named stores require Go generation")
+		}
+		if hasPostgres && shouldGenKotlin {
+			return fmt.Errorf("PostgreSQL named stores currently support Go and TypeScript output")
 		}
 		for _, binding := range bindings {
 			if hasPostgres && binding.Model == "Event" && binding.Collection.Type != string(types.StoreMongo) {
