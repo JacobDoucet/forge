@@ -78,7 +78,7 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 				} else if arrays[name] || nestedTextLists[name] {
 					next.ArrayEmpty = op == SearchOperatorIsEmpty
 					next.ArrayElement = op == SearchOperatorEqual || op == SearchOperatorNotEqual
-					if !next.ArrayElement && arrays[name] {
+					if !next.ArrayElement {
 						next.Comparison = comparisons[op]
 					}
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn

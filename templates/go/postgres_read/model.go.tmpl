@@ -115,6 +115,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             {{- if .JSONList}}
             Array: true,
             {{- if .Encode}}
+            Ordered: true,
             Encode: {{.Encode}},
             {{- else}}
             Object: true,

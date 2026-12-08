@@ -828,7 +828,7 @@ func TestLegacyMongoDocumentListMemberProjection(t *testing.T) {
 	}
 }
 
-func TestLegacyMongoNestedTextListMembership(t *testing.T) {
+func TestLegacyMongoNestedTextListFilters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
@@ -838,6 +838,7 @@ func TestLegacyMongoNestedTextListMembership(t *testing.T) {
 	const zero = "000000000000000000000004"
 	const present = "000000000000000000000005"
 	const differentCase = "000000000000000000000006"
+	const wide = "000000000000000000000007"
 	const literal = "O'Reilly $3"
 	if _, err := col.InsertMany(ctx, []any{
 		bson.M{"_id": searchObjectID(t, absent)},
@@ -846,10 +847,11 @@ func TestLegacyMongoNestedTextListMembership(t *testing.T) {
 		bson.M{"_id": searchObjectID(t, zero), "reservation": bson.M{"labels": bson.A{""}}},
 		bson.M{"_id": searchObjectID(t, present), "reservation": bson.M{"labels": bson.A{literal, literal}}},
 		bson.M{"_id": searchObjectID(t, differentCase), "reservation": bson.M{"labels": bson.A{strings.ToLower(literal)}}},
+		bson.M{"_id": searchObjectID(t, wide), "reservation": bson.M{"labels": bson.A{"A", "z"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	all := []string{absent, null, empty, zero, present, differentCase}
+	all := []string{absent, null, empty, zero, present, differentCase, wide}
 	var nilList []string
 	for _, tc := range []struct {
 		name  string
@@ -859,13 +861,19 @@ func TestLegacyMongoNestedTextListMembership(t *testing.T) {
 		{"equal duplicates", task_reservation.WhereClause{LabelsEq: scalarSearchValue(literal)}, []string{present}},
 		{"equal empty text", task_reservation.WhereClause{LabelsEq: scalarSearchValue("")}, []string{zero}},
 		{"binary match", task_reservation.WhereClause{LabelsEq: scalarSearchValue(strings.ToLower(literal))}, []string{differentCase}},
-		{"negative equality", task_reservation.WhereClause{LabelsNe: scalarSearchValue(literal)}, []string{absent, null, empty, zero, differentCase}},
+		{"negative equality", task_reservation.WhereClause{LabelsNe: scalarSearchValue(literal)}, []string{absent, null, empty, zero, differentCase, wide}},
 		{"membership", task_reservation.WhereClause{LabelsIn: scalarSearchValue([]string{literal, ""})}, []string{zero, present}},
-		{"negative membership", task_reservation.WhereClause{LabelsNin: scalarSearchValue([]string{literal, ""})}, []string{absent, null, empty, differentCase}},
+		{"negative membership", task_reservation.WhereClause{LabelsNin: scalarSearchValue([]string{literal, ""})}, []string{absent, null, empty, differentCase, wide}},
 		{"empty membership", task_reservation.WhereClause{LabelsIn: scalarSearchValue([]string{})}, nil},
 		{"nil membership", task_reservation.WhereClause{LabelsIn: &nilList}, nil},
 		{"empty negative membership", task_reservation.WhereClause{LabelsNin: scalarSearchValue([]string{})}, all},
 		{"nil negative membership", task_reservation.WhereClause{LabelsNin: &nilList}, all},
+		{"exclusive lower bound", task_reservation.WhereClause{LabelsGt: scalarSearchValue(literal)}, []string{differentCase, wide}},
+		{"inclusive lower bound", task_reservation.WhereClause{LabelsGte: scalarSearchValue(literal)}, []string{present, differentCase, wide}},
+		{"exclusive upper bound", task_reservation.WhereClause{LabelsLt: scalarSearchValue(literal)}, []string{zero, wide}},
+		{"inclusive upper bound", task_reservation.WhereClause{LabelsLte: scalarSearchValue(literal)}, []string{zero, present, wide}},
+		{"separate elements satisfy exclusive bounds", task_reservation.WhereClause{LabelsGt: scalarSearchValue(literal), LabelsLt: scalarSearchValue(literal)}, []string{wide}},
+		{"inclusive bounds also match one element", task_reservation.WhereClause{LabelsGte: scalarSearchValue(literal), LabelsLte: scalarSearchValue(literal)}, []string{present, wide}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
