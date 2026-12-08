@@ -1,0 +1,117 @@
+package postgres
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/JacobDoucet/forge/types"
+)
+
+type StoreDDL struct {
+	Store      string
+	Statements []string
+}
+
+// RenderScalarDDL creates one set of statements per resolved PostgreSQL store.
+// Applying the statements requires a clean target schema.
+func RenderScalarDDL(registry types.Registry) ([]StoreDDL, error) {
+	tables, err := Plan(registry)
+	if err != nil {
+		return nil, err
+	}
+	type relationKey struct{ store, name string }
+	relations := make(map[relationKey]string)
+	for _, table := range tables {
+		relations[relationKey{table.Store, table.Name.fold()}] = table.Name.name
+	}
+
+	statements := make(map[string][]string)
+	for _, table := range tables {
+		pk := constraintName("pk", table.Name, Identifier{name: "id"})
+		key := relationKey{table.Store, pk.fold()}
+		if previous, exists := relations[key]; exists {
+			return nil, fmt.Errorf("model %q: primary key index %q collides with relation %q in store %q", table.Model, pk.name, previous, table.Store)
+		}
+		statement, err := renderTable(table, pk)
+		if err != nil {
+			return nil, fmt.Errorf("model %q: %w", table.Model, err)
+		}
+		relations[key] = pk.name
+		statements[table.Store] = append(statements[table.Store], statement)
+	}
+	var stores []StoreDDL
+	for _, store := range slices.Sorted(maps.Keys(statements)) {
+		stores = append(stores, StoreDDL{Store: store, Statements: statements[store]})
+	}
+	return stores, nil
+}
+
+func renderTable(table Table, pk Identifier) (string, error) {
+	columns := make([]string, 0, len(table.Columns))
+	constraints := []string{"CONSTRAINT " + pk.SQL() + ` PRIMARY KEY ("id")`}
+	names := map[Identifier]bool{pk: true}
+	for _, column := range table.Columns {
+		sqlType, check, err := columnSQL(column)
+		if err != nil {
+			return "", fmt.Errorf("field %q: %w", column.Name.name, err)
+		}
+		definition := column.Name.SQL() + " " + sqlType
+		if column.Required {
+			definition += " NOT NULL"
+		}
+		columns = append(columns, definition)
+		if check != "" {
+			name := constraintName("ck", table.Name, column.Name)
+			if names[name] {
+				return "", fmt.Errorf("field %q: generated check constraint name %q collides", column.Name.name, name.name)
+			}
+			names[name] = true
+			constraints = append(constraints, "CONSTRAINT "+name.SQL()+" CHECK ("+check+")")
+		}
+	}
+	return "CREATE TABLE " + table.Name.SQL() + " (\n    " + strings.Join(append(columns, constraints...), ",\n    ") + "\n);", nil
+}
+
+func columnSQL(column Column) (sqlType, check string, err error) {
+	const comparableText = `pg_catalog.text COLLATE pg_catalog."C"`
+	name := column.Name.SQL()
+	switch column.Kind {
+	case CanonicalID:
+		return comparableText, name + ` OPERATOR(pg_catalog.~) '^[0-9a-f]{24}$'`, nil
+	case Boolean:
+		return "pg_catalog.bool", "", nil
+	case Text:
+		return comparableText, "", nil
+	case Int32:
+		return "pg_catalog.int4", "", nil
+	case Int64:
+		return "pg_catalog.int8", "", nil
+	case Timestamp:
+		return "pg_catalog.timestamptz", fmt.Sprintf("pg_catalog.isfinite(%s) AND pg_catalog.date_trunc('milliseconds', %s) = %s", name, name, name), nil
+	case TextEnum:
+		if len(column.EnumValues) == 0 {
+			return "", "", fmt.Errorf("missing enum values")
+		}
+		values := make([]string, 0, len(column.EnumValues))
+		for _, value := range column.EnumValues {
+			values = append(values, quoteText(value))
+		}
+		return comparableText, name + " IN (" + strings.Join(values, ", ") + ")", nil
+	case ActorTrace:
+		return "pg_catalog.jsonb", "pg_catalog.jsonb_typeof(" + name + ") = 'object'", nil
+	default:
+		return "", "", fmt.Errorf("unsupported schema column kind %d", column.Kind)
+	}
+}
+
+func quoteText(value string) string {
+	return "E'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(value) + "'"
+}
+
+func constraintName(kind string, table, column Identifier) Identifier {
+	hash := sha256.Sum256([]byte(table.name + "\x00" + column.name))
+	return Identifier{name: fmt.Sprintf("forge_%s_%x", kind, hash[:16])}
+}
