@@ -252,6 +252,18 @@ func TestLegacyMongoNestedTextFilters(t *testing.T) {
 		{"empty list", nested(task_comment.WhereClause{TextIn: scalarSearchValue([]string{})}), nil},
 		{"nil list", nested(task_comment.WhereClause{TextIn: &nilList}), nil},
 
+		{"inequality includes absent and null", nested(task_comment.WhereClause{TextNe: scalarSearchValue(literal)}), []string{missingDocument, missingLeaf, explicitNull, emptyText, other, nullAncestor}},
+		{"negative membership", nested(task_comment.WhereClause{TextNin: scalarSearchValue([]string{literal, ""})}), []string{missingDocument, missingLeaf, explicitNull, other, nullAncestor}},
+		{"nil negative membership", nested(task_comment.WhereClause{TextNin: &nilList}), []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor}},
+		{"empty negative membership", nested(task_comment.WhereClause{TextNin: scalarSearchValue([]string{})}), []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor}},
+		{"binary lower bound", nested(task_comment.WhereClause{TextGt: scalarSearchValue(literal)}), []string{other}},
+		{"inclusive lower bound", nested(task_comment.WhereClause{TextGte: scalarSearchValue(literal)}), []string{match, other}},
+		{"binary upper bound includes empty text", nested(task_comment.WhereClause{TextLt: scalarSearchValue(literal)}), []string{emptyText}},
+		{"inclusive upper bound", nested(task_comment.WhereClause{TextLte: scalarSearchValue(literal)}), []string{emptyText, match}},
+		{"conjunctive range", nested(task_comment.WhereClause{TextGt: scalarSearchValue(""), TextLte: scalarSearchValue(literal)}), []string{match}},
+		{"range and negative membership", nested(task_comment.WhereClause{TextGte: scalarSearchValue(literal), TextNin: scalarSearchValue([]string{literal})}), []string{other}},
+		{"contradictory range", nested(task_comment.WhereClause{TextGt: scalarSearchValue(literal), TextLte: scalarSearchValue(literal)}), nil},
+
 		{"present includes explicit null", nested(task_comment.WhereClause{TextExists: scalarSearchValue(true)}), []string{explicitNull, emptyText, match, other}},
 		{"missing excludes explicit null", nested(task_comment.WhereClause{TextExists: scalarSearchValue(false)}), []string{missingDocument, missingLeaf, nullAncestor}},
 		{"present and equal", nested(task_comment.WhereClause{TextExists: scalarSearchValue(true), TextEq: scalarSearchValue(literal)}), []string{match}},

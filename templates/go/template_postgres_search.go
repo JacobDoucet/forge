@@ -75,10 +75,9 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 				} else if documentLists[name] {
 					next.ArrayEmpty = op == SearchOperatorIsEmpty
 				} else if documentPath && leaf {
-					if op == SearchOperatorEqual {
-						next.Comparison = comparisons[op]
-					}
-					next.Membership = op == SearchOperatorIn
+					next.Comparison = comparisons[op]
+					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
+					next.Negated = op == SearchOperatorNotIn
 					next.Presence = op == SearchOperatorExists
 				} else if documentPath && op == SearchOperatorNestedObject {
 					if child, ok := mutationEmbedded(field, params.Registry); ok {

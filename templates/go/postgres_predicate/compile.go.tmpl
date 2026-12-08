@@ -118,12 +118,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "COALESCE(pg_catalog.cardinality(" + column.SQL + ") OPERATOR(pg_catalog.=) 0, FALSE)", nil
     }
     presence := kind == mutation.Exists || kind == mutation.IsMissing
-    if len(column.JSONPath) != 0 && !presence && kind != mutation.Eq && kind != mutation.In {
-        return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB predicate %q", mutation.ErrUnsupported, kind)
-    }
     switch kind {
-    case mutation.Exists, mutation.IsMissing, mutation.Eq, mutation.Ne, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte, mutation.In, mutation.NotIn, mutation.Contains:
+    case mutation.Exists, mutation.IsMissing, mutation.Eq, mutation.Ne, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte, mutation.In, mutation.NotIn:
         // Supported leaf operators use the generated field.
+    case mutation.Contains:
+        if len(column.JSONPath) != 0 {
+            return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB predicate %q", mutation.ErrUnsupported, kind)
+        }
     default:
         return "", fmt.Errorf("%w: unsupported PostgreSQL predicate %q", mutation.ErrInvalid, kind)
     }
