@@ -70,7 +70,56 @@ func TestNamedMongoStoreRouting(t *testing.T) {
 	if client, err := api.NewStoreBackedClient(bindings); err == nil || client != nil {
 		t.Fatalf("unknown binding accepted: %v, %v", client, err)
 	}
+	if err := api.CreateStoreIndexes(ctx, bindings); err == nil {
+		t.Fatal("indexes accepted an unexpected store")
+	}
+	for _, db := range []*mongo.Database{live, archive} {
+		names, err := db.ListCollectionNames(ctx, bson.M{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(names) != 0 {
+			t.Fatalf("invalid bindings initialized collections in %s: %v", db.Name(), names)
+		}
+	}
+
 	delete(bindings, "unknown")
+	for i := 0; i < 2; i++ {
+		if err := api.CreateStoreIndexes(ctx, bindings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, fixture := range []struct {
+		db                            *mongo.Database
+		collection, name, key, absent string
+		order                         int64
+	}{
+		{live, "items", "live_label", "label", "archive_label", 1},
+		{archive, "items", "archive_label", "label", "live_label", -1},
+		{archive, "events", "type", "type", "", 1},
+	} {
+		specs, err := fixture.db.Collection(fixture.collection).Indexes().ListSpecifications(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		indexes := make(map[string]bson.Raw, len(specs))
+		for _, spec := range specs {
+			indexes[spec.Name] = spec.KeysDocument
+		}
+		keys := indexes[fixture.name]
+		order, ok := keys.Lookup(fixture.key).AsInt64OK()
+		if !ok || order != fixture.order || indexes[fixture.absent] != nil {
+			t.Fatalf("unexpected indexes for %s.%s: %v", fixture.db.Name(), fixture.collection, indexes)
+		}
+	}
+	names, err := live.ListCollectionNames(ctx, bson.M{"name": "events"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 0 {
+		t.Fatalf("Event indexes initialized in the wrong database: %v", names)
+	}
+
 	client, err := api.NewStoreBackedClient(bindings)
 	if err != nil {
 		t.Fatal(err)
