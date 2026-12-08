@@ -22,23 +22,28 @@ func validateEmbeddedObject(registry types.Registry, obj types.Object, embedded 
 		if _, isRef := field.ParseRef(); isRef {
 			return fmt.Errorf("%s.%s: reference type %q is unsupported in PostgreSQL JSONB", obj.Name, field.Name, field.Type)
 		}
-		fieldType, isList := field.ParseList()
-		if !isList {
-			fieldType = field.Type
+		fieldType := field.Type
+		if element, isList := field.ParseList(); isList {
+			fieldType = element
 		}
-		if primitiveKind(fieldType) != 0 {
-			continue
+		if value, isMap := field.ParseKeyVal(); isMap {
+			fieldType = value
 		}
-		var err error
-		if child, ok := registry.Get(fieldType); ok {
-			err = validateEmbeddedObject(registry, child, embedded)
-		} else {
-			_, err = resolveTextEnum(registry, fieldType)
-		}
-		if err != nil {
+		if err := validateJSONValue(registry, fieldType, embedded); err != nil {
 			return fmt.Errorf("%s.%s: %w", obj.Name, field.Name, err)
 		}
 	}
 	embedded[obj.Name] = true
 	return nil
+}
+
+func validateJSONValue(registry types.Registry, fieldType string, embedded map[string]bool) error {
+	if primitiveKind(fieldType) != 0 {
+		return nil
+	}
+	if child, ok := registry.Get(fieldType); ok {
+		return validateEmbeddedObject(registry, child, embedded)
+	}
+	_, err := resolveTextEnum(registry, fieldType)
+	return err
 }
