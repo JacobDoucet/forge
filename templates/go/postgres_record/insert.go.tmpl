@@ -5,6 +5,7 @@ import (
     "context"
     {{- if .SupportsInsert }}
     "fmt"
+    "reflect"
     "strconv"
     "strings"
     {{- end }}
@@ -16,6 +17,9 @@ import (
 )
 
 const SupportsInsert = {{ .SupportsInsert }}
+{{- if .SupportsInsert}}
+const MaxInsertBatchRows = 65535 / {{.InsertColumnCount}}
+{{- end}}
 
 type InsertResult struct {
     Id           string
@@ -53,9 +57,8 @@ func InsertBatch(ctx context.Context, store postgres_binding.Store, rows []FullR
     if store.Name() != StoreName {
         return nil, fmt.Errorf("PostgreSQL model requires store %q, got %q", StoreName, store.Name())
     }
-    const maxRows = 65535 / {{ .InsertColumnCount }}
-    if len(rows) > maxRows {
-        return nil, fmt.Errorf("%w: got %d rows, maximum %d", postgres_binding.ErrInsertBatchLimit, len(rows), maxRows)
+    if len(rows) > MaxInsertBatchRows {
+        return nil, fmt.Errorf("%w: got %d rows, maximum %d", postgres_binding.ErrInsertBatchLimit, len(rows), MaxInsertBatchRows)
     }
     results := make([]InsertResult, len(rows))
     if len(rows) == 0 {
@@ -70,8 +73,11 @@ func InsertBatch(ctx context.Context, store postgres_binding.Store, rows []FullR
         parameters = append(parameters, values...)
         results[index] = InsertResult{Id: id, AffectedRows: 1}
     }
-    statement := "INSERT INTO " + store.Table(TableName) + " (" + ColumnsWithAudit + ") VALUES " + batchPlaceholders(len(rows))
-    if err := store.ExecuteInsertBatch(ctx, statement, parameters, int64(len(rows))); err != nil {
+    table := store.Table(TableName)
+    statement := "INSERT INTO " + table + " (" + ColumnsWithAudit + ") VALUES " + batchPlaceholders(len(rows))
+    if err := store.ExecuteInsertBatch(ctx, statement, parameters, int64(len(rows)), func(tx postgres_binding.Executor) error {
+        return verifyInsertBatch(ctx, tx, table, results, parameters)
+    }); err != nil {
         return nil, err
     }
     return results, nil
@@ -81,6 +87,43 @@ func InsertBatch(ctx context.Context, store postgres_binding.Store, rows []FullR
 }
 
 {{ if .SupportsInsert -}}
+func verifyInsertBatch(ctx context.Context, tx postgres_binding.Executor, table string, results []InsertResult, parameters []any) error {
+    ids := make([]string, 0, len(results))
+    expected := make(map[string][]any, len(results))
+    for index, result := range results {
+        ids = append(ids, result.Id)
+        start := index * {{.InsertColumnCount}}
+        expected[result.Id] = parameters[start : start+{{.InsertColumnCount}}]
+    }
+    query := "SELECT " + ColumnsWithAudit + " FROM " + table + ` WHERE "id" OPERATOR(pg_catalog.=) ANY($1::pg_catalog.text[])`
+    rows, err := tx.Query(ctx, query, ids)
+    if err != nil {
+        return fmt.Errorf("verify PostgreSQL batch rows: %w", err)
+    }
+    defer rows.Close()
+    for rows.Next() {
+        row, err := ScanWithAudit(rows)
+        if err != nil {
+            return fmt.Errorf("decode PostgreSQL batch row: %w", err)
+        }
+        actual, err := ArgsWithAudit(row)
+        if err != nil {
+            return fmt.Errorf("encode verified PostgreSQL batch row: %w", err)
+        }
+        if !reflect.DeepEqual(expected[row.Id], actual) {
+            return postgres_binding.ErrInsertState
+        }
+        delete(expected, row.Id)
+    }
+    if err := rows.Err(); err != nil {
+        return fmt.Errorf("verify PostgreSQL batch rows: %w", err)
+    }
+    if len(expected) != 0 {
+        return postgres_binding.ErrInsertState
+    }
+    return nil
+}
+
 func prepareInsert(row FullRow) (string, []any, error) {
     var id string
     var err error
