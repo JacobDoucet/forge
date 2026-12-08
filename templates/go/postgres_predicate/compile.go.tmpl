@@ -127,7 +127,9 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             }
             source = jsonbListPath(source, c.bindJSONPath(column.JSONPath), depth)
         }
-        if column.Type != "pg_catalog.text" || (kind != mutation.Contains && kind != mutation.In && kind != mutation.NotIn) {
+        if column.Type != "pg_catalog.text" || !slices.Contains([]mutation.Kind{
+            mutation.Contains, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte,
+        }, kind) {
             return jsonListPredicate(source, len(column.JSONPath) > 0, predicate)
         }
         column.SQL = jsonbTextArray(source)
