@@ -165,23 +165,31 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		predicatePlan.AuditFields = plannedAudit.Fields
 		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded, params.Registry)
 		predicatePlan.SearchDocumentNormalize = slices.ContainsFunc(predicatePlan.SearchDocuments, func(field postgresSearchDocumentField) bool {
-			return field.Type == "pg_catalog.text" || field.Type == "pg_catalog.timestamptz"
+			return field.Normalize != "" && field.Normalize != "nil"
 		})
 		documentImports := make(map[string]bool)
 		for _, field := range predicatePlan.SearchDocuments {
 			if field.EnumPackage != "" {
 				documentImports[params.PkgRoot+field.EnumPackage] = true
 			}
-			if !field.JSONList && len(field.Path) > 0 && strings.Count(field.Name, ".") == len(field.Path) {
+			if field.StorageType != "" && len(field.Path) > 0 && strings.Count(field.Name, ".") == len(field.Path) {
 				root, _, _ := strings.Cut(field.Name, ".")
 				predicatePlan.HasPageParents = predicatePlan.HasPageParents || len(field.Parents) > 0
 				if field.StorageType == "time.Time" {
 					documentImports["time"] = true
 				}
-				predicatePlan.PageMembers = append(predicatePlan.PageMembers, postgresPageMember{
+				member := postgresPageMember{
 					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[len(field.Path)-1]), Required: field.Required, PublicInt: field.PublicInt,
 					StorageType: field.StorageType, Normalize: field.Normalize, Parents: field.Parents, Depth: len(field.Parents),
-				})
+					SQL: field.SQL, Path: field.Path, Kind: postgresPageMemberKind(field.Type),
+				}
+				if member.Kind == "" {
+					return nil, fmt.Errorf("model %q has no PostgreSQL projection kind for %q", table.Model, field.Name)
+				}
+				if field.JSONList {
+					member.StorageType, member.ElementType = "[]"+field.StorageType, field.StorageType
+				}
+				predicatePlan.PageMembers = append(predicatePlan.PageMembers, member)
 			}
 		}
 		predicatePlan.SearchDocumentImports = slices.Sorted(maps.Keys(documentImports))
@@ -423,6 +431,21 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 	record.Columns = strings.Join(columns, ", ")
 	record.Imports = slices.Sorted(maps.Keys(imports))
 	return record, nil
+}
+
+func postgresPageMemberKind(sqlType string) string {
+	switch sqlType {
+	case "pg_catalog.text", "pg_catalog.timestamptz":
+		return "string"
+	case "pg_catalog.bool":
+		return "boolean"
+	case "pg_catalog.int4", "pg_catalog.int8":
+		return "number"
+	case "pg_catalog.jsonb":
+		return "array"
+	default:
+		return ""
+	}
 }
 
 // A generated Search adapter must be able to project every scalar leaf of

@@ -285,7 +285,9 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "documents", Type: "KeyVal<Document>"},
 		{Name: "labels", Type: "List<string>"},
 		{Name: "numbers", Type: "KeyVal<int64>"},
+		{Name: "observedAt", Type: "List<timestamp>"},
 		{Name: "profiles", Type: "List<Document>"},
+		{Name: "sizes", Type: "List<int64>"},
 		{Name: "states", Type: "List<State>", Required: true},
 	}}
 	nestedCollections := types.Object{

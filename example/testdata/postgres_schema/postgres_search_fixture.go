@@ -26,10 +26,12 @@ func (*Worker) GetRoleMap() permissions.RoleMap   { return permissions.BuildRole
 
 type QueryTrace struct {
 	Statement string
+	Arguments []any
 }
 
 func (trace *QueryTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	trace.Statement = data.SQL
+	trace.Arguments = append([]any(nil), data.Args...)
 	return ctx
 }
 
