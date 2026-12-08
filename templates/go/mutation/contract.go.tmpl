@@ -216,6 +216,11 @@ func (s Schema) resolve(model,name string) (FieldSpec,error) {
 	return f,nil
 }
 func (s Schema) Resolve(model,name string) (FieldSpec,error) {return s.resolve(model,name)}
+// ValidatePredicate validates a standalone predicate using the same limits as a mutation.
+func (s Schema) ValidatePredicate(p Predicate) error {
+	budget:=512
+	return s.validatePredicate(p,0,&budget)
+}
 func (s Schema) Validate(r Request) error {
 	if r.ID=="" || len(r.Operations)==0 || len(r.Operations)>64 {return invalid("ID and 1..64 operations required")}
 	budget:=512

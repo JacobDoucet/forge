@@ -74,6 +74,13 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	var files []templates.OutFile
+	if len(tables) != 0 {
+		compiler, err := renderPostgresTemplate("postgres_predicate", postgresPredicateCompilerTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL predicate compiler: %w", err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler})
+	}
 	var hasArrays, hasMaps bool
 	embedded := make(map[string]postgresDocumentPlan)
 	var audit *postgresAuditPlan
@@ -116,6 +123,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		insertPath := params.OutDir + "internal/postgres_record/" + record.Package + "/insert.go"
 		files = append(files, templates.OutFile{Path: insertPath, Data: insert})
+		predicate, err := renderPostgresPredicate(params, table, record)
+		if err != nil {
+			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/predicate.go", Data: predicate})
 		create, err := renderPostgresCreate(params, table, record)
 		if err != nil {
 			return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)
