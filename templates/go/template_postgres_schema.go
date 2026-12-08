@@ -13,6 +13,9 @@ import (
 //go:embed postgres_schema/schema.go.tmpl
 var postgresBootstrapTemplate string
 
+//go:embed postgres_value/value.go.tmpl
+var postgresValueSource string
+
 func renderPostgresBootstrap(registry types.Registry) ([]byte, error) {
 	stores, err := postgres.RenderDDL(registry)
 	if err != nil || len(stores) == 0 {
