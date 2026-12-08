@@ -74,15 +74,15 @@ func OrderedSearchColumns(columns, searchOnly map[string]postgres_predicate.Colu
 
 // AuthorizeSearchFilter combines a trusted read scope with a validated caller
 // predicate. offset reserves parameters already owned by the surrounding query.
-func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, storeName string, columns, searchColumns map[string]postgres_predicate.Column, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
+func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, storeName string, columns, searchColumns map[string]postgres_predicate.Column, pageMembers map[string]PageMember, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
     authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
     if err != nil {
         return "", nil, err
     }
-    return authority.compileSearchFilter(scope, predicate, searchColumns, offset)
+    return authority.compileSearchFilter(scope, predicate, searchColumns, pageMembers, offset)
 }
 
-func (authority Authority) compileSearchFilter(scope mutation.Predicate, predicate *mutation.Predicate, searchColumns map[string]postgres_predicate.Column, offset int) (string, []any, error) {
+func (authority Authority) compileSearchFilter(scope mutation.Predicate, predicate *mutation.Predicate, searchColumns map[string]postgres_predicate.Column, pageMembers map[string]PageMember, offset int) (string, []any, error) {
     filter, values, err := postgres_predicate.Compile(authority.columns, scope, offset)
     if err != nil {
         return "", nil, err
@@ -91,9 +91,14 @@ func (authority Authority) compileSearchFilter(scope mutation.Predicate, predica
         return filter, values, nil
     }
     caller := *predicate
-    schema := postgres_predicate.Schema(searchColumns)
-    if err := schema.CheckSearchPredicateAccess(caller, func(field mutation.FieldSpec) error {
-        if !authority.canRead(field.Name) {
+    schema := postgres_predicate.SearchSchema(searchColumns)
+    if err := schema.CheckPredicateAccess(caller, func(field mutation.FieldSpec) error {
+        allowed := authority.canRead(field.Name)
+        if searchColumns[field.Name].ListTextMember {
+            member, ok := pageMembers[field.Name]
+            allowed = ok && member.ListElements && authority.identity.Allows(member.Read)
+        }
+        if !allowed {
             return mutation.ErrUnauthorized
         }
         return nil
@@ -385,7 +390,7 @@ func (search SearchAuthority) Prepare(ctx context.Context, predicate *mutation.P
     if err != nil {
         return PagePlan{}, err
     }
-    filter, values, err := authority.compileSearchFilter(search.scope, predicate, search.searchColumns, 2+len(projected.args))
+    filter, values, err := authority.compileSearchFilter(search.scope, predicate, search.searchColumns, search.pageMembers, 2+len(projected.args))
     if err != nil {
         return PagePlan{}, err
     }

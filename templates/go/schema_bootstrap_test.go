@@ -557,8 +557,12 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Collection: []types.Collection{{Name: "document_groups", Store: "work"}},
 	}
 	documentListSearch := types.Object{
-		Name:       "DocumentListSearchRecord",
-		Fields:     []types.Field{{Name: "label", Type: "string"}, {Name: "profiles", Type: "List<Document>"}},
+		Name: "DocumentListSearchRecord",
+		Fields: []types.Field{
+			{Name: "label", Type: "string"},
+			{Name: "profiles", Type: "List<Document>"},
+			{Name: "privateProfiles", Type: "List<Document>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+		},
 		Collection: []types.Collection{{Name: "document_list_search_records", Store: "work"}},
 	}
 	documentSearch := types.Object{

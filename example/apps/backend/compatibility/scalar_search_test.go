@@ -1101,3 +1101,51 @@ func TestLegacyMongoNestedCollectionPresence(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoDocumentListTextEquality(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	col := db.Collection("tasks")
+	const literal = "Quoted ' $3"
+	const emptyText = "000000000000000000000005"
+	const repeated = "000000000000000000000006"
+	const oneMatch = "000000000000000000000007"
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, "000000000000000000000001")},
+		bson.M{"_id": searchObjectID(t, "000000000000000000000002"), "comments": nil},
+		bson.M{"_id": searchObjectID(t, "000000000000000000000003"), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, "000000000000000000000004"), "comments": bson.A{bson.M{"text": nil}, bson.M{}}},
+		bson.M{"_id": searchObjectID(t, emptyText), "comments": bson.A{bson.M{"text": ""}}},
+		bson.M{"_id": searchObjectID(t, repeated), "comments": bson.A{bson.M{"text": literal}, bson.M{"text": literal}}},
+		bson.M{"_id": searchObjectID(t, oneMatch), "comments": bson.A{bson.M{"text": strings.ToLower(literal)}, bson.M{"text": literal}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := task_api.NewMongoBackedClient(db)
+	actor := &user.Model{Id: "0000000000000000000000fa", ActorRoles: []actor_role.Model{{Role: enum_role.Guest}}}
+	projection := task_api.Projection{Projection: task.Projection{Id: true}}
+	for _, tc := range []struct {
+		value string
+		want  []string
+	}{
+		{literal, []string{repeated, oneMatch}},
+		{strings.ToLower(literal), []string{oneMatch}},
+		{"", []string{emptyText}},
+		{"never inserted", nil},
+	} {
+		where := task.WhereClause{Comments: &task_comment.WhereClause{TextEq: &tc.value}}
+		result, visible, err := client.Search(ctx, actor, where, task_api.QueryOptions{Projection: &projection, Limit: 2})
+		if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection {
+			t.Fatalf("authorized document-list filter %q returned %+v, %+v, %v", tc.value, result, visible, err)
+		}
+		var ids []string
+		for _, row := range result.Data {
+			ids = append(ids, row.Id)
+		}
+		slices.Sort(ids)
+		if !slices.Equal(ids, tc.want) {
+			t.Fatalf("document-list filter %q matched %v, want %v", tc.value, ids, tc.want)
+		}
+	}
+}

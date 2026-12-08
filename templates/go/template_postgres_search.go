@@ -2,6 +2,7 @@ package model_template_go
 
 import (
 	_ "embed"
+	"strings"
 
 	"github.com/JacobDoucet/forge/templates"
 	"github.com/JacobDoucet/forge/types"
@@ -48,7 +49,13 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	}
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
 	scalarMaps := make(map[string]bool)
+	listTextMembers, listTextParents := make(map[string]bool), make(map[string]bool)
 	for _, field := range predicate.SearchDocuments {
+		if field.ListTextMember {
+			listTextMembers[field.Name] = true
+			parent, _, _ := strings.Cut(field.Name, ".")
+			listTextParents[parent] = true
+		}
 		if field.ProjectionOnly {
 			continue
 		}
@@ -87,6 +94,15 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					}
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotEqual || op == SearchOperatorNotIn
+				} else if listTextMembers[name] {
+					if op == SearchOperatorEqual {
+						next.Comparison = comparisons[op]
+					}
+				} else if op == SearchOperatorNestedObject && ((documentPath && !leaf) || listTextParents[name]) {
+					if child, ok := mutationEmbedded(field, params.Registry); ok {
+						next.Nested = true
+						next.Children = options(child, name, next.Access)
+					}
 				} else if documentLists[name] {
 					next.ArrayEmpty = op == SearchOperatorIsEmpty
 				} else if scalarMaps[name] {
@@ -96,11 +112,6 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotIn
 					next.Presence = op == SearchOperatorExists
-				} else if documentPath && op == SearchOperatorNestedObject {
-					if child, ok := mutationEmbedded(field, params.Registry); ok {
-						next.Nested = true
-						next.Children = options(child, name, next.Access)
-					}
 				}
 				result = append(result, next)
 			}

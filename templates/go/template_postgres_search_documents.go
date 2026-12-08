@@ -9,11 +9,11 @@ import (
 )
 
 type postgresSearchDocumentField struct {
-	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize                      string
-	Path, EnumValues                                                                  []string
-	Required, PublicInt, JSONList, JSONMap, ProjectionOnly, ListElements, MapElements bool
-	Read                                                                              [][]string
-	Parents                                                                           []postgresPageParent
+	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize                                      string
+	Path, EnumValues                                                                                  []string
+	Required, PublicInt, JSONList, JSONMap, ProjectionOnly, ListElements, MapElements, ListTextMember bool
+	Read                                                                                              [][]string
+	Parents                                                                                           []postgresPageParent
 }
 
 // planPostgresSearchDocuments follows object paths accepted by the storage
@@ -74,6 +74,7 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 		}
 		leaf.ProjectionOnly, leaf.ListElements, leaf.MapElements = true, listElements, mapElements
 		leaf.Read = mutationMergeGroups(read, mutationRoleGroups(member.Permissions.Read))
+		leaf.ListTextMember = listElements && leaf.StorageType == "string" && leaf.Type == "pg_catalog.text"
 		fields = append(fields, leaf)
 	}
 	return fields

@@ -32,7 +32,7 @@ The PostgreSQL Search fixtures use a primary. The optional streaming-standby che
 - Public PostgreSQL application generation still rejects PostgreSQL store configurations. The verified generated Search surface is the authorized Go adapter for supported model shapes. Public composition, HTTP and MCP behavior, and cross-engine wire fixtures remain release requirements. [CLI gate](../cmd/persistence_test.go)
 - Legacy MongoDB nested authorization is tracked in [#40](https://github.com/JacobDoucet/forge/issues/40). A fixture for an allowed field or an explicitly unselected field cannot establish denied-child or inference behavior.
 - PostgreSQL canonical ID lookup has a generated fixture. Unique-key lookup parity requires proof of key readability, constraint applicability, projection and hooks. The cross-language nested lookup contract is coordinated in [#20](https://github.com/JacobDoucet/forge/issues/20). [Canonical ID fixture](../example/testdata/postgres_schema/lookup_client_test.go)
-- Top-level explicit null requires a representation that distinguishes it from absence. Relationship and collection-element traversal, dynamic map keys, generated document-map Search, and regex translations remain gated. [PostgreSQL architecture](postgresql-persistence-architecture.md)
+- Top-level explicit null requires a representation that distinguishes it from absence. Relationship traversal, collection-element filters beyond supported direct text equality, dynamic map keys, generated document-map Search, and regex translations remain gated. [PostgreSQL architecture](postgresql-persistence-architecture.md)
 
 ## Shared generated behavior
 

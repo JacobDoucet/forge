@@ -39,23 +39,32 @@ func (s Schema) CheckPredicateAccess(predicate Predicate, read func(FieldSpec) e
 
 // CheckSearchPredicateAccess includes the fields of empty membership predicates.
 func (s Schema) CheckSearchPredicateAccess(predicate Predicate, read func(FieldSpec) error) error {
-    if err := s.ValidateSearchPredicate(predicate); err != nil {
+    return s.ForSearch(nil).CheckPredicateAccess(predicate, read)
+}
+
+// CheckPredicateAccess checks the canonical fields read by a query.
+func (s SearchSchema) CheckPredicateAccess(predicate Predicate, read func(FieldSpec) error) error {
+    if err := s.ValidatePredicate(predicate); err != nil {
         return err
     }
-    return s.visitPredicateFields(predicate, read)
+    return visitPredicateFields(predicate, read, s.resolve)
 }
 
 func (s Schema) visitPredicateFields(predicate Predicate, read func(FieldSpec) error) error {
+    return visitPredicateFields(predicate, read, s.resolve)
+}
+
+func visitPredicateFields(predicate Predicate, read func(FieldSpec) error, resolve func(string, string) (FieldSpec, error)) error {
     switch predicate.Kind() {
     case AndKind, OrKind, NotKind:
         for _, child := range predicate.Children() {
-            if err := s.visitPredicateFields(child, read); err != nil {
+            if err := visitPredicateFields(child, read, resolve); err != nil {
                 return err
             }
         }
         return nil
     }
-    field, err := s.Resolve(predicate.Model(), predicate.Field())
+    field, err := resolve(predicate.Model(), predicate.Field())
     if err != nil {
         return err
     }

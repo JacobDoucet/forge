@@ -200,9 +200,22 @@ func validPath(path string) bool {
 }
 func overlaps(a,b string) bool {return a==b || strings.HasPrefix(a,b+".") || strings.HasPrefix(b,a+".")}
 func (s Schema) resolve(model,name string) (FieldSpec,error) {
+	return s.resolvePath(model, name, false)
+}
+
+func (s Schema) resolvePath(model, name string, directListMember bool) (FieldSpec, error) {
 	f,ok:=s[name]
 	if !ok || model=="" || f.Model!=model || f.Name!=name || !validPath(f.Path) {
 		return FieldSpec{},invalid("unknown field or model")
+	}
+	if directListMember {
+		parent, member, nested := strings.Cut(f.Path, ".")
+		root, found := s[parent]
+		if f.Name != f.Path || f.Array || f.Object || !nested || strings.Contains(member, ".") ||
+			!found || root.Model != model || root.Path != parent || !root.Array || !root.Object {
+			return FieldSpec{}, invalid("invalid direct document-list member: " + f.Path)
+		}
+		return f, nil
 	}
 	// Only explicit, persisted object ancestors may be traversed.
 	for parent:=f.Path; strings.Contains(parent,"."); {
@@ -222,19 +235,38 @@ const MaxPredicateOperands = 256
 // ValidatePredicate validates a standalone predicate using the same limits as a mutation.
 func (s Schema) ValidatePredicate(p Predicate) error {
 	budget:=512
-	return s.validatePredicate(p,0,&budget,false)
+	return s.validatePredicate(p,0,&budget)
 }
 // ValidateSearchPredicate keeps the existing limits and supports membership
 // on native array descriptors, including empty lists that still read a field.
 func (s Schema) ValidateSearchPredicate(p Predicate) error {
+    return s.ForSearch(nil).ValidatePredicate(p)
+}
+
+// SearchSchema validates query predicates using the generated field schema.
+// The adapter can explicitly allow a direct scalar member of a document list.
+type SearchSchema struct {
+    fields Schema
+    listMembers func(string) bool
+}
+
+func (s Schema) ForSearch(listMembers func(string) bool) SearchSchema {
+    return SearchSchema{fields: s, listMembers: listMembers}
+}
+
+func (s SearchSchema) resolve(model, name string) (FieldSpec, error) {
+    return s.fields.resolvePath(model, name, s.listMembers != nil && s.listMembers(name))
+}
+
+func (s SearchSchema) ValidatePredicate(p Predicate) error {
     budget := 512
-    return s.validatePredicate(p,0,&budget,true)
+    return validatePredicate(p, 0, &budget, true, s.resolve)
 }
 
 func (s Schema) Validate(r Request) error {
 	if r.ID=="" || len(r.Operations)==0 || len(r.Operations)>64 {return invalid("ID and 1..64 operations required")}
 	budget:=512
-	if r.Where!=nil {if err:=s.validatePredicate(*r.Where,0,&budget,false);err!=nil{return err}}
+	if r.Where!=nil {if err:=s.validatePredicate(*r.Where,0,&budget);err!=nil{return err}}
 	seen:=map[string]bool{}
 	for _,o:=range r.Operations {
 		f,err:=s.resolve(o.model,o.field);if err!=nil{return err}
@@ -271,7 +303,7 @@ func (s Schema) Validate(r Request) error {
 			continue
 		case Set,SetIf:
 			if f.Array{return invalid("scalar assignment on array")}
-			if o.kind==SetIf {if err:=s.validatePredicate(o.condition,0,&budget,false);err!=nil{return err}}
+			if o.kind==SetIf {if err:=s.validatePredicate(o.condition,0,&budget);err!=nil{return err}}
 		case Max,Min:
 			if f.Array || f.Object || !f.Ordered{return invalid("unordered target")}
 		case Increment:
@@ -286,16 +318,20 @@ func (s Schema) Validate(r Request) error {
 	}
 	return nil
 }
-func (s Schema) validatePredicate(p Predicate,depth int,budget *int,search bool) error {
+func (s Schema) validatePredicate(p Predicate,depth int,budget *int) error {
+	return validatePredicate(p, depth, budget, false, s.resolve)
+}
+
+func validatePredicate(p Predicate, depth int, budget *int, search bool, resolve func(string, string) (FieldSpec, error)) error {
 	*budget = *budget-1
 	if depth>16 || *budget<0 {return invalid("predicate complexity exceeded")}
 	switch p.kind {
 	case AndKind,OrKind,NotKind:
 		if len(p.children)==0 || (p.kind==NotKind && len(p.children)!=1){return invalid("invalid logical group")}
-		for _,c:=range p.children {if err:=s.validatePredicate(c,depth+1,budget,search);err!=nil{return err}}
+		for _,c:=range p.children {if err:=validatePredicate(c,depth+1,budget,search,resolve);err!=nil{return err}}
 		return nil
 	}
-	f,err:=s.resolve(p.model,p.field);if err!=nil{return err}
+	f,err:=resolve(p.model,p.field);if err!=nil{return err}
 	switch p.kind {
 	case Exists,IsMissing,IsNull:return nil
 	case IsArray:

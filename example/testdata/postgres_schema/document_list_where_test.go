@@ -116,7 +116,7 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 		{"descendant role required for empty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(true)}, core.ErrUnauthorized},
 		{"descendant role required for nonempty", actor, document_group.WhereClause{ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnauthorized},
 		{"unsupported storage list", privileged, document_group.WhereClause{UnsupportedEmpty: documentListFilterValue(true)}, core.ErrUnsupported},
-		{"nested list path", privileged, document_group.WhereClause{Profiles: &document.WhereClause{NullableTextEq: documentListFilterValue("value")}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
+		{"unsupported integer list member", privileged, document_group.WhereClause{Profiles: &document.WhereClause{CountEq: documentListFilterValue(int64(1))}, ProfilesEmpty: documentListFilterValue(false)}, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sql, args, err := preparePostgresSearchFilter(ctx, store, tc.actor, tc.where, 0)

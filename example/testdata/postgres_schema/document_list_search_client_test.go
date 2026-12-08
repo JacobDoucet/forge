@@ -2,6 +2,7 @@ package document_list_search_record_api
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/document_list_search_record"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/document_list_search_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 )
 
@@ -115,5 +117,116 @@ func TestGeneratedDocumentListSearchClient(t *testing.T) {
 	result, _, err = client.Search(ctx, permissions.NewSuperActor(), where, QueryOptions{Projection: &selection})
 	if err != nil || result.Total != 2 || len(result.Data) != 2 || result.Data[0].Id != absent || result.Data[1].Id != empty {
 		t.Fatalf("authorized list Empty filter changed: %+v, %v", result, err)
+	}
+}
+
+func TestGeneratedDocumentListMemberTextFilter(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_text_filter", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const literal = "Quoted ' $3"
+	const emptyText = "000000000000000000000004"
+	const repeated = "000000000000000000000005"
+	const oneMatch = "000000000000000000000006"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
+        ('000000000000000000000001','absent',NULL),
+        ('000000000000000000000002','empty','[]'),
+        ('000000000000000000000003','null or omitted','[{"count":1,"nullableText":null},{"count":2}]'),
+        ($1,'empty text','[{"count":1,"nullableText":""}]'),
+        ($2,'repeated',pg_catalog.jsonb_build_array(
+            pg_catalog.jsonb_build_object('count',1,'nullableText',$4::pg_catalog.text,'privateText','hidden'),
+            pg_catalog.jsonb_build_object('count',2,'nullableText',$4::pg_catalog.text))),
+        ($3,'one match',pg_catalog.jsonb_build_array(
+            pg_catalog.jsonb_build_object('count',3,'nullableText',$5::pg_catalog.text),
+            pg_catalog.jsonb_build_object('count',4,'nullableText',$4::pg_catalog.text)))`,
+		emptyText, repeated, oneMatch, literal, strings.ToLower(literal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := NewProjection(false)
+	projection.Id = true
+	path := []string{"nullableText"}
+	for _, tc := range []struct {
+		value string
+		want  []string
+	}{
+		{literal, []string{repeated, oneMatch}},
+		{strings.ToLower(literal), []string{oneMatch}},
+		{"", []string{emptyText}},
+		{"never inserted", nil},
+	} {
+		where := document_list_search_record.WhereClause{Profiles: &document.WhereClause{NullableTextEq: &tc.value}}
+		filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+		if err != nil || !reflect.DeepEqual(args, []any{path, tc.value}) ||
+			!strings.Contains(filter, "$2::pg_catalog.text[]") || !strings.Contains(filter, "$3::pg_catalog.text") ||
+			strings.Contains(filter, literal) || strings.Contains(filter, "nullableText") {
+			t.Fatalf("unexpected bound text member predicate %q, %v, %v", filter, args, err)
+		}
+		result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: 2})
+		if err != nil || result.Total != len(tc.want) || visible != projection {
+			t.Fatalf("member filter %q returned %+v, %+v, %v", tc.value, result, visible, err)
+		}
+		var ids []string
+		for _, row := range result.Data {
+			ids = append(ids, row.Id)
+		}
+		if !slices.Equal(ids, tc.want) {
+			t.Fatalf("member filter %q returned %v, want %v", tc.value, ids, tc.want)
+		}
+		if len(tc.want) > 1 {
+			page, _, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: 1})
+			if err != nil || page.Total != len(tc.want) || len(page.Data) != 1 || page.Data[0].Id != tc.want[0] {
+				t.Fatalf("limited member filter returned %+v, %v", page, err)
+			}
+		}
+	}
+
+	_, err = store.Executor().Exec(ctx, "UPDATE "+store.Table(record.TableName)+` SET "privateProfiles"='[{"count":1,"nullableText":"hidden"}]' WHERE id=$1`, repeated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := "hidden"
+	for _, protected := range []document_list_search_record.WhereClause{
+		{Profiles: &document.WhereClause{PrivateTextEq: &hidden}},
+		{PrivateProfiles: &document.WhereClause{NullableTextEq: &hidden}},
+	} {
+		result, _, err := client.Search(ctx, permissions.NewSuperActor(), protected, QueryOptions{Projection: &projection})
+		if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != repeated {
+			t.Fatalf("authorized member filter returned %+v, %v", result, err)
+		}
+		trace.Statement = ""
+		filter, args, err := preparePostgresSearchFilter(ctx, store, worker, protected, 0)
+		if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+			t.Fatalf("denied member reached the compiler: %q, %v, %v", filter, args, err)
+		}
+		result, visible, err := client.Search(ctx, worker, protected, QueryOptions{Projection: &projection})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Data != nil || result.Total != 0 ||
+			visible != (Projection{}) || trace.Statement != "" {
+			t.Fatalf("denied member reached Search or count: %+v, %+v, %v, query %q", result, visible, err, trace.Statement)
+		}
+	}
+
+	field := core.NewField[string](core.FieldSpec{Model: "DocumentListSearchRecord", Name: "profiles.nullableText"})
+	unsupported := field.Ne(literal)
+	filter, args, err := record.AuthorizeSearchFilter(ctx, store, worker, &unsupported, 0)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrUnsupported) {
+		t.Fatalf("unsupported internal member predicate reached SQL: %q, %v, %v", filter, args, err)
+	}
+
+	schema := core.Schema{
+		"profiles":              {Model: "DocumentListSearchRecord", Name: "profiles", Path: "profiles", Array: true, Object: true},
+		"profiles.nullableText": {Model: "DocumentListSearchRecord", Name: "profiles.nullableText", Path: "profiles.nullableText", Encode: core.EncodeScalar[string]},
+	}
+	if err := schema.ValidatePredicate(field.Eq(literal)); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("document-list traversal entered mutation validation: %v", err)
+	}
+	if err := schema.ValidateSearchPredicate(field.Eq(literal)); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("unlisted document-list member entered Search validation: %v", err)
 	}
 }
