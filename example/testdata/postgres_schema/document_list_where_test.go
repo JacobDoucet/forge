@@ -267,7 +267,7 @@ func TestGeneratedDocumentListMemberProjection(t *testing.T) {
 		t.Fatalf("privileged reader lost selected list member: %+v", rows[2].Profiles[0])
 	}
 
-	for _, request := range [][]string{{"profiles", count}, {"entries.count"}, {"profiles.unknown"}} {
+	for _, request := range [][]string{{"profiles", count}, {"entries.unknown"}, {"profiles.unknown"}} {
 		rows, fields, total, err := record.ReadSearchPage(ctx, store, super, nil, request, nil, bounds)
 		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("unsupported projection %v returned %+v, %v, %d, %v", request, rows, fields, total, err)

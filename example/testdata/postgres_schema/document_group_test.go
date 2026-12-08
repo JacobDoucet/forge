@@ -2,14 +2,20 @@ package bootstrap_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/document_group"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
 )
@@ -103,6 +109,90 @@ func TestGeneratedEmbeddedCollectionsOnPostgres(t *testing.T) {
 	} {
 		if args, err := document_group.Args(tc.row); args != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
 			t.Errorf("invalid document collection produced args=%v err=%v", args, err)
+		}
+	}
+}
+
+func TestGeneratedDocumentMapMemberProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_map_members", trace)[document_group.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	const malformed = "000000000000000000000004"
+	const key = "key.$水'"
+	const count = "entries.count"
+	const text = "entries.nullableText"
+	const restricted = "entries.privateText"
+	const secret = "protected fixture content"
+	const exact = int64(9007199254740993)
+	table := store.Table(document_group.TableName)
+	payload := `{"key.$水'":{"count":9007199254740993,"nullableText":null,"privateText":"protected fixture content","size":"unselected malformed"},
+        "omitted":{"count":-1},"null entry":null}`
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,entries) VALUES ($1,NULL),($2,'{}'),($3,$4::pg_catalog.jsonb)`, absent, empty, present, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bounds := postgres_read.PageBounds{Limit: 3}
+	rows, fields, total, err := document_group.ReadSearchPage(ctx, store, worker, nil, []string{text, restricted, count, text}, nil, bounds)
+	args := []any{bounds.Limit, int64(bounds.Offset), []string{"nullableText"}, []string{"count"}}
+	if err != nil || total != 3 || len(rows) != 3 || !slices.Equal(fields, []string{text, count}) ||
+		!reflect.DeepEqual(trace.Arguments, args) || strings.Contains(trace.Statement, `candidate."entries"`) ||
+		strings.Contains(trace.Statement, secret) {
+		t.Fatalf("authorized map member page returned %+v, %v, %d, %v, SQL %q, args %v", rows, fields, total, err, trace.Statement, trace.Arguments)
+	}
+	want := map[string]*postgres_embedded_document.Record{
+		key:          {Count: postgres_document.Present(pointer(exact)), NullableText: postgres_document.Present[string](nil)},
+		"omitted":    {Count: postgres_document.Present(pointer(int64(-1)))},
+		"null entry": nil,
+	}
+	if rows[0].Id != absent || rows[0].Entries != nil || rows[1].Id != empty || rows[1].Entries == nil ||
+		len(rows[1].Entries) != 0 || rows[2].Id != present || !reflect.DeepEqual(rows[2].Entries, want) {
+		t.Fatalf("map selection changed entry keys, values, or presence: %+v", rows)
+	}
+
+	for _, field := range []string{"entries", restricted} {
+		rows, fields, total, err := document_group.ReadSearchPage(ctx, store, worker, nil, []string{field}, nil, bounds)
+		if err != nil || total != 3 || len(rows) != 3 || len(fields) != 0 || rows[2].Entries != nil || len(trace.Arguments) != 2 {
+			t.Fatalf("protected selection returned %+v, %v, %d, %v, args %v", rows, fields, total, err, trace.Arguments)
+		}
+	}
+	super := permissions.NewSuperActor()
+	rows, fields, total, err = document_group.ReadSearchPage(ctx, store, super, nil, []string{restricted}, nil, bounds)
+	if err != nil || total != 3 || len(rows) != 3 || !slices.Equal(fields, []string{restricted}) || rows[2].Entries[key] == nil {
+		t.Fatalf("privileged map projection returned %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	value, _ := rows[2].Entries[key].PrivateText.Value()
+	if value == nil || *value != secret {
+		t.Fatalf("privileged map member value changed: %+v", value)
+	}
+
+	for _, selection := range [][]string{{"entries", count}, {"entries.dynamic.count"}, {"entries.unknown"}} {
+		rows, fields, total, err := document_group.ReadSearchPage(ctx, store, super, nil, selection, nil, bounds)
+		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("unsupported selection %v returned %+v, %v, %d, %v", selection, rows, fields, total, err)
+		}
+	}
+
+	id := core.NewField[string](core.FieldSpec{Model: "DocumentGroup", Name: "id"})
+	predicate := core.Where(id.In(present, malformed))
+	for _, bad := range []string{
+		`{"protected fixture content":["protected fixture content"]}`,
+		`{"protected fixture content":{"privateText":"protected fixture content"}}`,
+		`{"protected fixture content":{"count":9223372036854775808}}`,
+	} {
+		_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+" (id,entries) VALUES ($1,$2::pg_catalog.jsonb) ON CONFLICT (id) DO UPDATE SET entries=excluded.entries", malformed, bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, fields, total, err := document_group.ReadSearchPage(ctx, store, worker, predicate, []string{count}, nil, bounds)
+		if rows != nil || fields != nil || total != 0 || err == nil ||
+			!strings.Contains(err.Error(), "invalid projected JSONB map member") || strings.Contains(err.Error(), secret) {
+			t.Fatalf("malformed map selection returned %+v, %v, %d, %v", rows, fields, total, err)
 		}
 	}
 }

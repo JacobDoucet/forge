@@ -153,6 +153,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/nested_collection_record_api/nested_list_empty_test.go":              "nested_list_empty_test.go",
 			"generated/nested_record_api/nested_search_client_test.go":                      "nested_search_client_test.go",
 			"generated/nested_record_api/nested_where_test.go":                              "nested_where_test.go",
+			"generated/internal/postgres_read/document_map_expression_test.go":              "document_map_expression_test.go",
 			"generated/internal/postgres_read/document_list_expression_test.go":             "document_list_expression_test.go",
 			"generated/document_list_search_record_api/document_list_search_client_test.go": "document_list_search_client_test.go",
 			"generated/document_group_api/document_list_where_test.go":                      "document_list_where_test.go",
@@ -239,7 +240,7 @@ func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
 	}
 }
 
-func TestDocumentListProjectionAccessRules(t *testing.T) {
+func TestDocumentCollectionProjectionAccessRules(t *testing.T) {
 	registry := types.NewRegistryWithStores("example.com/list-projection/", "", nil)
 	permissions := func(role string) types.ObjectPermissions {
 		return types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: role}}}
@@ -256,14 +257,59 @@ func TestDocumentListProjectionAccessRules(t *testing.T) {
 	if err := registry.RegisterObject(element); err != nil {
 		t.Fatal(err)
 	}
-	field := types.Field{Name: "items", Type: "List<ListElement>", Permissions: permissions("ListReader")}
-	got := documentListProjectionFields(field, []postgresSearchDocumentField{
-		{Name: "items.count", Path: []string{"count"}, StorageType: "int64"},
-		{Name: "items.sub.ranked", Path: []string{"sub", "ranked"}, StorageType: "int64"},
-	}, registry)
-	if len(got) != 1 || !got[0].ListElements || !got[0].ProjectionOnly ||
-		mutationGroupLiteral(got[0].Read) != `[][]string{{"ListReader",},{"ElementReader",},{},{"CountReader",},}` {
-		t.Fatalf("projected list member lost its read requirements: %+v", got)
+	for _, tc := range []struct {
+		name, collection string
+		list, keyval     bool
+	}{
+		{"list", "List<ListElement>", true, false},
+		{"map", "KeyVal<ListElement>", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := types.Field{Name: "items", Type: tc.collection, Permissions: permissions("CollectionReader")}
+			got := documentCollectionProjectionFields(field, []postgresSearchDocumentField{
+				{Name: "items.count", Path: []string{"count"}, StorageType: "int64"},
+				{Name: "items.sub.ranked", Path: []string{"sub", "ranked"}, StorageType: "int64"},
+			}, registry)
+			if len(got) != 1 || got[0].ListElements != tc.list || got[0].MapElements != tc.keyval ||
+				!got[0].ProjectionOnly ||
+				mutationGroupLiteral(got[0].Read) != `[][]string{{"CollectionReader",},{"ElementReader",},{},{"CountReader",},}` {
+				t.Fatalf("projected collection member lost its read requirements: %+v", got)
+			}
+		})
+	}
+}
+
+func TestPostgresProjectableDocumentMapWithoutOtherDocuments(t *testing.T) {
+	const pkgRoot = "example.com/document-map-only/"
+	registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{"work": types.StorePostgres})
+	for _, object := range []types.Object{
+		{Name: "ActorTrace"},
+		{Name: "Item", Fields: []types.Field{{Name: "count", Type: "int64"}}},
+		{
+			Name:       "Catalog",
+			Fields:     []types.Field{{Name: "entries", Type: "KeyVal<Item>"}},
+			Collection: []types.Collection{{Name: "catalogs", Type: "postgres", Store: "work"}},
+		},
+	} {
+		if err := registry.RegisterObject(object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := renderPostgresRecords(GenParams{Registry: registry, PkgRoot: pkgRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read []byte
+	for _, file := range files {
+		switch file.Path {
+		case "internal/postgres_record/catalog/read.go":
+			read = file.Data
+		case "catalog_api/legacy_search.go", "catalog_api/legacy_lookup.go":
+			t.Fatalf("document map enabled public Search via %s", file.Path)
+		}
+	}
+	if !bytes.Contains(read, []byte(`"entries.count"`)) || !bytes.Contains(read, []byte("MapElements: true")) {
+		t.Fatal("document-map-only model lacks an authorized member projection")
 	}
 }
 
