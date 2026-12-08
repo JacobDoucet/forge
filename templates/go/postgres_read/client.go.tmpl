@@ -9,6 +9,7 @@ import (
 
     {{quote (print .PkgRoot "actor_trace")}}
     {{quote (print .PkgRoot "coded_error")}}
+    {{quote (print .PkgRoot "internal/postgres_binding")}}
     {{quote (print .PkgRoot "internal/postgres_read")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
     model {{quote (print .PkgRoot .Package)}}
@@ -94,6 +95,30 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
         }
     }
     return value, visible, nil
+}
+
+func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, limit int) ([]Model, Projection, error) {
+    predicate, err := postgresSearchPredicate(where)
+    if err != nil {
+        return nil, Projection{}, err
+    }
+    rows, selected, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), limit)
+    if err != nil {
+        return nil, Projection{}, err
+    }
+    _, visible, err := postgresLookupModel(record.FullRow{}, selected, projection)
+    if err != nil {
+        return nil, Projection{}, err
+    }
+    values := make([]Model, 0, len(rows))
+    for _, row := range rows {
+        value, _, err := postgresLookupModel(row, selected, projection)
+        if err != nil {
+            return nil, Projection{}, err
+        }
+        values = append(values, value)
+    }
+    return values, visible, nil
 }
 
 func postgresIDSearchShape(where model.WhereClause, options QueryOptions) error {

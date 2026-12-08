@@ -63,6 +63,11 @@ func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, st
     if err != nil {
         return "", nil, err
     }
+    return authority.compileSearchFilter(scope, predicate, offset)
+}
+
+func (authority Authority) compileSearchFilter(scope mutation.Predicate, predicate *mutation.Predicate, offset int) (string, []any, error) {
+    columns := authority.columns
     filter, values, err := postgres_predicate.Compile(columns, scope, offset)
     if err != nil {
         return "", nil, err
@@ -131,10 +136,20 @@ func (authority Authority) Prepare(id string, selection []string, includeAudit b
         return Plan{}, fmt.Errorf("%w: %w", mutation.ErrInvalid, err)
     }
     idColumn := authority.columns["id"]
-    inner := []string{idColumn.SQL}
-    outer := []string{"observation.in_recovery", "candidate." + idColumn.SQL}
+    inner, outer, visible, err := authority.projection(selection, includeAudit)
+    if err != nil {
+        return Plan{}, err
+    }
+    query := observationQuery(inner, outer, authority.target,
+        idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type + " AND " + authority.filter, "")
+    return Plan{store: authority.store, query: query, args: append([]any{id}, authority.values...), fields: visible}, nil
+}
+
+func (authority Authority) projection(selection []string, includeAudit bool) (inner, outer, visible []string, err error) {
+    idColumn := authority.columns["id"]
+    inner = []string{idColumn.SQL}
+    outer = []string{"observation.in_recovery", "candidate." + idColumn.SQL}
     seen := map[string]bool{"id": true}
-    var visible []string
     for _, name := range selection {
         if seen[name] {
             continue
@@ -144,7 +159,7 @@ func (authority Authority) Prepare(id string, selection []string, includeAudit b
             quoted = authority.auditColumns[name]
         }
         if quoted == "" {
-            return Plan{}, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
+            return nil, nil, nil, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
         }
         seen[name] = true
         if !authority.canRead(name) {
@@ -155,23 +170,29 @@ func (authority Authority) Prepare(id string, selection []string, includeAudit b
         visible = append(visible, name)
     }
 
-    query := "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)" +
+    return inner, outer, visible, nil
+}
+
+func observationQuery(inner, outer []string, target, predicate, pageOrder string) string {
+    return "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)" +
         " SELECT " + strings.Join(outer, ", ") + " FROM observation" +
-        " LEFT JOIN LATERAL (SELECT " + strings.Join(inner, ", ") + " FROM " + authority.target +
-        " WHERE NOT observation.in_recovery AND " + idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type +
-        " AND " + authority.filter + ") AS candidate ON TRUE"
-    return Plan{store: authority.store, query: query, args: append([]any{id}, authority.values...), fields: visible}, nil
+        " LEFT JOIN LATERAL (SELECT " + strings.Join(inner, ", ") + " FROM " + target +
+        " WHERE NOT observation.in_recovery AND " + predicate + pageOrder + ") AS candidate ON TRUE"
 }
 
 func (plan Plan) Scan(ctx context.Context, destinations ...any) (string, error) {
     if ctx == nil || plan.query == "" || len(destinations) != len(plan.fields) {
         return "", mutation.ErrInvalid
     }
+    return scanObservation(plan.store.Executor().QueryRow(ctx, plan.query, plan.args...).Scan, "read PostgreSQL record by ID", destinations...)
+}
+
+func scanObservation(scan func(...any) error, operation string, destinations ...any) (string, error) {
     var replica bool
     var id *string
     args := append([]any{&replica, &id}, destinations...)
-    if err := plan.store.Executor().QueryRow(ctx, plan.query, plan.args...).Scan(args...); err != nil {
-        return "", fmt.Errorf("read PostgreSQL record by ID: %w", err)
+    if err := scan(args...); err != nil {
+        return "", fmt.Errorf("%s: %w", operation, err)
     }
     if replica {
         return "", ErrReadReplica
@@ -180,4 +201,65 @@ func (plan Plan) Scan(ctx context.Context, destinations ...any) (string, error) 
         return "", ErrNotFound
     }
     return *id, nil
+}
+
+const maxPageSize = 1000
+
+type PagePlan struct {
+    plan Plan
+}
+
+func (page PagePlan) Fields() []string {
+    return page.plan.Fields()
+}
+
+// PreparePage retains the store and scope in the same plan as the projection.
+// One parameter is reserved for the internal page bound before compiling scope.
+func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, limit int) (PagePlan, error) {
+    if limit < 1 || limit > maxPageSize {
+        return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page size must be between 1 and %d", mutation.ErrInvalid, maxPageSize)
+    }
+    authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
+    if err != nil {
+        return PagePlan{}, err
+    }
+    authority.auditColumns = auditColumns
+    inner, outer, visible, err := authority.projection(selection, true)
+    if err != nil {
+        return PagePlan{}, err
+    }
+    filter, values, err := authority.compileSearchFilter(scope, predicate, 1)
+    if err != nil {
+        return PagePlan{}, err
+    }
+    id := columns["id"].SQL
+    query := observationQuery(inner, outer, store.Table(tableName), filter, " ORDER BY " + id + " LIMIT $1::pg_catalog.int4") +
+        " ORDER BY candidate." + id
+    return PagePlan{plan: Plan{store: store, query: query, args: append([]any{limit}, values...), fields: visible}}, nil
+}
+
+// Scan calls decode once for each row observation. The generated decoder scans
+// only the prepared columns and owns any temporary results.
+func (page PagePlan) Scan(ctx context.Context, decode func(func(...any) (string, error)) error) error {
+    plan := page.plan
+    if ctx == nil || plan.query == "" {
+        return mutation.ErrInvalid
+    }
+    rows, err := plan.store.Executor().Query(ctx, plan.query, plan.args...)
+    if err != nil {
+        return fmt.Errorf("read PostgreSQL search page: %w", err)
+    }
+    defer rows.Close()
+    for rows.Next() {
+        err := decode(func(destinations ...any) (string, error) {
+            if len(destinations) != len(plan.fields) {
+                return "", mutation.ErrInvalid
+            }
+            return scanObservation(rows.Scan, "read PostgreSQL search page", destinations...)
+        })
+        if err != nil && !errors.Is(err, ErrNotFound) {
+            return err
+        }
+    }
+    return rows.Err()
 }
