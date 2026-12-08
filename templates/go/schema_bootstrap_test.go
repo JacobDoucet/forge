@@ -58,6 +58,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
 			t.Errorf("unexpected pgx dependency in %s", file.Path)
 		}
+		if (file.Path == "generated/array_record_api/legacy_lookup.go" || file.Path == "generated/junction_owner_api/legacy_lookup.go") &&
+			bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search(")) {
+			t.Errorf("unexpected scalar Search client in %s", file.Path)
+		}
 		modelFound = modelFound || file.Path == "generated/postgres_schema/model.go"
 	}
 	if len(generated[schemaPath]) == 0 || len(generated[valuePath]) == 0 {
@@ -123,7 +127,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/"+name] = data
 		}
-		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go", "delete_client_test.go", "lookup_client_test.go", "update_client_test.go", "batch_create_client_test.go", "verified_create_test.go", "search_filter_test.go", "search_page_test.go"} {
+		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go", "delete_client_test.go", "lookup_client_test.go", "update_client_test.go", "batch_create_client_test.go", "verified_create_test.go", "search_filter_test.go", "search_page_test.go", "search_client_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
