@@ -51,6 +51,8 @@ The internal actor trace codec converts the existing generated `ActorTrace` mode
 
 Generated full records pair ordinary values with the built-in audit columns from the same logical metadata. The composed record binds and scans `created`, `updated` and actor-specific `updatedBy` fields with the other columns in one pgx operation. A malformed audit value fails the full record scan.
 
+Generated internal single-row inserts require a complete record for the managed table. They use the model's named store, qualify its physical table, use parameters for record and audit values, and report success after PostgreSQL reports one affected row. Models with unimplemented storage fields or junctions cannot use this insert path. The public client still requires authorized operation wiring.
+
 | Logical field | PostgreSQL representation |
 | --- | --- |
 | `bool`, `string`, enum | `boolean`, binary-comparable `text`, checked `text` with declared enum wire values |

@@ -93,7 +93,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -211,6 +211,11 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "body", Type: "CollectionMembers"}},
 		Collection: []types.Collection{{Name: "nested_collection_records", Store: "work"}},
 	}
+	junctionOwner := types.Object{
+		Name:       "JunctionOwner",
+		Fields:     []types.Field{{Name: "profiles", Type: "List<Ref<NestedCollectionRecord>>"}},
+		Collection: []types.Collection{{Name: "junction_owners", Store: "work"}},
+	}
 	worker := types.Object{
 		Name:       "Worker",
 		Fields:     []types.Field{{Name: "identity", Type: "string", Required: true}},
@@ -248,7 +253,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "document_groups", Store: "work"}},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +273,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -277,7 +282,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
