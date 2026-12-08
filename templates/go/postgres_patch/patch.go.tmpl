@@ -96,16 +96,12 @@ type preparedPatch struct {
 }
 
 func prepare(table Table, request mutation.Request, scope mutation.Predicate, trace actor_trace.Model) (preparedPatch, error) {
-    schema := make(mutation.Schema, len(table.Columns))
-    for name, column := range table.Columns {
-        schema[name] = column.Spec
-    }
     for _, operation := range request.Operations {
         if kind := operation.Kind(); kind != mutation.Set && kind != mutation.Unset {
             return preparedPatch{}, fmt.Errorf("%w: unsupported PostgreSQL assignment %q", mutation.ErrInvalid, kind)
         }
     }
-    if err := schema.Validate(request); err != nil {
+    if err := postgres_predicate.Schema(table.Columns).Validate(request); err != nil {
         return preparedPatch{}, err
     }
 

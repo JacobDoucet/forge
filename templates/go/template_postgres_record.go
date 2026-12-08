@@ -83,7 +83,17 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL patch executor: %w", err)
 		}
+		authorize, err := renderPostgresTemplate("postgres_patch_authorization", postgresPatchAuthorizationTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL patch authorization: %w", err)
+		}
+		identity, err := genPostgresPatchIdentity(params)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL patch identity: %w", err)
+		}
 		files = append(files,
+			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/authorize.go", Data: authorize},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/identity.go", Data: identity},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/patch.go", Data: patch},
 		)
@@ -135,6 +145,15 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/predicate.go", Data: predicate})
+		model, found := params.Registry.Get(table.Model)
+		if !found {
+			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
+		}
+		policy, err := genPostgresPatchPolicy(params, model)
+		if err != nil {
+			return nil, fmt.Errorf("model %q patch policy: %w", table.Model, err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/patch_policy.go", Data: policy})
 		create, err := renderPostgresCreate(params, table, record)
 		if err != nil {
 			return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)

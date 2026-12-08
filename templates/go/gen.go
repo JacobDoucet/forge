@@ -194,7 +194,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("event/interface.go", NewEventInterfaceGoGenerator, templates.GoTemplateContext{})
 
-	coreSources := []string{"contract", "result", "access"}
+	coreSources := []string{"contract", "result", "access", "policy"}
 	var mongoCompilerSources []string
 	if hasMongo {
 		coreSources = append(coreSources, "projected")
