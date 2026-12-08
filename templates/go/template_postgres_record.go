@@ -194,7 +194,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 					member.ReadRules = mutationGroupLiteral(field.Read)
 					predicatePlan.HasListPageMembers = predicatePlan.HasListPageMembers || field.ListElements
 					predicatePlan.HasMapPageMembers = predicatePlan.HasMapPageMembers || field.MapElements
-				case field.ProjectionOnly:
+				case field.JSONMap:
 					member.Kind, member.Map = "object", true
 					member.StorageType, member.ElementType = "map[string]*"+field.StorageType, field.StorageType
 					predicatePlan.HasPageMaps = true

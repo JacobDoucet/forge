@@ -9,11 +9,11 @@ import (
 )
 
 type postgresSearchDocumentField struct {
-	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize             string
-	Path, EnumValues                                                         []string
-	Required, PublicInt, JSONList, ProjectionOnly, ListElements, MapElements bool
-	Read                                                                     [][]string
-	Parents                                                                  []postgresPageParent
+	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize                      string
+	Path, EnumValues                                                                  []string
+	Required, PublicInt, JSONList, JSONMap, ProjectionOnly, ListElements, MapElements bool
+	Read                                                                              [][]string
+	Parents                                                                           []postgresPageParent
 }
 
 // planPostgresSearchDocuments follows object paths accepted by the storage
@@ -65,7 +65,7 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 	}
 	var fields []postgresSearchDocumentField
 	for _, leaf := range leaves {
-		if len(leaf.Path) != 1 || leaf.StorageType == "" || leaf.JSONList || leaf.ProjectionOnly {
+		if len(leaf.Path) != 1 || leaf.StorageType == "" || leaf.JSONList || leaf.JSONMap || leaf.ProjectionOnly {
 			continue
 		}
 		member, ok := element.GetField(leaf.Path[0])
@@ -97,7 +97,7 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		if member.DocumentList || member.Map {
 			collection := postgresSearchDocumentField{
 				Name: name, SQL: column, Type: "pg_catalog.jsonb", Path: current,
-				JSONList: member.DocumentList, ProjectionOnly: member.Map,
+				JSONList: member.DocumentList, JSONMap: member.Map,
 			}
 			if member.DocumentPackage == "" {
 				collection.StorageType, collection.EnumPackage, collection.Normalize = member.Type, member.EnumPackage, "nil"

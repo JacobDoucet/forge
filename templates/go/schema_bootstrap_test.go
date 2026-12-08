@@ -151,6 +151,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 		for path, name := range map[string]string{
 			"generated/nested_collection_record_api/nested_list_empty_test.go":              "nested_list_empty_test.go",
+			"generated/nested_collection_record_api/nested_map_presence_test.go":            "nested_map_presence_test.go",
 			"generated/nested_record_api/nested_search_client_test.go":                      "nested_search_client_test.go",
 			"generated/nested_record_api/nested_where_test.go":                              "nested_where_test.go",
 			"generated/internal/postgres_read/document_map_expression_test.go":              "document_map_expression_test.go",
@@ -251,6 +252,7 @@ func TestDocumentCollectionProjectionAccessRules(t *testing.T) {
 		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenant"}},
 		Fields: []types.Field{
 			{Name: "count", Type: "int64", Permissions: permissions("CountReader")},
+			{Name: "values", Type: "KeyVal<int64>"},
 			{Name: "tenant", Type: "string"},
 		},
 	}
@@ -268,6 +270,7 @@ func TestDocumentCollectionProjectionAccessRules(t *testing.T) {
 			field := types.Field{Name: "items", Type: tc.collection, Permissions: permissions("CollectionReader")}
 			got := documentCollectionProjectionFields(field, []postgresSearchDocumentField{
 				{Name: "items.count", Path: []string{"count"}, StorageType: "int64"},
+				{Name: "items.values", Path: []string{"values"}, StorageType: "int64", JSONMap: true},
 				{Name: "items.sub.ranked", Path: []string{"sub", "ranked"}, StorageType: "int64"},
 			}, registry)
 			if len(got) != 1 || got[0].ListElements != tc.list || got[0].MapElements != tc.keyval ||

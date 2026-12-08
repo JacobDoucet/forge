@@ -123,7 +123,7 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		{"protected ancestor", &collection_members.WhereClause{PrivateBranch: &collection_branch.WhereClause{LabelsEmpty: nestedListValue(true)}}, worker, core.ErrUnauthorized},
 		{"document traversal", &collection_members.WhereClause{Profiles: &document.WhereClause{CountEq: nestedListValue(int64(0))}}, super, core.ErrUnsupported},
 		{"text list regex", &collection_members.WhereClause{LabelsLike: nestedListValue("value")}, super, core.ErrUnsupported},
-		{"map presence", &collection_members.WhereClause{NumbersExists: nestedListValue(true)}, super, core.ErrUnsupported},
+		{"map value predicate", &collection_members.WhereClause{NumbersEq: nestedListValue(int64(1))}, super, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			filter, args, err := preparePostgresSearchFilter(ctx, store, tc.actor, nested_collection_record.WhereClause{Body: tc.body}, 0)
