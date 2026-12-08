@@ -53,6 +53,8 @@ Generated full records pair ordinary values with the built-in audit columns from
 
 Generated internal single-row inserts require a complete record for the managed table. They use the model's named store, qualify its physical table, use parameters for record and audit values, and report success after PostgreSQL reports one affected row. Models with unimplemented storage fields or junctions cannot use this insert path. The public client still requires authorized operation wiring.
 
+Generated internal batch inserts prepare every row and check the PostgreSQL parameter limit before beginning a transaction. The batch uses one statement and commits only when the database reports the expected row count. A successful result lists IDs in input order. A commit without acknowledgement returns an uncertain outcome and no results. The operation performs no automatic retry.
+
 The internal PostgreSQL Create implementation exercises that insert path through the shared authorization and hook wrapper. Its first supported shape uses generated IDs, scalar model fields and at most one string-valued access-scope attribute. The storage adapter binds only fields selected by write permissions and leaves trace construction to the wrapper. The returned record and projection are filtered by read permissions. The CLI adapter gate remains in place.
 
 | Logical field | PostgreSQL representation |

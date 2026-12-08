@@ -53,6 +53,7 @@ type postgresRecordField struct {
 }
 
 type postgresRecordPlan struct {
+	InsertColumnCount                            int
 	Package, ValuesImport, Table, Columns        string
 	AuditImport                                  string
 	BindingImport, InsertParameters              string
@@ -90,6 +91,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		record.BindingImport = params.PkgRoot + "internal/postgres_binding"
 		columnCount := 1 + len(record.Fields) + len(plannedAudit.Fields)
+		record.InsertColumnCount = columnCount
 		record.SupportsInsert = columnCount == len(table.Columns) && len(table.Junctions) == 0
 		if record.SupportsInsert {
 			parameters := make([]string, columnCount)
