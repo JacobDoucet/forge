@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
+	"example.com/forge-bootstrap-fixture/generated/create_record"
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_binding"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
@@ -154,6 +155,24 @@ func TestAuthoritativeScalarReadRejectsReplica(t *testing.T) {
 	err = client.Delete(ctx, actor, id)
 	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnexpected || vetoCalls != 0 {
 		t.Fatalf("replica preflight let a legacy veto run: err=%v calls=%d", err, vetoCalls)
+	}
+
+	searchCalls := 0
+	reader, err := newPostgresMutationClient(replicaStores["work"], MutationHooks{}, Hooks{
+		OnSearch: func(_ context.Context, _ permissions.Actor, query QueryResult, _ Projection, err error) error {
+			searchCalls++
+			if len(query.Data) != 0 || coded_error.ResolveErrorCode(err) != coded_error.CodeUnexpected {
+				t.Fatalf("replica supplied an unauthorized read result: %+v and %v", query, err)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, projection, err := reader.SelectById(ctx, actor, create_record.SelectByIdQuery{Id: id}, NewProjection(true))
+	if value != (Model{}) || projection != (Projection{}) || coded_error.ResolveErrorCode(err) != coded_error.CodeUnexpected || searchCalls != 1 {
+		t.Fatalf("authoritative client on standby returned %+v, %+v and %v, hooks=%d", value, projection, err, searchCalls)
 	}
 }
 

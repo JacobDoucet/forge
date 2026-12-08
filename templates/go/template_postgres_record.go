@@ -164,6 +164,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("plan %q predicates: %w", table.Model, err)
 		}
+		predicatePlan.AuditFields = plannedAudit.Fields
 		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)
@@ -203,10 +204,21 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			path := params.OutDir + record.Package + "_api/postgres_create.go"
 			files = append(files, templates.OutFile{Path: path, Data: create})
 		}
+		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
+		if supportsLookup {
+			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
+				postgresPredicatePlan
+				Resource string
+			}{postgresPredicatePlan: predicatePlan, Resource: utils.LCC(table.Model)})
+			if err != nil {
+				return nil, fmt.Errorf("model %q ID lookup client: %w", table.Model, err)
+			}
+			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_lookup.go", Data: lookup})
+		}
 		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
-			Package, PkgRoot string
-			SupportsCreate   bool
-		}{Package: record.Package, PkgRoot: params.PkgRoot, SupportsCreate: create != nil})
+			Package, PkgRoot               string
+			SupportsCreate, SupportsLookup bool
+		}{Package: record.Package, PkgRoot: params.PkgRoot, SupportsCreate: create != nil, SupportsLookup: supportsLookup})
 		if err != nil {
 			return nil, fmt.Errorf("model %q mutation client: %w", table.Model, err)
 		}
@@ -353,7 +365,7 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 }
 
 type postgresAuditField struct {
-	Name, GoName string
+	Name, GoName, SQL string
 }
 
 type postgresAuditPlan struct {
@@ -377,7 +389,7 @@ func planPostgresAudit(params GenParams, table postgres.Table) (postgresAuditPla
 			return postgresAuditPlan{}, fmt.Errorf("expected a nullable JSONB audit column %q", field.Name)
 		}
 		columns = append(columns, column.Name.SQL())
-		plan.Fields = append(plan.Fields, postgresAuditField{Name: field.Name, GoName: utils.UCC(field.Name)})
+		plan.Fields = append(plan.Fields, postgresAuditField{Name: field.Name, GoName: utils.UCC(field.Name), SQL: column.Name.SQL()})
 	}
 	plan.Columns = strings.Join(columns, ", ")
 	return plan, nil

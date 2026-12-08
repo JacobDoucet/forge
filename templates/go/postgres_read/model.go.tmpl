@@ -3,24 +3,63 @@ package {{.Package}}
 
 import (
     "context"
+    "errors"
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
     {{quote (print .PkgRoot "internal/postgres_read")}}
+    {{quote (print .PkgRoot "internal/postgres_trace")}}
+    mutation {{quote (print .PkgRoot "mutation/core")}}
     {{quote (print .PkgRoot "permissions")}}
 )
 
-// ReadScalarByID observes the requested fields in the model's declared store.
-// It returns the canonical ID plus the allowed business projection.
+var readAuditColumns = map[string]string{
+    {{- range .AuditFields}}
+    {{quote .Name}}: {{quote .SQL}},
+    {{- end}}
+}
+
+type ReadAuthority struct {
+    scope postgres_read.Authority
+}
+
+func AuthorizeRead(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (ReadAuthority, error) {
+    scope, err := postgres_read.Authorize(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor)
+    return ReadAuthority{scope: scope}, err
+}
+
+func (authority ReadAuthority) SameActor(actor permissions.Actor) bool {
+    return authority.scope.SameActor(actor)
+}
+
+// ReadScalarByID observes the requested business fields with the canonical ID.
 func ReadScalarByID(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, id string, selection []string) (Row, []string, error) {
-    plan, err := postgres_read.Prepare(ctx, store, StoreName, TableName, predicateColumns, postgresAccessPolicy, actor, id, selection)
+    authority, err := AuthorizeRead(ctx, store, actor)
     if err != nil {
         return Row{}, nil, err
+    }
+    row, chosen, err := authority.read(ctx, id, selection, false)
+    if err != nil {
+        return Row{}, nil, err
+    }
+    return row.Row, chosen, nil
+}
+
+// Lookup reads the supported projection, including selected audit columns.
+func (authority ReadAuthority) Lookup(ctx context.Context, id string, selection []string) (FullRow, []string, error) {
+    return authority.read(ctx, id, selection, true)
+}
+
+func (authority ReadAuthority) read(ctx context.Context, id string, selection []string, includeAudit bool) (FullRow, []string, error) {
+    plan, err := authority.scope.Prepare(id, selection, includeAudit)
+    if err != nil {
+        return FullRow{}, nil, err
     }
 
     fields := plan.Fields()
     selected := make(map[string]bool, len(fields))
     destinations := make([]any, 0, len(fields))
     var row Row
+    var traces postgres_trace.Decoder
     for _, field := range fields {
         selected[field] = true
         switch field {
@@ -30,15 +69,28 @@ func ReadScalarByID(ctx context.Context, store postgres_binding.Store, actor per
             destinations = append(destinations, &row.{{.Accessor}})
         {{- end}}
         {{- end}}
+        default:
+            destination := traces.Destination(field)
+            if destination == nil {
+                return FullRow{}, nil, mutation.ErrInvalid
+            }
+            destinations = append(destinations, destination)
         }
     }
     row.Id, err = plan.Scan(ctx, destinations...)
+    if errors.Is(err, postgres_read.ErrNotFound) {
+        return FullRow{}, fields, err
+    }
     if err != nil {
-        return Row{}, nil, err
+        return FullRow{}, nil, err
     }
     row, err = normalizeSelected(row, selected)
     if err != nil {
-        return Row{}, nil, err
+        return FullRow{}, nil, err
     }
-    return row, fields, nil
+    audit, err := traces.Values()
+    if err != nil {
+        return FullRow{}, nil, err
+    }
+    return FullRow{Row: row, Audit: audit}, fields, nil
 }

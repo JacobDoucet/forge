@@ -7,3 +7,6 @@ var postgresReadTemplate string
 
 //go:embed postgres_read/model.go.tmpl
 var postgresReadModelTemplate string
+
+//go:embed postgres_read/client.go.tmpl
+var postgresLookupClientTemplate string
