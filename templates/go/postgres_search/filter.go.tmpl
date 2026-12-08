@@ -6,6 +6,7 @@ import (
     "fmt"
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{quote (print .PkgRoot "internal/postgres_read")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
     model {{quote (print .PkgRoot .Package)}}
     mutation {{quote (print .PkgRoot "mutation/core")}}
@@ -56,4 +57,19 @@ func postgresSearchEqual[T any](name string, value T) mutation.Predicate {
 
 func postgresSearchIn[T any](name string, values []T) mutation.Predicate {
     return mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name}).In(values...)
+}
+
+// postgresSearchOrder follows the generated MongoDB key precedence and sign.
+func postgresSearchOrder(sort model.SortParams) ([]postgres_read.SortTerm, error) {
+    var terms []postgres_read.SortTerm
+    {{- range .SortOptions }}
+    if sort.{{.Property}} != 0 {
+        {{- if .Supported }}
+        terms = append(terms, postgres_read.SortTerm{Field: {{quote .Field}}, Descending: sort.{{.Property}} < 0})
+        {{- else }}
+        return nil, fmt.Errorf("%w: PostgreSQL search sort field %s", mutation.ErrUnsupported, {{quote .Field}})
+        {{- end }}
+    }
+    {{- end }}
+    return terms, nil
 }

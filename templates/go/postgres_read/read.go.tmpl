@@ -6,6 +6,7 @@ import (
     "errors"
     "fmt"
     "reflect"
+    "slices"
     "strings"
 
     {{quote (print . "internal/postgres_auth")}}
@@ -205,6 +206,11 @@ func scanObservation(scan func(...any) error, operation string, destinations ...
 
 const maxPageSize = 1000
 
+type SortTerm struct {
+    Field string
+    Descending bool
+}
+
 type PagePlan struct {
     plan Plan
 }
@@ -215,7 +221,7 @@ func (page PagePlan) Fields() []string {
 
 // PreparePage retains the store and scope in the same plan as the projection.
 // One parameter is reserved for the internal page bound before compiling scope.
-func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, limit int) (PagePlan, error) {
+func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []SortTerm, limit int) (PagePlan, error) {
     if limit < 1 || limit > maxPageSize {
         return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page size must be between 1 and %d", mutation.ErrInvalid, maxPageSize)
     }
@@ -232,10 +238,45 @@ func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, t
     if err != nil {
         return PagePlan{}, err
     }
-    id := columns["id"].SQL
-    query := observationQuery(inner, outer, store.Table(tableName), filter, " ORDER BY " + id + " LIMIT $1::pg_catalog.int4") +
-        " ORDER BY candidate." + id
+    inner, innerOrder, outerOrder, err := authority.pageOrder(inner, sort)
+    if err != nil {
+        return PagePlan{}, err
+    }
+    query := observationQuery(inner, outer, store.Table(tableName), filter, " ORDER BY " + innerOrder + " LIMIT $1::pg_catalog.int4") +
+        " ORDER BY " + outerOrder
     return PagePlan{plan: Plan{store: store, query: query, args: append([]any{limit}, values...), fields: visible}}, nil
+}
+
+func (authority Authority) pageOrder(inner []string, sort []SortTerm) ([]string, string, string, error) {
+    var innerOrder, outerOrder []string
+    seen := make(map[string]bool, len(sort))
+    for _, term := range sort {
+        column, ok := authority.columns[term.Field]
+        if !ok || seen[term.Field] {
+            return nil, "", "", fmt.Errorf("%w: unsupported or repeated PostgreSQL sort field %q", mutation.ErrInvalid, term.Field)
+        }
+        if !authority.canRead(term.Field) {
+            return nil, "", "", mutation.ErrUnauthorized
+        }
+        seen[term.Field] = true
+        // Keep approved sort keys available to the outer ordering without
+        // adding them to the visible projection or scan destinations.
+        if !slices.Contains(inner, column.SQL) {
+            inner = append(inner, column.SQL)
+        }
+        direction := " ASC NULLS FIRST"
+        if term.Descending {
+            direction = " DESC NULLS LAST"
+        }
+        innerOrder = append(innerOrder, column.SQL + direction)
+        outerOrder = append(outerOrder, "candidate." + column.SQL + direction)
+    }
+    if !seen["id"] {
+        id := authority.columns["id"].SQL
+        innerOrder = append(innerOrder, id)
+        outerOrder = append(outerOrder, "candidate." + id)
+    }
+    return inner, strings.Join(innerOrder, ", "), strings.Join(outerOrder, ", "), nil
 }
 
 // Scan calls decode once for each row observation. The generated decoder scans

@@ -253,7 +253,12 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		Collection: []types.Collection{{Name: "create_records", Store: "work"}},
-		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
+		Indexes: []types.Index{
+			{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}},
+			{Name: "by_counter32", Fields: []types.IndexField{{Name: "counter32"}}},
+			{Name: "by_guarded", Fields: []types.IndexField{{Name: "guarded"}}},
+			{Name: "by_write_only", Fields: []types.IndexField{{Name: "writeOnly"}}},
+		},
 		Permissions: types.ObjectPermissions{
 			Read:  []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 			Write: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}, {Rbac: "CreateOnly", Abac: []string{"TenantId"}}},
