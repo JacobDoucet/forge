@@ -476,29 +476,39 @@ func postgresPageMemberKind(sqlType string) string {
 	}
 }
 
-// A generated Search adapter must be able to project every leaf of
-// its embedded objects through the existing typed page reader.
 type postgresUniqueLookup struct {
-	Method, Accessor string
+	Method    string
+	Accessors []string
 }
 
 func planPostgresUniqueLookups(indexes []postgres.Index, fields []postgresPredicateField) []postgresUniqueLookup {
+	byColumn := make(map[string]string, len(fields))
+	for _, field := range fields {
+		byColumn[field.Name] = field.Accessor
+	}
+
 	var lookups []postgresUniqueLookup
 	for _, index := range indexes {
-		if !index.Unique || len(index.Keys) != 1 || len(index.Predicates) != 0 || strings.EqualFold(index.DeclaredName, "id") {
+		if !index.Unique || len(index.Keys) == 0 || len(index.Predicates) != 0 || strings.EqualFold(index.DeclaredName, "id") {
 			continue
 		}
-		name := index.Keys[0].Column.String()
-		for _, field := range fields {
-			if field.Name == name {
-				lookups = append(lookups, postgresUniqueLookup{Method: "SelectBy" + utils.UCC(index.DeclaredName), Accessor: field.Accessor})
+		accessors := make([]string, 0, len(index.Keys))
+		for _, key := range index.Keys {
+			accessor, supported := byColumn[key.Column.String()]
+			if !supported {
 				break
 			}
+			accessors = append(accessors, accessor)
+		}
+		if len(accessors) == len(index.Keys) {
+			lookups = append(lookups, postgresUniqueLookup{Method: "SelectBy" + utils.UCC(index.DeclaredName), Accessors: accessors})
 		}
 	}
 	return lookups
 }
 
+// A generated Search adapter must be able to project every leaf of
+// its embedded objects through the existing typed page reader.
 func supportsPostgresSearchDocuments(record postgresRecordPlan, members []postgresPageMember, embedded map[string]postgresDocumentPlan) bool {
 	byPackage := make(map[string]postgresDocumentPlan, len(embedded))
 	for _, document := range embedded {

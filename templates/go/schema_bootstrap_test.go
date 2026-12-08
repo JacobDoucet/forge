@@ -37,10 +37,8 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	var modelFound bool
 	for _, file := range files {
 		if file.Path == "generated/create_record_api/legacy_lookup.go" {
-			for _, method := range []string{"SelectByByPartialLabel", "SelectByByTenantAndLabel"} {
-				if bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) "+method+"(")) {
-					t.Errorf("generated unsupported PostgreSQL unique lookup %s", method)
-				}
+			if bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) SelectByByPartialLabel(")) {
+				t.Error("generated unsupported PostgreSQL lookup on a partial unique index")
 			}
 		}
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
@@ -458,7 +456,8 @@ where:
 		Collection: []types.Collection{{Name: "create_records", Store: "work"}},
 		Indexes: []types.Index{
 			{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}},
-			{Name: "by_tenant_and_label", Unique: true, Fields: []types.IndexField{{Name: "tenantId"}, {Name: "label"}}},
+			{Name: "by_counters", Unique: true, Fields: []types.IndexField{{Name: "counter32"}, {Name: "counter64"}}},
+			{Name: "by_label_and_private_key", Unique: true, Fields: []types.IndexField{{Name: "label"}, {Name: "privateKey"}}},
 			partialLookupIndex,
 			{Name: "by_private_key", Unique: true, Fields: []types.IndexField{{Name: "privateKey"}}},
 			{Name: "by_counter32", Fields: []types.IndexField{{Name: "counter32"}}},
