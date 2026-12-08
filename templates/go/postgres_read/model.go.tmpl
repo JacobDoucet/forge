@@ -60,6 +60,37 @@ func (authority ReadAuthority) read(ctx context.Context, id string, selection []
     }
 
     fields := plan.Fields()
+    row, err := scanReadProjection(fields, func(destinations ...any) (string, error) {
+        return plan.Scan(ctx, destinations...)
+    })
+    if err != nil && !errors.Is(err, postgres_read.ErrNotFound) {
+        return FullRow{}, nil, err
+    }
+    return row, fields, err
+}
+
+func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, limit int) ([]FullRow, []string, error) {
+    page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, limit)
+    if err != nil {
+        return nil, nil, err
+    }
+    fields := page.Fields()
+    values := make([]FullRow, 0)
+    err = page.Scan(ctx, func(scan func(...any) (string, error)) error {
+        row, err := scanReadProjection(fields, scan)
+        if err != nil {
+            return err
+        }
+        values = append(values, row)
+        return nil
+    })
+    if err != nil {
+        return nil, nil, err
+    }
+    return values, fields, nil
+}
+
+func scanReadProjection(fields []string, scan func(...any) (string, error)) (FullRow, error) {
     selected := make(map[string]bool, len(fields))
     destinations := make([]any, 0, len(fields))
     var row Row
@@ -76,25 +107,23 @@ func (authority ReadAuthority) read(ctx context.Context, id string, selection []
         default:
             destination := traces.Destination(field)
             if destination == nil {
-                return FullRow{}, nil, mutation.ErrInvalid
+                return FullRow{}, mutation.ErrInvalid
             }
             destinations = append(destinations, destination)
         }
     }
-    row.Id, err = plan.Scan(ctx, destinations...)
-    if errors.Is(err, postgres_read.ErrNotFound) {
-        return FullRow{}, fields, err
-    }
+    id, err := scan(destinations...)
     if err != nil {
-        return FullRow{}, nil, err
+        return FullRow{}, err
     }
+    row.Id = id
     row, err = normalizeSelected(row, selected)
     if err != nil {
-        return FullRow{}, nil, err
+        return FullRow{}, err
     }
     audit, err := traces.Values()
     if err != nil {
-        return FullRow{}, nil, err
+        return FullRow{}, err
     }
-    return FullRow{Row: row, Audit: audit}, fields, nil
+    return FullRow{Row: row, Audit: audit}, nil
 }

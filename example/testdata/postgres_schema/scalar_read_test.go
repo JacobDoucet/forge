@@ -142,6 +142,13 @@ func TestAuthoritativeScalarReadRejectsReplica(t *testing.T) {
 		t.Fatalf("authoritative lookup against a replicated record returned %+v, %v and %v", got, selected, err)
 	}
 
+	for _, searchID := range []string{id, "000000000000000000000001"} {
+		rows, projection, err := readPostgresSearchPage(ctx, replicaStores["work"], actor, create_record.WhereClause{IdEq: &searchID}, NewProjection(true), 2)
+		if rows != nil || projection != (Projection{}) || !errors.Is(err, postgres_read.ErrReadReplica) {
+			t.Fatalf("authoritative search on standby returned %+v, %+v and %v", rows, projection, err)
+		}
+	}
+
 	vetoCalls := 0
 	client, err := newPostgresMutationClient(replicaStores["work"], MutationHooks{}, Hooks{
 		OnDelete: func(context.Context, permissions.Actor, string, error) error {
