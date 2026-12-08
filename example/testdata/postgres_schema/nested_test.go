@@ -154,3 +154,87 @@ func TestGeneratedWholeDocumentSearchProjection(t *testing.T) {
 		t.Fatalf("malformed second document exposed a partial page: %+v, %v, %d, %v", rows, fields, count, err)
 	}
 }
+
+func TestGeneratedDirectDocumentTextProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_members", trace)[nested_record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	super := permissions.NewSuperActor()
+	const absent = "000000000000000000000001"
+	const omitted = "000000000000000000000002"
+	const nullMember = "000000000000000000000003"
+	const emptyText = "000000000000000000000004"
+	const secret = "private text"
+	table := store.Table(nested_record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),($2,'{"empty":{}}'),
+        ($3,'{"empty":{},"summary":null}'),
+        ($4,'{"empty":{},"summary":"","privateLabel":"private text","attached":{"document":{"count":0,"privateText":"private text"}}}')`,
+		absent, omitted, nullMember, emptyText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds := postgres_read.PageBounds{Limit: 4}
+	const summary = "body.summary"
+	const private = "body.privateLabel"
+	id := core.NewField[string](core.FieldSpec{Model: "NestedRecord", Name: "id"})
+	predicate := core.Where(id.In(absent, omitted, nullMember, emptyText))
+	rows, fields, total, err := nested_record.ReadSearchPage(ctx, store, worker, predicate, []string{summary, private, summary}, nil, bounds)
+	if err != nil || total != 4 || len(rows) != 4 || !slices.Equal(fields, []string{summary}) ||
+		strings.Contains(trace.Statement, `candidate."body"`) ||
+		strings.Contains(trace.Statement, "summary") || strings.Contains(trace.Statement, "privateLabel") ||
+		!strings.Contains(trace.Statement, "$3::pg_catalog.text[]") {
+		t.Fatalf("unsafe or incorrect projected page: %+v, %v, %d, %v, SQL %q", rows, fields, total, err, trace.Statement)
+	}
+	if rows[0].Id != absent || rows[0].Body != nil || rows[1].Body == nil || rows[2].Body == nil || rows[3].Body == nil {
+		t.Fatalf("parent presence changed: %+v", rows)
+	}
+	for _, row := range rows[1:] {
+		if _, present := row.Body.PrivateLabel.Value(); present {
+			t.Fatalf("protected leaf entered the result: %+v", row.Body)
+		}
+		if _, present := row.Body.Attached.Value(); present {
+			t.Fatalf("unselected descendant entered the result: %+v", row.Body)
+		}
+		if _, present := row.Body.Empty.Value(); present {
+			t.Fatalf("unselected required member entered the result: %+v", row.Body)
+		}
+	}
+	omittedValue, omittedPresent := rows[1].Body.Summary.Value()
+	nullValue, nullPresent := rows[2].Body.Summary.Value()
+	emptyValue, emptyPresent := rows[3].Body.Summary.Value()
+	if omittedValue != nil || omittedPresent || nullValue != nil || !nullPresent || emptyValue == nil || *emptyValue != "" || !emptyPresent {
+		t.Fatalf("member presence changed: omitted %v/%t, null %v/%t, empty %v/%t",
+			omittedValue, omittedPresent, nullValue, nullPresent, emptyValue, emptyPresent)
+	}
+
+	rows, fields, total, err = nested_record.ReadSearchPage(ctx, store, super, core.Where(id.Eq(emptyText)), []string{private, summary}, nil, bounds)
+	if err != nil || total != 1 || len(rows) != 1 || !slices.Equal(fields, []string{private, summary}) || rows[0].Body == nil {
+		t.Fatalf("privileged member page returned %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	if value, present := rows[0].Body.PrivateLabel.Value(); !present || value == nil || *value != secret {
+		t.Fatalf("expected privileged leaf, got %v, present %t", value, present)
+	}
+
+	for _, selection := range [][]string{{"body", summary}, {"body.attached.document.emptyText"}, {"body.empty"}} {
+		rows, fields, total, err := nested_record.ReadSearchPage(ctx, store, super, nil, selection, nil, bounds)
+		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("unsupported projection %v returned %+v, %v, %d, %v", selection, rows, fields, total, err)
+		}
+	}
+	if _, _, err := nested_record.ReadScalarByID(ctx, store, super, emptyText, []string{summary}); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("scalar ID lookup accepted a projected document member: %v", err)
+	}
+
+	if _, err := store.Executor().Exec(ctx, "UPDATE "+table+" SET body = $1::pg_catalog.jsonb WHERE id = $2",
+		`{"empty":{},"summary":{"secret":"private text"}}`, emptyText); err != nil {
+		t.Fatal(err)
+	}
+	rows, fields, total, err = nested_record.ReadSearchPage(ctx, store, worker, nil, []string{summary}, nil, bounds)
+	if err == nil || !strings.Contains(err.Error(), summary) || strings.Contains(err.Error(), secret) ||
+		rows != nil || fields != nil || total != 0 {
+		t.Fatalf("malformed structured value exposed contents or a partial page: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+}

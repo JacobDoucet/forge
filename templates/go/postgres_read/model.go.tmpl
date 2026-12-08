@@ -4,7 +4,7 @@ package {{.Package}}
 import (
     "context"
     "errors"
-    {{- if or .SearchArrays .PageJSONFields }}
+    {{- if or .SearchArrays .PageJSONFields .PageTextMembers }}
     "fmt"
     {{- end}}
     {{- if .SearchArrays }}
@@ -12,6 +12,9 @@ import (
     {{- end}}
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{- if .PageTextMembers}}
+    {{quote (print .PkgRoot "internal/postgres_document")}}
+    {{- end}}
     {{quote (print .PkgRoot "internal/postgres_predicate")}}
     {{quote (print .PkgRoot "internal/postgres_read")}}
     {{quote (print .PkgRoot "internal/postgres_trace")}}
@@ -210,6 +213,9 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- range .PageJSONFields}}
     var json{{.Accessor}} []byte
     {{- end}}
+    {{- range $index, $field := .PageTextMembers}}
+    var member{{$index}} []byte
+    {{- end}}
     var traces postgres_trace.Decoder
     for _, field := range fields {
         selected[field] = true
@@ -227,6 +233,10 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         {{- range .PageJSONFields}}
         case {{quote .Name}}:
             destinations = append(destinations, &json{{.Accessor}})
+        {{- end}}
+        {{- range $index, $field := .PageTextMembers}}
+        case {{quote $field.Name}}:
+            destinations = append(destinations, &member{{$index}})
         {{- end}}
         default:
             destination := traces.Destination(field)
@@ -257,6 +267,17 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         }
     }
     {{- end}}
+    {{- range $index, $field := .PageTextMembers}}
+    if selected[{{quote $field.Name}}] {
+        member, present, err := postgres_document.DecodeProjectedMember(member{{$index}}, {{$field.Required}}, postgres_value.Text)
+        if err != nil {
+            return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
+        }
+        if present {
+            ensurePageDocument(&row.{{$field.Root}}).{{$field.Accessor}} = member
+        }
+    }
+    {{- end}}
     row, err = normalizeSelected(row, selected)
     if err != nil {
         return FullRow{}, err
@@ -267,3 +288,12 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     }
     return FullRow{Row: row, Audit: audit}, nil
 }
+
+{{- if .PageTextMembers}}
+func ensurePageDocument[T any](document **T) *T {
+    if *document == nil {
+        *document = new(T)
+    }
+    return *document
+}
+{{- end}}

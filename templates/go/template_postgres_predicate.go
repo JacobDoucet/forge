@@ -26,6 +26,11 @@ type postgresPredicateField struct {
 	Ordered, Writable, Required, RequiredText              bool
 }
 
+type postgresPageTextMember struct {
+	Name, Root, Accessor string
+	Required             bool
+}
+
 type postgresPredicatePlan struct {
 	Package, Model, PkgRoot string
 	Imports                 []string
@@ -37,6 +42,7 @@ type postgresPredicatePlan struct {
 	SearchArrays            []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
+	PageTextMembers         []postgresPageTextMember
 	SearchArrayText         bool
 	SearchDocumentNormalize bool
 	SearchDocumentImports   []string
