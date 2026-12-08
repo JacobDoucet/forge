@@ -26,13 +26,16 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const tracePath = "generated/internal/postgres_trace/trace.go"
 	const arrayPath = "generated/internal/postgres_array/array.go"
 	const mapPath = "generated/internal/postgres_json_map/map.go"
+	const documentPath = "generated/internal/postgres_document/document.go"
+	const embeddedPath = "generated/internal/postgres_embedded/"
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == arrayPath || file.Path == mapPath || strings.HasPrefix(file.Path, recordPath) ||
+		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath ||
+			strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
 			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") {
 			generated[file.Path] = file.Data
 		}
@@ -52,6 +55,14 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[mapPath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL JSONB map codec")
+	}
+	if len(generated[documentPath]) == 0 || len(generated[embeddedPath+"profile/scalar.go"]) == 0 {
+		t.Fatal("Go generator did not emit the scalar embedded PostgreSQL document codec")
+	}
+	for _, model := range []string{"actor_trace", "nested_settings"} {
+		if len(generated[embeddedPath+model+"/scalar.go"]) != 0 {
+			t.Errorf("unexpected scalar embedded document codec for %s", model)
+		}
 	}
 	for _, model := range []string{"array_record", "event", "map_record", "note"} {
 		if len(generated[recordPath+model+"/scalar.go"]) == 0 {
@@ -77,7 +88,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -121,10 +132,22 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			{Name: "rank", Type: "int32"},
 			{Name: "state", Type: "State"},
 			{Name: "tags", Type: "List<string>"},
+			{Name: "profile", Type: "Profile"},
+			{Name: "settings", Type: "NestedSettings"},
 		},
 		Collection: []types.Collection{{Name: "notes", Store: "work"}},
 		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
 	}
+	profile := types.Object{Name: "Profile", Fields: []types.Field{
+		{Name: "count", Type: "int64", Required: true},
+		{Name: "active", Type: "bool"},
+		{Name: "emptyText", Type: "string"},
+		{Name: "nullableText", Type: "string"},
+		{Name: "omittedText", Type: "string"},
+		{Name: "observedAt", Type: "timestamp"},
+		{Name: "state", Type: "State"},
+	}}
+	settings := types.Object{Name: "NestedSettings", Fields: []types.Field{{Name: "labels", Type: "List<string>"}}}
 	worker := types.Object{
 		Name:       "Worker",
 		Fields:     []types.Field{{Name: "identity", Type: "string", Required: true}},
@@ -181,7 +204,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		}
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
-	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, worker, arrayRecord, mapRecord, actorRole, types.Object{Name: "PostgresSchema"}) {
+	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, profile, settings, worker, arrayRecord, mapRecord, actorRole, types.Object{Name: "PostgresSchema"}) {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
 		}

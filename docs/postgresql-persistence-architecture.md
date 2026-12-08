@@ -66,6 +66,8 @@ The internal renderer supports top-level lists of bool, string and integer field
 
 Embedded objects and lists of embedded objects use JSONB. The planner validates embedded field types and rejects cycles, references and persisted models in an embedded shape. DDL checks the document root type and requires object elements in an embedded list. The schema preserves SQL NULL for absent values and keeps missing keys distinct from explicit JSON null inside a document. Validation of individual values against the recursive logical shape belongs to the generated codec.
 
+Generated records can bind and scan embedded objects whose members are scalars or string enums. Their typed fields retain omitted keys, explicit JSON null and present values. Required members need a present value. The codec rejects unknown keys to prevent a later rewrite from discarding unrecognised data. Embedded containers and collection values require additional codecs.
+
 Typed `KeyVal<T>` maps use JSONB objects when their declared values are supported scalars, string enums or embedded objects. The root check accepts an empty object and preserves arbitrary string keys, integer precision, and missing versus explicit-null entries inside the map. Nested wrapper combinations and reference values remain gated.
 
 Generated PostgreSQL records bind and scan scalar and string-enum maps as typed Go maps with nullable entries. A nil map is SQL NULL, an empty map is an empty JSON object, and a nil value at a present key is JSON null. The codec validates key and text encodings, parses integers directly into their declared widths, and normalizes timestamps to UTC milliseconds.

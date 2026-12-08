@@ -42,15 +42,15 @@ func renderPostgresCodec(name, source, pkgRoot string) ([]byte, error) {
 }
 
 type postgresRecordField struct {
-	Name, GoName, Type, Codec, EnumPackage string
-	Required, Array, Map                   bool
+	Name, GoName, Type, Codec, EnumPackage, DocumentPackage string
+	Required, Array, Map                                    bool
 }
 
 type postgresRecordPlan struct {
-	Package, ValuesImport, Table, Columns string
-	Imports                               []string
-	Fields                                []postgresRecordField
-	HasArrays, HasScalars, HasMaps        bool
+	Package, ValuesImport, Table, Columns        string
+	Imports                                      []string
+	Fields                                       []postgresRecordField
+	HasArrays, HasScalars, HasMaps, HasDocuments bool
 }
 
 func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
@@ -64,8 +64,9 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 	}
 	var files []templates.OutFile
 	var hasArrays, hasMaps bool
+	embedded := make(map[string]postgresDocumentPlan)
 	for _, table := range tables {
-		record, err := planPostgresRecord(params, table)
+		record, err := planPostgresRecord(params, table, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", table.Model, err)
 		}
@@ -96,10 +97,15 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_json_map/map.go", Data: source})
 	}
+	documents, err := renderPostgresDocuments(params.OutDir, embedded)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, documents...)
 	return files, nil
 }
 
-func planPostgresRecord(params GenParams, table postgres.Table) (postgresRecordPlan, error) {
+func planPostgresRecord(params GenParams, table postgres.Table, embedded map[string]postgresDocumentPlan) (postgresRecordPlan, error) {
 	obj, ok := params.Registry.Get(table.Model)
 	if !ok {
 		return postgresRecordPlan{}, fmt.Errorf("missing model in registry")
@@ -140,7 +146,22 @@ func planPostgresRecord(params GenParams, table postgres.Table) (postgresRecordP
 			field.setEnum(enum)
 		case postgres.JSONObject:
 			if !field.setScalarMap(params.Registry, fieldTypes[name]) {
-				continue
+				shape := fieldTypes[name]
+				document, ok := embedded[shape]
+				if !ok {
+					var err error
+					document, err = planPostgresDocument(params, shape)
+					if err != nil {
+						return postgresRecordPlan{}, fmt.Errorf("column %q: %w", name, err)
+					}
+					if document.Package == "" {
+						continue
+					}
+					embedded[shape] = document
+				}
+				field.DocumentPackage = document.Package
+				field.Type = document.Package + ".Record"
+				imports[params.PkgRoot+"internal/postgres_embedded/"+document.Directory] = true
 			}
 		case postgres.ReferenceID, postgres.JSONObjectList:
 			continue
@@ -161,6 +182,8 @@ func planPostgresRecord(params GenParams, table postgres.Table) (postgresRecordP
 		case field.Map:
 			record.HasMaps = true
 			imports[params.PkgRoot+"internal/postgres_json_map"] = true
+		case field.DocumentPackage != "":
+			record.HasDocuments = true
 		default:
 			record.HasScalars = true
 		}
@@ -179,9 +202,14 @@ func (field *postgresRecordField) setEnum(enum types.Enum) {
 
 func (field *postgresRecordField) setScalarMap(registry types.Registry, fieldType string) bool {
 	value, isMap := (types.Field{Type: fieldType}).ParseKeyVal()
-	if !isMap {
+	if !isMap || !field.setScalarValue(registry, value) {
 		return false
 	}
+	field.Map = true
+	return true
+}
+
+func (field *postgresRecordField) setScalarValue(registry types.Registry, value string) bool {
 	switch types.FieldType(value) {
 	case types.FieldTypeString:
 		field.Type, field.Codec = "string", "Text"
@@ -200,6 +228,5 @@ func (field *postgresRecordField) setScalarMap(registry types.Registry, fieldTyp
 		}
 		field.setEnum(enum)
 	}
-	field.Map = true
 	return true
 }
