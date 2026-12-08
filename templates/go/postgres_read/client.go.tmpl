@@ -257,6 +257,42 @@ func (client *postgresMutationClient) searchAuthorized(ctx context.Context, acto
     return result, projection, err
 }
 
+// PaginateAll runs each page through the caller-authorized Search adapter.
+func (client *postgresMutationClient) PaginateAll(ctx context.Context, actor permissions.Actor, where model.WhereClause, options PaginationOptions) (<-chan Model, <-chan error) {
+    rows := make(chan Model)
+    failures := make(chan error, 1)
+    projection := options.GetProjection()
+    page := QueryOptions{Projection: &projection, Sort: options.Sort, Limit: options.BatchSize}
+    go func() {
+        defer close(rows)
+        defer close(failures)
+        for {
+            result, _, err := client.Search(ctx, actor, where, page)
+            if err != nil {
+                failures <- err
+                return
+            }
+            if result.Skip != page.Skip {
+                failures <- errors.Join(coded_error.NewInvalidRequestError("PostgreSQL pagination requires an unchanged page offset"), mutation.ErrUnsupported)
+                return
+            }
+            for _, row := range result.Data {
+                select {
+                case rows <- row:
+                case <-ctx.Done():
+                    return
+                }
+            }
+            count := len(result.Data)
+            if count == 0 || count >= result.Total-page.Skip {
+                return
+            }
+            page.Skip += count
+        }
+    }()
+    return rows, failures
+}
+
 func postgresSearchError(err error) error {
     switch {
     case errors.Is(err, mutation.ErrUnsupported):

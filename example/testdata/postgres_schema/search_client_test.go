@@ -162,3 +162,150 @@ func TestPostgresSearchClientHooks(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresPaginateAll(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	probe := &scalarReadProbe{}
+	store := createFixtureStore(t, ctx, probe)
+	actor := &fixtureActor{role: enum_role.TenantUser, tenant: "alpha"}
+	const first = "000000000000000000000001"
+	const second = "000000000000000000000002"
+	const third = "000000000000000000000003"
+	const foreign = "000000000000000000000004"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,label,"tenantId","writeOnly","counter32",created)
+        VALUES ($1,'first','alpha','private',2,NULL),($2,'second','alpha','private',1,NULL),
+               ($3,'third','alpha','private',2,NULL),($4,'foreign','beta','private',3,NULL)`, first, second, third, foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	veto := errors.New("pagination hook veto")
+	all := []string{first, third, second}
+	for _, tc := range []struct {
+		name          string
+		batchSize     int
+		where         create_record.WhereClause
+		rewriteLimit  bool
+		rewriteOffset bool
+		beforeVeto    bool
+		afterVeto     bool
+		want          []string
+		wantBefore    int
+		wantAfter     int
+		code          coded_error.Code
+	}{
+		{name: "stable order and scoped one-row pages", batchSize: 1, want: all, wantBefore: 3, wantAfter: 3},
+		{name: "partial final page", batchSize: 2, want: all, wantBefore: 2, wantAfter: 2},
+		{name: "hook reduces page size", batchSize: 2, rewriteLimit: true, want: all, wantBefore: 3, wantAfter: 3},
+		{name: "default batch", want: all, wantBefore: 1, wantAfter: 1},
+		{name: "empty under actor scope", batchSize: 1, where: create_record.WhereClause{IdEq: searchValue(foreign)}, wantBefore: 1, wantAfter: 1},
+		{name: "denied field", batchSize: 1, where: create_record.WhereClause{WriteOnlyEq: searchValue("private")}, code: coded_error.CodeUnauthorized},
+		{name: "batch above limit", batchSize: 1001, code: coded_error.CodeInvalidRequest},
+		{name: "rewritten offset", batchSize: 1, rewriteOffset: true, wantBefore: 1, wantAfter: 1, code: coded_error.CodeInvalidRequest},
+		{name: "before hook vetoes later page", batchSize: 1, beforeVeto: true, want: all[:1], wantBefore: 2, wantAfter: 1},
+		{name: "after hook vetoes first page", batchSize: 1, afterVeto: true, wantBefore: 1, wantAfter: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			beforeCount, afterCount := 0, 0
+			client, err := newPostgresMutationClient(store, MutationHooks{}, Hooks{
+				OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where create_record.WhereClause, options QueryOptions) (create_record.WhereClause, QueryOptions, error) {
+					beforeCount++
+					if tc.beforeVeto && options.Skip == 1 {
+						return where, options, veto
+					}
+					if tc.rewriteLimit {
+						options.Limit = 1
+					}
+					if tc.rewriteOffset {
+						options.Skip++
+					}
+					return where, options, nil
+				},
+				OnSearch: func(_ context.Context, _ permissions.Actor, _ QueryResult, _ Projection, _ error) error {
+					afterCount++
+					if tc.afterVeto {
+						return veto
+					}
+					return nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection := NewProjection(false)
+			selection.Id, selection.WriteOnly = true, true
+			queriesBefore := len(probe.Queries())
+			rows, failures := client.PaginateAll(ctx, actor, tc.where, PaginationOptions{
+				Projection: &selection,
+				Sort:       create_record.SortParams{Counter32: -1},
+				BatchSize:  tc.batchSize,
+			})
+			var ids []string
+			for row := range rows {
+				ids = append(ids, row.Id)
+				if row.Counter32 != 0 || row.Label != "" || row.WriteOnly != "" {
+					t.Errorf("pagination disclosed a sort or protected field: %+v", row)
+				}
+			}
+			var failuresSeen []error
+			for failure := range failures {
+				failuresSeen = append(failuresSeen, failure)
+			}
+			wantFailures := 0
+			if tc.code != "" || tc.beforeVeto || tc.afterVeto {
+				wantFailures = 1
+			}
+			if !slices.Equal(ids, tc.want) || beforeCount != tc.wantBefore || afterCount != tc.wantAfter ||
+				len(probe.Queries())-queriesBefore != tc.wantAfter || len(failuresSeen) != wantFailures {
+				t.Fatalf("pagination got IDs %v, hooks %d/%d, %d reads and errors %v", ids, beforeCount, afterCount, len(probe.Queries())-queriesBefore, failuresSeen)
+			}
+			if tc.code != "" && coded_error.ResolveErrorCode(failuresSeen[0]) != tc.code {
+				t.Fatalf("unexpected pagination code: %v", failuresSeen[0])
+			}
+			if (tc.beforeVeto || tc.afterVeto) && !errors.Is(failuresSeen[0], veto) {
+				t.Fatalf("pagination lost hook veto: %v", failuresSeen[0])
+			}
+			if tc.rewriteOffset && !errors.Is(failuresSeen[0], mutation.ErrUnsupported) {
+				t.Fatalf("pagination accepted an offset rewrite: %v", failuresSeen[0])
+			}
+		})
+	}
+
+	t.Run("cancel while receiver is blocked", func(t *testing.T) {
+		pagePrepared := make(chan struct{}, 1)
+		client, err := newPostgresMutationClient(store, MutationHooks{}, Hooks{
+			OnSearch: func(_ context.Context, _ permissions.Actor, _ QueryResult, _ Projection, err error) error {
+				pagePrepared <- struct{}{}
+				return err
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		streamCtx, stopStream := context.WithCancel(ctx)
+		defer stopStream()
+		selection := NewProjection(false)
+		selection.Id = true
+		rows, failures := client.PaginateAll(streamCtx, actor, create_record.WhereClause{}, PaginationOptions{
+			Projection: &selection, BatchSize: 1,
+		})
+		select {
+		case <-pagePrepared:
+			stopStream()
+		case <-ctx.Done():
+			t.Fatal("pagination never reached a result page")
+		}
+		select {
+		case failure, open := <-failures:
+			if open {
+				t.Fatalf("canceled blocked stream returned %v", failure)
+			}
+		case <-ctx.Done():
+			t.Fatal("canceled pagination left its error channel open")
+		}
+		if row, open := <-rows; open {
+			t.Fatalf("canceled blocked stream returned %+v", row)
+		}
+	})
+}
