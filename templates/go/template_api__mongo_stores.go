@@ -16,11 +16,11 @@ var apiMongoStoresTemplate string
 func newNamedMongoApiGenerator(stores []string) func(types.Registry) (templates.GoGeneratorFunc, error) {
 	return func(registry types.Registry) (templates.GoGeneratorFunc, error) {
 		var objects []types.Object
-		imports := []string{packageFmt, packageMongo}
+		imports := []string{packageContext, packageFmt, packageMongo}
 		for _, obj := range registry.ListObjects() {
 			if obj.HasCollectionType(types.CollectionTypeMongo) {
 				objects = append(objects, obj)
-				imports = append(imports, registry.GetGoPkgRoot()+templates.GetApiPackageName(obj))
+				imports = append(imports, registry.GetGoPkgRoot()+templates.GetApiPackageName(obj), registry.GetGoPkgRoot()+templates.GetMongoPackageName(obj))
 			}
 		}
 		funcs := templates.NewTemplateFuncs(registry, template.FuncMap{

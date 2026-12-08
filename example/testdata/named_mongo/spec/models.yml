@@ -15,6 +15,11 @@ objects:
     collection:
       - type: mongo
         name: items
+    indexes:
+      - name: live_label
+        fields:
+          - name: label
+            order: 1
     permissions:
       read:
         - rbac: User
@@ -28,6 +33,11 @@ objects:
     collection:
       - name: items
         store: archive
+    indexes:
+      - name: archive_label
+        fields:
+          - name: label
+            order: -1
     permissions:
       read:
         - rbac: User

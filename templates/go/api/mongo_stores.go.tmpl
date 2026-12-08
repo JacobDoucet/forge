@@ -15,8 +15,7 @@ func BindMongoStore(db *mongo.Database) StoreBinding {
 
 type StoreBindings map[string]StoreBinding
 
-// NewStoreBackedClient validates all declared bindings before wiring model clients.
-func NewStoreBackedClient(bindings StoreBindings) (*CustomClient, error) {
+func resolveMongoStoreBindings(bindings StoreBindings) (map[string]*mongo.Database, error) {
     databases := make(map[string]*mongo.Database)
     type databaseKey struct {
         client *mongo.Client
@@ -42,9 +41,33 @@ func NewStoreBackedClient(bindings StoreBindings) (*CustomClient, error) {
     if len(bindings) != len(databases) {
         return nil, fmt.Errorf("unexpected named store binding")
     }
+    return databases, nil
+}
+
+// NewStoreBackedClient validates all declared bindings before wiring model clients.
+func NewStoreBackedClient(bindings StoreBindings) (*CustomClient, error) {
+    databases, err := resolveMongoStoreBindings(bindings)
+    if err != nil {
+        return nil, err
+    }
     client := NewUnimplementedClient()
     {{- range ListMongoObjects }}
     client.Use{{ UCC .Name }}Client({{ GetApiPackageName . }}.NewMongoBackedClient(databases[{{ printf "%q" (GetCollectionStore .) }}]))
     {{- end }}
     return &client, nil
+}
+
+
+// CreateStoreIndexes validates all bindings before creating each model's indexes.
+func CreateStoreIndexes(ctx context.Context, bindings StoreBindings) error {
+    databases, err := resolveMongoStoreBindings(bindings)
+    if err != nil {
+        return err
+    }
+    {{- range ListMongoObjects }}
+    if err := {{ GetMongoPackageName . }}.CreateIndexes(ctx, databases[{{ printf "%q" (GetCollectionStore .) }}]); err != nil {
+        return fmt.Errorf("create indexes for %s in store %q: %w", {{ printf "%q" .Name }}, {{ printf "%q" (GetCollectionStore .) }}, err)
+    }
+    {{- end }}
+    return nil
 }
