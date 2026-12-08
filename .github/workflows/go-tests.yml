@@ -138,11 +138,18 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+      - name: Ensure host PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
       - name: PostgreSQL infrastructure smoke test
         run: bash scripts/test-postgres.sh
       - name: Remove disposable test database
         if: always()
-        run: docker compose -p forge-persistence -f test/persistence/compose.yml down -v
+        run: bash scripts/persistence-compose.sh down -v
 
   report:
     needs: [resolve, generator, example, postgres]

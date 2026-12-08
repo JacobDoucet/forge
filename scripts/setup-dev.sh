@@ -29,4 +29,7 @@ fi
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
   echo "Docker Compose unavailable; use CI for real database tests."
 fi
+if ! command -v psql >/dev/null; then
+  echo "PostgreSQL client (psql) unavailable; install it or use CI for host connectivity tests."
+fi
 echo "Go dependencies downloaded. Run applicable tests before publishing."

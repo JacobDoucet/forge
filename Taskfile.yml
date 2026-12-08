@@ -116,19 +116,18 @@ tasks:
   persistence:up:
     desc: Start local MongoDB and PostgreSQL test services
     cmds:
-      - docker compose -p forge-persistence -f test/persistence/compose.yml up -d --wait
+      - bash scripts/persistence-compose.sh up -d --wait --wait-timeout 120
 
   persistence:down:
     desc: Remove disposable persistence test services and their test volumes
     cmds:
-      - docker compose -p forge-persistence -f test/persistence/compose.yml down -v
+      - bash scripts/persistence-compose.sh down -v
 
   test:mongo:
     desc: Regenerate example models and run backend tests against local MongoDB
     cmds:
-      - docker compose -p forge-persistence -f test/persistence/compose.yml up -d --wait mongo
       - task: example:build
-      - cd example/apps/backend && FORGE_TEST_MONGO_URI=mongodb://127.0.0.1:27018 go test -count=1 -timeout=10m ./...
+      - bash scripts/test-mongo.sh
 
   test:postgres:
     desc: Run the PostgreSQL infrastructure smoke test (not adapter conformance)

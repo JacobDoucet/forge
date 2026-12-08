@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-compose=(docker compose -p forge-persistence -f "$root/test/persistence/compose.yml")
+command -v psql >/dev/null || { echo "Install the PostgreSQL client (psql) to test the host endpoint" >&2; exit 1; }
+compose=(bash "$root/scripts/persistence-compose.sh")
 "${compose[@]}" up -d --wait --wait-timeout 120 postgres
-# Run only inside the disposable service; never accept an external DSN.
-"${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U forge_test -d forge_test < "$root/test/persistence/postgres-smoke.sql"
+endpoint="$("${compose[@]}" port postgres 5432)"
+if [[ ! "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]; then
+  echo "Expected a loopback-only PostgreSQL fixture endpoint" >&2
+  exit 1
+fi
+port="${BASH_REMATCH[1]}"
+# Test from the host, not within the server container. Resolve the published
+# fixture port from Compose; never accept an external DSN or libpq service.
+unset PGSERVICE PGSERVICEFILE PGOPTIONS
+export PGPASSFILE=/dev/null
+conn="host=127.0.0.1 hostaddr=127.0.0.1 port=$port user=forge_test dbname=forge_test connect_timeout=5 sslmode=disable"
+PGPASSWORD=forge_test psql -X -w -v ON_ERROR_STOP=1 --dbname="$conn" < "$root/test/persistence/postgres-smoke.sql"
+# Verify that the host endpoint really enforces password authentication.
+if PGPASSWORD=forge_test_wrong_password psql -X -w -v ON_ERROR_STOP=1 --dbname="$conn" -c 'SELECT 1' >/dev/null 2>&1; then
+  echo "PostgreSQL fixture accepted an incorrect password" >&2
+  exit 1
+fi
+# A second valid connection rules out a transient server/network failure
+# being mistaken for password rejection.
+PGPASSWORD=forge_test psql -X -w -v ON_ERROR_STOP=1 --dbname="$conn" -c 'SELECT 1' >/dev/null
+echo "Host connectivity and password authentication verified."
