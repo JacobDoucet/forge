@@ -6,6 +6,7 @@ import (
     "errors"
     "fmt"
     "strings"
+    "time"
     "unicode/utf8"
 
     "github.com/jackc/pgx/v5"
@@ -26,8 +27,10 @@ var (
 )
 
 var ErrUnsupportedInsert = errors.New("PostgreSQL insert requires a complete model record")
-var ErrInsertCount = errors.New("PostgreSQL insert must affect exactly one row")
+var ErrInsertCount = errors.New("PostgreSQL insert affected an unexpected number of rows")
 var ErrInvalidInsertRecord = errors.New("invalid PostgreSQL insert record")
+var ErrInsertBatchLimit = errors.New("PostgreSQL insert batch exceeds the protocol parameter limit")
+var ErrInsertCommitUnknown = errors.New("PostgreSQL insert batch commit was not acknowledged")
 
 type Binding struct {
     Pool   *pgxpool.Pool
@@ -122,6 +125,34 @@ func (store Store) Executor() Executor { return store.binding.Pool }
 // Table qualifies a table name from generated metadata against the bound schema.
 func (store Store) Table(table string) string {
     return pgx.Identifier{store.binding.Schema, table}.Sanitize()
+}
+
+// ExecuteInsertBatch owns the transaction for one generated insert statement.
+// It rolls back an uncommitted batch whose affected-row count is unexpected.
+func (store Store) ExecuteInsertBatch(ctx context.Context, statement string, parameters []any, want int64) error {
+    tx, err := store.binding.Pool.Begin(ctx)
+    if err != nil {
+        return fmt.Errorf("begin PostgreSQL insert batch: %w", err)
+    }
+    defer func() {
+        cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        defer cancel()
+        _ = tx.Rollback(cleanup)
+    }()
+    tag, err := tx.Exec(ctx, statement, parameters...)
+    if err != nil {
+        return fmt.Errorf("execute PostgreSQL insert batch: %w", err)
+    }
+    if affected := tag.RowsAffected(); affected != want {
+        return fmt.Errorf("%w: expected %d rows, got %d", ErrInsertCount, want, affected)
+    }
+    if err := tx.Commit(ctx); err != nil {
+        if errors.Is(err, pgx.ErrTxCommitRollback) {
+            return fmt.Errorf("commit PostgreSQL insert batch: %w", err)
+        }
+        return fmt.Errorf("%w: %w", ErrInsertCommitUnknown, err)
+    }
+    return nil
 }
 
 // Resolve validates live connections without creating database objects. The
