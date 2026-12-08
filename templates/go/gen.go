@@ -37,7 +37,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 	}
 
 	var outFiles []templates.OutFile
-	schema, err := renderPostgresBootstrap(params.Registry)
+	schema, bindings, err := renderPostgresBootstrap(params.Registry, params.PkgRoot)
 	if err != nil {
 		return nil, fmt.Errorf("generate PostgreSQL schema bootstrap: %w", err)
 	}
@@ -48,6 +48,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		}
 		outFiles = append(outFiles,
 			templates.OutFile{Path: params.OutDir + "persistence/postgres_schema/schema.go", Data: schema},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_binding/binding.go", Data: bindings},
 			templates.OutFile{Path: params.OutDir + "persistence/postgres_value/value.go", Data: values},
 		)
 		records, err := renderPostgresRecords(params)
@@ -55,7 +56,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("generate PostgreSQL records: %w", err)
 		}
 		outFiles = append(outFiles, records...)
-		actorTrace, err := renderPostgresCodec("postgres_trace", postgresTraceTemplate, params.PkgRoot)
+		actorTrace, err := renderPostgresTemplate("postgres_trace", postgresTraceTemplate, params.PkgRoot)
 		if err != nil {
 			return nil, fmt.Errorf("generate PostgreSQL actor trace codec: %w", err)
 		}

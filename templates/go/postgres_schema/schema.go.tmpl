@@ -8,6 +8,8 @@ import (
 
     "github.com/jackc/pgx/v5"
     "github.com/jackc/pgx/v5/pgxpool"
+
+    {{ quote .BindingImport }}
 )
 
 // StoreBinding uses an application-owned pool whose search path selects Schema.
@@ -22,7 +24,7 @@ var plans = []struct {
     name string
     statements []string
 }{
-    {{- range . }}
+    {{- range .Stores }}
     {name: {{ printf "%q" .Store }}, statements: []string{
         {{- range .Statements }}
         {{ printf "%q" . }},
@@ -34,21 +36,13 @@ var plans = []struct {
 // CreateStoreSchemas creates tables and indexes in the bound stores. It checks
 // all bindings before executing DDL and commits each store independently.
 func CreateStoreSchemas(ctx context.Context, bindings StoreBindings) error {
-    validated := make([]StoreBinding, len(plans))
-    pools := make(map[*pgxpool.Pool]string, len(plans))
-    for i, plan := range plans {
-        binding, ok := bindings[plan.name]
-        if !ok || binding.Pool == nil || binding.Schema == "" {
-            return fmt.Errorf("store %q requires a PostgreSQL pool and expected schema", plan.name)
-        }
-        if previous, exists := pools[binding.Pool]; exists {
-            return fmt.Errorf("stores %q and %q share a PostgreSQL pool", previous, plan.name)
-        }
-        pools[binding.Pool] = plan.name
-        validated[i] = binding
+    internal := make(map[string]postgres_binding.Binding, len(bindings))
+    for name, binding := range bindings {
+        internal[name] = postgres_binding.Binding(binding)
     }
-    if len(bindings) != len(plans) {
-        return fmt.Errorf("unexpected PostgreSQL schema store binding")
+    validated, err := postgres_binding.Validate(internal)
+    if err != nil {
+        return err
     }
 
     transactions := make([]pgx.Tx, 0, len(plans))
@@ -60,35 +54,16 @@ func CreateStoreSchemas(ctx context.Context, bindings StoreBindings) error {
         }
     }()
 
-    type databaseSchema struct { host, database, schema string; port int }
-    targets := make(map[databaseSchema]string, len(plans))
-    for i, binding := range validated {
-        store := plans[i].name
+    targets := make(postgres_binding.Targets, len(plans))
+    for _, binding := range validated {
         tx, err := binding.Pool.Begin(ctx)
         if err != nil {
-            return fmt.Errorf("begin schema transaction for store %q: %w", store, err)
+            return fmt.Errorf("begin schema transaction for store %q: %w", binding.Name, err)
         }
         transactions = append(transactions, tx)
-        var target databaseSchema
-        var cleanSearchPath bool
-        err = tx.QueryRow(ctx, `SELECT COALESCE(pg_catalog.host(pg_catalog.inet_server_addr()), ''),
-            COALESCE(pg_catalog.inet_server_port(), 0), pg_catalog.current_database(),
-            COALESCE(pg_catalog.current_schema(), ''), pg_catalog.pg_my_temp_schema() = 0`).
-            Scan(&target.host, &target.port, &target.database, &target.schema, &cleanSearchPath)
-        if err != nil {
-            return fmt.Errorf("inspect PostgreSQL schema for store %q: %w", store, err)
+        if err := targets.Check(ctx, binding, tx, true); err != nil {
+            return err
         }
-        if !cleanSearchPath || target.schema != binding.Schema {
-            return fmt.Errorf("store %q requires current schema %q without temporary schema shadowing, got %q", store, binding.Schema, target.schema)
-        }
-        if target.host == "" {
-            config := tx.Conn().Config()
-            target.host, target.port = config.Host, int(config.Port)
-        }
-        if previous, exists := targets[target]; exists {
-            return fmt.Errorf("stores %q and %q resolve to the same PostgreSQL schema", previous, store)
-        }
-        targets[target] = store
     }
 
     for i, plan := range plans {
