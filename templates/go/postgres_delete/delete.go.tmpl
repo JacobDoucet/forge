@@ -5,6 +5,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "reflect"
 
     {{quote (print . "internal/postgres_auth")}}
     {{quote (print . "internal/postgres_binding")}}
@@ -17,64 +18,123 @@ import (
 var ErrDeleteCount = errors.New("PostgreSQL delete affected an unexpected number of rows")
 var ErrDeleteState = errors.New("PostgreSQL record is still present after deletion")
 
-// Delete checks the current read and write scopes under a row lock. A
-// missing or out-of-scope ID produces the same acknowledged non-match.
-func Delete(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, policy mutation.AccessPolicy, actor permissions.Actor, id string) (mutation.Result, error) {
-    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
+// Authority contains the record scopes resolved from one actor snapshot.
+type Authority struct {
+    store postgres_binding.Store
+    target, column, byID, where string
+    values []any
+    identity mutation.Identity
+}
+
+type Plan struct {
+    authority Authority
+    id string
+    args []any
+}
+
+func Authorize(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, policy mutation.AccessPolicy, actor permissions.Actor) (Authority, error) {
     if ctx == nil || store.Name() != storeName {
-        return rejected, fmt.Errorf("%w: PostgreSQL delete requires a context and store %q", mutation.ErrInvalid, storeName)
+        return Authority{}, fmt.Errorf("%w: PostgreSQL delete requires a context and store %q", mutation.ErrInvalid, storeName)
     }
     if err := ctx.Err(); err != nil {
-        return rejected, err
-    }
-    id, err := postgres_value.NormalizeID(id)
-    if err != nil {
-        return rejected, fmt.Errorf("%w: %w", mutation.ErrInvalid, err)
+        return Authority{}, err
     }
     identity, err := postgres_auth.ActorIdentity(actor)
     if err != nil {
-        return rejected, err
+        return Authority{}, err
     }
     // The legacy Delete contract requires an explicit write grant, even on
     // a non-ABAC model without configured rules.
     if access, ok := policy.Fields["id"]; len(policy.Write) == 0 || !ok || !identity.Allows(access.Read) {
-        return rejected, mutation.ErrUnauthorized
+        return Authority{}, mutation.ErrUnauthorized
     }
     schema := postgres_predicate.Schema(columns)
     encode := postgres_auth.ScopeEncoder(columns)
     read, err := mutation.ResolveScope(schema, policy, identity, policy.Read, encode)
     if err != nil {
-        return rejected, err
+        return Authority{}, err
     }
     write, err := mutation.ResolveScope(schema, policy, identity, policy.Write, encode)
     if err != nil {
-        return rejected, err
+        return Authority{}, err
     }
     scope := mutation.And(postgres_auth.Predicate(policy.Model, read), postgres_auth.Predicate(policy.Model, write))
     filter, values, err := postgres_predicate.Compile(columns, scope, 1)
     if err != nil {
-        return rejected, err
+        return Authority{}, err
     }
 
-    target := store.Table(tableName)
     key := columns["id"]
     byID := " WHERE " + key.SQL + " OPERATOR(pg_catalog.=) $1::" + key.Type
-    where := byID + " AND " + filter
-    args := append([]any{id}, values...)
+    return Authority{
+        store: store, target: store.Table(tableName), column: key.SQL,
+        byID: byID, where: byID + " AND " + filter, values: values, identity: identity,
+    }, nil
+}
+
+func (authority Authority) SameActor(actor permissions.Actor) bool {
+    current, err := postgres_auth.ActorIdentity(actor)
+    return err == nil && reflect.DeepEqual(authority.identity, current)
+}
+
+func (authority Authority) BindID(id string) (Plan, error) {
+    if authority.target == "" {
+        return Plan{}, mutation.ErrInvalid
+    }
+    canonical, err := postgres_value.NormalizeID(id)
+    if err != nil {
+        return Plan{}, fmt.Errorf("%w: %w", mutation.ErrInvalid, err)
+    }
+    return Plan{authority: authority, id: canonical, args: append([]any{canonical}, authority.values...)}, nil
+}
+
+func (plan Plan) ID() string { return plan.id }
+
+// Observe decides whether a pre-delete veto hook may run. Execute always
+// rechecks the scopes on the locked row.
+func (plan Plan) Observe(ctx context.Context) (bool, error) {
+    if ctx == nil || plan.id == "" {
+        return false, mutation.ErrInvalid
+    }
+    authority := plan.authority
+    query := "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)" +
+        " SELECT in_recovery, CASE WHEN in_recovery THEN FALSE ELSE EXISTS (SELECT FROM " +
+        authority.target + authority.where + ") END FROM observation"
+    var replica, matched bool
+    if err := authority.store.Executor().QueryRow(ctx, query, plan.args...).Scan(&replica, &matched); err != nil {
+        return false, fmt.Errorf("observe PostgreSQL row before delete hook: %w", err)
+    }
+    if replica {
+        return false, fmt.Errorf("%w: PostgreSQL delete requires the primary", mutation.ErrUnsupported)
+    }
+    return matched, nil
+}
+
+// Execute checks the current read and write scopes under a row lock. A
+// missing or out-of-scope ID produces the same acknowledged non-match.
+func (plan Plan) Execute(ctx context.Context) (mutation.Result, error) {
+    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
+    if ctx == nil || plan.id == "" {
+        return rejected, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return rejected, err
+    }
+    authority := plan.authority
     var deleted int64
-    err = store.Write(ctx, func(tx postgres_binding.Executor) (bool, error) {
+    err := authority.store.Write(ctx, func(tx postgres_binding.Executor) (bool, error) {
         var locked string
-        err := tx.QueryRow(ctx, "SELECT "+key.SQL+" FROM "+target+where+" FOR UPDATE", args...).Scan(&locked)
+        err := tx.QueryRow(ctx, "SELECT "+authority.column+" FROM "+authority.target+authority.where+" FOR UPDATE", plan.args...).Scan(&locked)
         if postgres_binding.IsNoRows(err) {
             return false, nil
         }
         if err != nil {
             return false, fmt.Errorf("lock PostgreSQL row for deletion: %w", err)
         }
-        if locked != id {
+        if locked != plan.id {
             return false, fmt.Errorf("%w: locked row identity differs from requested ID", ErrDeleteCount)
         }
-        tag, err := tx.Exec(ctx, "DELETE FROM "+target+where, args...)
+        tag, err := tx.Exec(ctx, "DELETE FROM "+authority.target+authority.where, plan.args...)
         if err != nil {
             return false, fmt.Errorf("execute PostgreSQL delete: %w", err)
         }
@@ -86,7 +146,7 @@ func Delete(ctx context.Context, store postgres_binding.Store, storeName, tableN
             return false, fmt.Errorf("check PostgreSQL delete constraints: %w", err)
         }
         var remains bool
-        if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+target+byID+")", id).Scan(&remains); err != nil {
+        if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+authority.target+authority.byID+")", plan.id).Scan(&remains); err != nil {
             return false, fmt.Errorf("verify deleted PostgreSQL record: %w", err)
         }
         if remains {

@@ -10,7 +10,20 @@ import (
     {{quote (print .PkgRoot "permissions")}}
 )
 
+func AuthorizeDelete(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (postgres_delete.Authority, error) {
+    return postgres_delete.Authorize(ctx, store, StoreName, TableName, predicateColumns, postgresAccessPolicy, actor)
+}
+
 // DeleteByID deletes a single record through the model's current actor scope.
 func DeleteByID(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, id string) (mutation.Result, error) {
-    return postgres_delete.Delete(ctx, store, StoreName, TableName, predicateColumns, postgresAccessPolicy, actor, id)
+    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
+    authority, err := AuthorizeDelete(ctx, store, actor)
+    if err != nil {
+        return rejected, err
+    }
+    plan, err := authority.BindID(id)
+    if err != nil {
+        return rejected, err
+    }
+    return plan.Execute(ctx)
 }

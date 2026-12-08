@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_binding"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/create_record"
 	"example.com/forge-bootstrap-fixture/generated/mutation"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -137,6 +139,21 @@ func TestAuthoritativeScalarReadRejectsReplica(t *testing.T) {
 	got, selected, err := record.ReadScalarByID(ctx, replicaStores["work"], actor, id, []string{"label"})
 	if got != (record.Row{}) || selected != nil || !errors.Is(err, postgres_read.ErrReadReplica) {
 		t.Fatalf("authoritative lookup against a replicated record returned %+v, %v and %v", got, selected, err)
+	}
+
+	vetoCalls := 0
+	client, err := newPostgresMutationClient(replicaStores["work"], MutationHooks{}, Hooks{
+		OnDelete: func(context.Context, permissions.Actor, string, error) error {
+			vetoCalls++
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = client.Delete(ctx, actor, id)
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnexpected || vetoCalls != 0 {
+		t.Fatalf("replica preflight let a legacy veto run: err=%v calls=%d", err, vetoCalls)
 	}
 }
 
