@@ -48,6 +48,7 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		}
 	}
 
+	var nilList []string
 	for _, tc := range []struct {
 		name  string
 		where array_record.WhereClause
@@ -69,6 +70,20 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		{"boolean false element", array_record.WhereClause{BitsEq: arrayFilterValue(false)}, []string{"000000000000000000000002", "000000000000000000000003", "000000000000000000000005"}},
 		{"int64 maximum element", array_record.WhereClause{CountersEq: arrayFilterValue(maxCounter)}, []string{"000000000000000000000005"}},
 		{"int64 zero element", array_record.WhereClause{CountersEq: arrayFilterValue(int64(0))}, []string{"000000000000000000000004"}},
+
+		{"array overlap", array_record.WhereClause{TextsIn: arrayFilterValue([]string{"same", literal})}, []string{"000000000000000000000005", "000000000000000000000006"}},
+		{"negative array overlap", array_record.WhereClause{TextsNin: arrayFilterValue([]string{"same", literal})}, []string{"000000000000000000000001", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004"}},
+		{"duplicate membership operands", array_record.WhereClause{TextsIn: arrayFilterValue([]string{"same", "same"})}, []string{"000000000000000000000005"}},
+		{"empty string membership", array_record.WhereClause{TextsIn: arrayFilterValue([]string{""})}, []string{"000000000000000000000004"}},
+		{"membership remains case-sensitive", array_record.WhereClause{TextsIn: arrayFilterValue([]string{strings.ToLower(literal)})}, nil},
+		{"empty membership", array_record.WhereClause{TextsIn: arrayFilterValue([]string{})}, nil},
+		{"nil membership", array_record.WhereClause{TextsIn: &nilList}, nil},
+		{"empty negative membership", array_record.WhereClause{TextsNin: arrayFilterValue([]string{})}, []string{"000000000000000000000001", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004", "000000000000000000000005", "000000000000000000000006"}},
+		{"nil negative membership", array_record.WhereClause{TextsNin: &nilList}, []string{"000000000000000000000001", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004", "000000000000000000000005", "000000000000000000000006"}},
+		{"negative membership with emptiness", array_record.WhereClause{TextsEmpty: arrayFilterValue(true), TextsNin: arrayFilterValue([]string{"same"})}, []string{"000000000000000000000001", "000000000000000000000002", "000000000000000000000003"}},
+		{"contradictory membership", array_record.WhereClause{TextsIn: arrayFilterValue([]string{"same"}), TextsNin: arrayFilterValue([]string{"same"})}, nil},
+		{"boolean membership", array_record.WhereClause{BitsIn: arrayFilterValue([]bool{false})}, []string{"000000000000000000000002", "000000000000000000000003", "000000000000000000000005"}},
+		{"int64 membership", array_record.WhereClause{CountersIn: arrayFilterValue([]int64{0, maxCounter})}, []string{"000000000000000000000004", "000000000000000000000005"}},
 		{"ID outside list filter", array_record.WhereClause{IdEq: arrayFilterValue("000000000000000000000004"), TextsEmpty: arrayFilterValue(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,11 +119,15 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		want  error
 	}{
 
+		{array_record.WhereClause{RanksIn: arrayFilterValue([]int32{})}, core.ErrUnauthorized},
+		{array_record.WhereClause{RanksNin: arrayFilterValue([]int32{})}, core.ErrUnauthorized},
+		{array_record.WhereClause{TextsIn: arrayFilterValue(make([]string, core.MaxPredicateOperands+1))}, core.ErrInvalid},
+		{array_record.WhereClause{TextsNin: arrayFilterValue(make([]string, core.MaxPredicateOperands+1))}, core.ErrInvalid},
 		{array_record.WhereClause{RanksEq: arrayFilterValue(int32(0))}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksNe: arrayFilterValue(int32(0))}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksEmpty: arrayFilterValue(true)}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksEmpty: arrayFilterValue(false)}, core.ErrUnauthorized},
-		{array_record.WhereClause{TextsEmpty: arrayFilterValue(true), TextsIn: arrayFilterValue([]string{"same"})}, core.ErrUnsupported},
+		{array_record.WhereClause{TextsEmpty: arrayFilterValue(true), TextsGt: arrayFilterValue("same")}, core.ErrUnsupported},
 		{array_record.WhereClause{TextsExists: arrayFilterValue(true)}, core.ErrUnsupported},
 	} {
 		sql, args, err := preparePostgresSearchFilter(ctx, store, actor, tc.where, 0)
@@ -128,11 +147,20 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 	}
 
 	texts := core.NewArrayField[string](core.FieldSpec{Model: "ArrayRecord", Name: "texts"})
-	for _, guard := range []core.Predicate{texts.LengthEq(0), texts.Contains("")} {
+	for _, guard := range []core.Predicate{texts.LengthEq(0), texts.Contains(""), core.NewField[string](core.FieldSpec{Model: "ArrayRecord", Name: "texts"}).In("")} {
 		sql, args, err := record.CompilePredicate(guard, 0)
 		if sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("array search widened mutation predicate support: %q, %v, %v", sql, args, err)
 		}
+	}
+	spec := core.FieldSpec{Model: "ArrayRecord", Name: "texts", Path: "texts", Array: true, Encode: core.EncodeScalar[string]}
+	membership := core.NewField[string](spec).In("same")
+	schema := core.Schema{"texts": spec}
+	if err := schema.ValidateSearchPredicate(membership); err != nil {
+		t.Fatalf("array membership must validate for search: %v", err)
+	}
+	if err := schema.ValidatePredicate(membership); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("array membership must remain gated for mutation: %v", err)
 	}
 	for _, tc := range []struct {
 		selection []string
