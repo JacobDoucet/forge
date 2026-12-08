@@ -183,11 +183,16 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 					StorageType: field.StorageType, Normalize: field.Normalize, Parents: field.Parents, Depth: len(field.Parents),
 					SQL: field.SQL, Path: field.Path, Kind: postgresPageMemberKind(field.Type),
 				}
+				switch {
+				case field.ProjectionOnly:
+					member.Kind, member.Map = "object", true
+					member.StorageType, member.ElementType = "map[string]*"+field.StorageType, field.StorageType
+					predicatePlan.HasPageMaps = true
+				case field.JSONList:
+					member.StorageType, member.ElementType = "[]"+field.StorageType, field.StorageType
+				}
 				if member.Kind == "" {
 					return nil, fmt.Errorf("model %q has no PostgreSQL projection kind for %q", table.Model, field.Name)
-				}
-				if field.JSONList {
-					member.StorageType, member.ElementType = "[]"+field.StorageType, field.StorageType
 				}
 				predicatePlan.PageMembers = append(predicatePlan.PageMembers, member)
 			}

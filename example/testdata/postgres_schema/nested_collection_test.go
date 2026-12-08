@@ -200,3 +200,89 @@ func TestGeneratedEmbeddedScalarListProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedEmbeddedScalarMapProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "embedded_scalar_map_page", trace)[nested_collection_record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const omitted = "000000000000000000000002"
+	const nullBranch = "000000000000000000000003"
+	const nullMap = "000000000000000000000004"
+	const empty = "000000000000000000000005"
+	const populated = "000000000000000000000006"
+	const malformed = "000000000000000000000007"
+	const key = "key.$水'"
+	const detail = "restricted fixture value"
+	const numbers = "body.numbers"
+	const values = "body.deep.values"
+	const privateValues = "body.privateBranch.values"
+	const secretValues = "body.secretValues"
+
+	table := store.Table(nested_collection_record.TableName)
+	numbersJSON := `{"key.$水'":9223372036854775807,"exact":9007199254740993,"null":null}`
+	valuesJSON := `{"key.$水'":"text","empty":"","null":null}`
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL), ($2,'{"states":[],"deep":{}}'), ($3,'{"states":[],"deep":null}'),
+        ($4,'{"states":[],"deep":{"values":null},"numbers":null}'),
+        ($5,'{"states":[],"deep":{"values":{}},"numbers":{}}'),
+        ($6,pg_catalog.jsonb_build_object('states','[]'::pg_catalog.jsonb,
+             'numbers',$7::pg_catalog.jsonb, 'deep',pg_catalog.jsonb_build_object('values',$8::pg_catalog.jsonb),
+             'privateBranch', '{"values":{"protected":"restricted fixture value"}}'::pg_catalog.jsonb,
+             'secretValues', '{"protected":"restricted fixture value"}'::pg_catalog.jsonb,
+             'documents','"restricted fixture value"'::pg_catalog.jsonb))`,
+		absent, omitted, nullBranch, nullMap, empty, populated, numbersJSON, valuesJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bounds := postgres_read.PageBounds{Limit: 20}
+	selection := []string{privateValues, numbers, secretValues, values}
+	rows, fields, total, err := nested_collection_record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	wantArguments := []any{bounds.Limit, int64(bounds.Offset), []string{"numbers"}, []string{"deep", "values"}}
+	if err != nil || total != 6 || len(rows) != 6 || !slices.Equal(fields, []string{numbers, values}) ||
+		strings.Contains(trace.Statement, `candidate."body"`) || !reflect.DeepEqual(trace.Arguments, wantArguments) {
+		t.Fatalf("embedded scalar map page returned %+v, %v, %d, %v, SQL %q, args %v", rows, fields, total, err, trace.Statement, trace.Arguments)
+	}
+	branch := func(mapField postgres_document.Field[map[string]*string]) postgres_document.Field[postgres_embedded_collection_branch.Record] {
+		return postgres_document.Present(&postgres_embedded_collection_branch.Record{Values: mapField})
+	}
+	want := []*postgres_embedded_collection_members.Record{
+		nil,
+		{Deep: branch(postgres_document.Field[map[string]*string]{})},
+		{Deep: postgres_document.Present[postgres_embedded_collection_branch.Record](nil)},
+		{Deep: branch(postgres_document.Present[map[string]*string](nil)), Numbers: postgres_document.Present[map[string]*int64](nil)},
+		{Deep: branch(postgres_document.Present(pointer(map[string]*string{}))), Numbers: postgres_document.Present(pointer(map[string]*int64{}))},
+		{
+			Deep:    branch(postgres_document.Present(pointer(map[string]*string{key: pointer("text"), "empty": pointer(""), "null": nil}))),
+			Numbers: postgres_document.Present(pointer(map[string]*int64{key: pointer(int64(math.MaxInt64)), "exact": pointer(int64(9007199254740993)), "null": nil})),
+		},
+	}
+	for i, row := range rows {
+		if !reflect.DeepEqual(row.Body, want[i]) {
+			t.Fatalf("row %d changed embedded map value: %+v, want %+v", i, row.Body, want[i])
+		}
+	}
+
+	id := core.NewField[string](core.FieldSpec{Model: "NestedCollectionRecord", Name: "id"})
+	predicate := core.Where(id.In(populated, malformed))
+	for _, tc := range []struct {
+		body, field string
+	}{
+		{`{"numbers":["restricted fixture value"]}`, numbers},
+		{`{"numbers":{"restricted fixture value":9223372036854775808}}`, numbers},
+		{`{"deep":{"values":{"hidden":{"secret":"restricted fixture value"}}}}`, values},
+	} {
+		_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+" (id,body) VALUES ($1,$2::pg_catalog.jsonb) ON CONFLICT (id) DO UPDATE SET body=excluded.body", malformed, tc.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, fields, total, err := nested_collection_record.ReadSearchPage(ctx, store, worker, predicate, []string{tc.field}, nil, bounds)
+		if rows != nil || fields != nil || total != 0 || err == nil || strings.Contains(err.Error(), detail) ||
+			!strings.Contains(err.Error(), "invalid projected JSONB member") {
+			t.Fatalf("malformed member returned %+v, %v, %d, %v", rows, fields, total, err)
+		}
+	}
+}

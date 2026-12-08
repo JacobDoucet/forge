@@ -15,6 +15,9 @@ import (
     {{- if .PageMembers}}
     {{quote (print .PkgRoot "internal/postgres_document")}}
     {{- end}}
+    {{- if .HasPageMaps}}
+    {{quote (print .PkgRoot "internal/postgres_json_map")}}
+    {{- end}}
     {{quote (print .PkgRoot "internal/postgres_predicate")}}
     {{quote (print .PkgRoot "internal/postgres_read")}}
     {{quote (print .PkgRoot "internal/postgres_trace")}}
@@ -85,6 +88,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
     },
     {{- end}}
     {{- range .SearchDocuments }}
+    {{- if not .ProjectionOnly }}
     {{quote .Name}}: {
         {{- if .Path}}
         SQL: {{quote .SQL}},
@@ -112,6 +116,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             {{- end}}
         },
     },
+    {{- end}}
     {{- end}}
 })
 
@@ -285,7 +290,10 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     if selected[{{quote $field.Name}}] {
         member, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}},
             []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
-            {{- if $field.ElementType}}
+            {{- if $field.Map}}
+            postgres_document.CollectionDecoder(postgres_json_map.DecodeValues[{{$field.ElementType}}],
+                postgres_document.ScalarDecoder[{{$field.ElementType}}]({{$field.Normalize}})),
+            {{- else if $field.ElementType}}
             postgres_document.CollectionDecoder(postgres_document.DecodeList[{{$field.ElementType}}],
                 postgres_document.ScalarDecoder[{{$field.ElementType}}]({{$field.Normalize}})),
             {{- else}}

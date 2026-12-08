@@ -11,7 +11,7 @@ import (
 type postgresSearchDocumentField struct {
 	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
 	Path, EnumValues                                             []string
-	Required, PublicInt, JSONList                                bool
+	Required, PublicInt, JSONList, ProjectionOnly                bool
 	Parents                                                      []postgresPageParent
 }
 
@@ -35,37 +35,42 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 			continue
 		}
 		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil, nil, registry)
-		if len(leaves) != 0 {
-			fields = append(fields, postgresSearchDocumentField{Name: field.Name})
-			fields = append(fields, leaves...)
-		}
+		fields = appendSearchDocumentBranch(fields, field.Name, leaves)
 	}
 	return fields
+}
+
+func appendSearchDocumentBranch(fields []postgresSearchDocumentField, name string, leaves []postgresSearchDocumentField) []postgresSearchDocumentField {
+	if slices.ContainsFunc(leaves, func(leaf postgresSearchDocumentField) bool { return !leaf.ProjectionOnly }) {
+		fields = append(fields, postgresSearchDocumentField{Name: name})
+	}
+	return append(fields, leaves...)
 }
 
 func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string, parents []postgresPageParent, registry types.Registry) []postgresSearchDocumentField {
 	var fields []postgresSearchDocumentField
 	for _, member := range document.Fields {
-		if member.Map || member.Array || strings.ContainsAny(member.Name, ".$") {
+		if (member.Map && member.DocumentPackage != "") || member.Array || strings.ContainsAny(member.Name, ".$") {
 			continue
 		}
 		name := parent + "." + member.Name
 		current := slices.Concat(path, []string{member.Name})
-		if member.DocumentList {
-			list := postgresSearchDocumentField{
-				Name: name, SQL: column, Type: "pg_catalog.jsonb", Path: current, JSONList: true,
+		if member.DocumentList || member.Map {
+			collection := postgresSearchDocumentField{
+				Name: name, SQL: column, Type: "pg_catalog.jsonb", Path: current,
+				JSONList: member.DocumentList, ProjectionOnly: member.Map,
 			}
 			if member.DocumentPackage == "" {
-				list.StorageType, list.EnumPackage, list.Normalize = member.Type, member.EnumPackage, "nil"
-				list.Required, list.Parents = member.Required, parents
+				collection.StorageType, collection.EnumPackage, collection.Normalize = member.Type, member.EnumPackage, "nil"
+				collection.Required, collection.Parents = member.Required, parents
 				switch {
 				case member.Codec != "":
-					list.Normalize = "postgres_value." + member.Codec
+					collection.Normalize = "postgres_value." + member.Codec
 				case member.EnumPackage != "":
-					list.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
+					collection.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
 				}
 			}
-			fields = append(fields, list)
+			fields = append(fields, collection)
 			continue
 		}
 		if member.DocumentPackage != "" {
@@ -73,10 +78,7 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 				Accessor: member.GoName, Previous: len(parents), Reached: len(parents) + 1, Required: member.Required,
 			}})
 			leaves := searchDocumentLeaves(documents[member.DocumentPackage], documents, name, column, current, ancestors, registry)
-			if len(leaves) != 0 {
-				fields = append(fields, postgresSearchDocumentField{Name: name})
-				fields = append(fields, leaves...)
-			}
+			fields = appendSearchDocumentBranch(fields, name, leaves)
 			continue
 		}
 		leaf := postgresSearchDocumentField{
