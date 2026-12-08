@@ -121,6 +121,8 @@ Forge treats each transport (HTTP, MCP, and any future transport) as a thin adap
 
 This makes adding new transports a matter of writing a new adapter package; it never requires re-implementing permissions or hooks.
 
+The [PostgreSQL persistence architecture](postgresql-persistence-architecture.md) describes the proposed contracts for named stores, PostgreSQL storage, reference resolution and transactions.
+
 ## Troubleshooting
 
 ### Common Issues
