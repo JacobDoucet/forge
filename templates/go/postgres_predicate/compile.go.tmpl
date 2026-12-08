@@ -52,10 +52,19 @@ func Schema(columns map[string]Column) mutation.Schema {
 // Compile accepts only columns and codecs emitted for the model. offset is the
 // number of parameters already reserved by the surrounding statement.
 func Compile(columns map[string]Column, predicate mutation.Predicate, offset int) (string, []any, error) {
+    return compile(columns, predicate, offset, Schema(columns).ValidatePredicate)
+}
+
+// CompileSearch preserves empty membership after caller field authorization.
+func CompileSearch(columns map[string]Column, predicate mutation.Predicate, offset int) (string, []any, error) {
+    return compile(columns, predicate, offset, Schema(columns).ValidateSearchPredicate)
+}
+
+func compile(columns map[string]Column, predicate mutation.Predicate, offset int, validate func(mutation.Predicate) error) (string, []any, error) {
     if offset < 0 || offset > maxParameters {
         return "", nil, fmt.Errorf("%w: invalid PostgreSQL predicate parameter offset", mutation.ErrInvalid)
     }
-    if err := Schema(columns).ValidatePredicate(predicate); err != nil {
+    if err := validate(predicate); err != nil {
         return "", nil, err
     }
     compiler := compiler{columns: columns, offset: offset}
@@ -112,6 +121,16 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: unsupported PostgreSQL predicate %q", mutation.ErrInvalid, kind)
     }
     values := predicate.Values()
+    if len(values) == 0 {
+        // The validator permits empty membership only in search. Its field
+        // was already resolved and checked even though no SQL value is read.
+        if kind == mutation.In {
+            return "FALSE", nil
+        }
+        if kind == mutation.NotIn {
+            return "TRUE", nil
+        }
+    }
     count := len(values)
     if len(column.JSONPath) != 0 {
         count++

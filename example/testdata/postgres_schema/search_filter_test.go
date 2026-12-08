@@ -106,6 +106,10 @@ func TestGeneratedScalarSearchFilter(t *testing.T) {
 		t.Fatalf("search ordering widened mutation predicates: %q, %v, %v", sql, args, err)
 	}
 
+	if sql, args, err := record.CompilePredicate(textField.In(), 0); sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("empty search membership widened mutation predicates: %q, %v, %v", sql, args, err)
+	}
+
 }
 
 func TestGeneratedScalarSearchRejectsUnsupportedAndInvalidTerms(t *testing.T) {

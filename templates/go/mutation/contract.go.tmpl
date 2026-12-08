@@ -222,12 +222,19 @@ const MaxPredicateOperands = 256
 // ValidatePredicate validates a standalone predicate using the same limits as a mutation.
 func (s Schema) ValidatePredicate(p Predicate) error {
 	budget:=512
-	return s.validatePredicate(p,0,&budget)
+	return s.validatePredicate(p,0,&budget,false)
 }
+// ValidateSearchPredicate keeps the existing limits and permits an empty
+// membership list so its field still participates in read authorization.
+func (s Schema) ValidateSearchPredicate(p Predicate) error {
+    budget := 512
+    return s.validatePredicate(p,0,&budget,true)
+}
+
 func (s Schema) Validate(r Request) error {
 	if r.ID=="" || len(r.Operations)==0 || len(r.Operations)>64 {return invalid("ID and 1..64 operations required")}
 	budget:=512
-	if r.Where!=nil {if err:=s.validatePredicate(*r.Where,0,&budget);err!=nil{return err}}
+	if r.Where!=nil {if err:=s.validatePredicate(*r.Where,0,&budget,false);err!=nil{return err}}
 	seen:=map[string]bool{}
 	for _,o:=range r.Operations {
 		f,err:=s.resolve(o.model,o.field);if err!=nil{return err}
@@ -264,7 +271,7 @@ func (s Schema) Validate(r Request) error {
 			continue
 		case Set,SetIf:
 			if f.Array{return invalid("scalar assignment on array")}
-			if o.kind==SetIf {if err:=s.validatePredicate(o.condition,0,&budget);err!=nil{return err}}
+			if o.kind==SetIf {if err:=s.validatePredicate(o.condition,0,&budget,false);err!=nil{return err}}
 		case Max,Min:
 			if f.Array || f.Object || !f.Ordered{return invalid("unordered target")}
 		case Increment:
@@ -279,13 +286,13 @@ func (s Schema) Validate(r Request) error {
 	}
 	return nil
 }
-func (s Schema) validatePredicate(p Predicate,depth int,budget *int) error {
+func (s Schema) validatePredicate(p Predicate,depth int,budget *int,allowEmptyMembership bool) error {
 	*budget = *budget-1
 	if depth>16 || *budget<0 {return invalid("predicate complexity exceeded")}
 	switch p.kind {
 	case AndKind,OrKind,NotKind:
 		if len(p.children)==0 || (p.kind==NotKind && len(p.children)!=1){return invalid("invalid logical group")}
-		for _,c:=range p.children {if err:=s.validatePredicate(c,depth+1,budget);err!=nil{return err}}
+		for _,c:=range p.children {if err:=s.validatePredicate(c,depth+1,budget,allowEmptyMembership);err!=nil{return err}}
 		return nil
 	}
 	f,err:=s.resolve(p.model,p.field);if err!=nil{return err}
@@ -306,7 +313,11 @@ func (s Schema) validatePredicate(p Predicate,depth int,budget *int) error {
 	default:return invalid("unknown predicate")
 	}
 	switch p.kind {case IsArray,IsEmptyObject,LengthEq,LengthLt,LengthLte,LengthGt,LengthGte:return invalid("invalid shape predicate")}
-	if len(p.values)==0 || len(p.values)>MaxPredicateOperands || (p.kind!=In && p.kind!=NotIn && len(p.values)!=1){return invalid("invalid operand count")}
+	membership := p.kind == In || p.kind == NotIn
+    if len(p.values) > MaxPredicateOperands || (!membership && len(p.values) != 1) ||
+        (membership && len(p.values) == 0 && !allowEmptyMembership) {
+        return invalid("invalid operand count")
+    }
 	if f.Encode==nil{return invalid("missing encoder")}
 	for _,v:=range p.values {if _,err:=f.Encode(v);err!=nil{return invalid(f.Name+": "+err.Error())}}
 	return nil
