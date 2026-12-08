@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JacobDoucet/forge/types"
+	"gopkg.in/yaml.v3"
 )
 
 func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
@@ -35,6 +36,13 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
+		if file.Path == "generated/create_record_api/legacy_lookup.go" {
+			for _, method := range []string{"SelectByByPartialLabel", "SelectByByTenantAndLabel"} {
+				if bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) "+method+"(")) {
+					t.Errorf("generated unsupported PostgreSQL unique lookup %s", method)
+				}
+			}
+		}
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
@@ -142,7 +150,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/"+name] = data
 		}
-		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go", "delete_client_test.go", "lookup_client_test.go", "update_client_test.go", "batch_create_client_test.go", "verified_create_test.go", "search_filter_test.go", "search_page_test.go", "search_client_test.go"} {
+		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go", "delete_client_test.go", "lookup_client_test.go", "unique_lookup_client_test.go", "update_client_test.go", "batch_create_client_test.go", "verified_create_test.go", "search_filter_test.go", "search_page_test.go", "search_client_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -420,6 +428,18 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "profiles", Type: "List<Ref<NestedCollectionRecord>>"}},
 		Collection: []types.Collection{{Name: "junction_owners", Store: "work"}},
 	}
+	var partialLookupIndex types.Index
+	if err := yaml.Unmarshal([]byte(`
+name: by_partial_label
+unique: true
+fields:
+  - name: label
+where:
+  - field: privateKey
+    op: present
+`), &partialLookupIndex); err != nil {
+		t.Fatal(err)
+	}
 	createRecord := types.Object{
 		Name: "CreateRecord",
 		Fields: []types.Field{
@@ -432,11 +452,15 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			{Name: "occurredAt", Type: "timestamp"},
 			{Name: "guarded", Type: "string", Permissions: types.ObjectPermissions{Write: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "writeOnly", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+			{Name: "privateKey", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		},
 		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		Collection: []types.Collection{{Name: "create_records", Store: "work"}},
 		Indexes: []types.Index{
 			{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}},
+			{Name: "by_tenant_and_label", Unique: true, Fields: []types.IndexField{{Name: "tenantId"}, {Name: "label"}}},
+			partialLookupIndex,
+			{Name: "by_private_key", Unique: true, Fields: []types.IndexField{{Name: "privateKey"}}},
 			{Name: "by_counter32", Fields: []types.IndexField{{Name: "counter32"}}},
 			{Name: "by_guarded", Fields: []types.IndexField{{Name: "guarded"}}},
 			{Name: "by_write_only", Fields: []types.IndexField{{Name: "writeOnly"}}},
