@@ -163,10 +163,17 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("plan %q predicates: %w", table.Model, err)
 		}
 		predicatePlan.AuditFields = plannedAudit.Fields
-		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded)
+		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded, params.Registry)
 		predicatePlan.SearchDocumentText = slices.ContainsFunc(predicatePlan.SearchDocuments, func(field postgresSearchDocumentField) bool {
 			return field.Type == "pg_catalog.text"
 		})
+		documentImports := make(map[string]bool)
+		for _, field := range predicatePlan.SearchDocuments {
+			if field.EnumPackage != "" {
+				documentImports[params.PkgRoot+field.EnumPackage] = true
+			}
+		}
+		predicatePlan.SearchDocumentImports = slices.Sorted(maps.Keys(documentImports))
 		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)

@@ -15,7 +15,7 @@ const maxParameters = 65535
 // Column binds a logical field to its generated SQL identifier and operand codec.
 type Column struct {
     SQL, Type string
-    JSONPath []string
+    JSONPath, EnumValues []string
     JSONList bool
     Spec mutation.FieldSpec
 }
@@ -140,16 +140,26 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         }
     }
     count := len(values)
-    if len(column.JSONPath) != 0 {
+    pathPredicate := len(column.JSONPath) != 0
+    bindDomain := pathPredicate && !presence && len(column.EnumValues) != 0
+    if pathPredicate {
+        count++
+    }
+    if bindDomain {
         count++
     }
     if count > maxParameters-c.offset-len(c.args) {
         return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
     }
-    if len(column.JSONPath) != 0 {
+    if pathPredicate {
         c.args = append(c.args, slices.Clone(column.JSONPath))
         path := "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
-        expression, err := jsonbPathExpression(column.SQL, path, column.Type, len(column.JSONPath), presence)
+        var domain string
+        if bindDomain {
+            c.args = append(c.args, slices.Clone(column.EnumValues))
+            domain = "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
+        }
+        expression, err := jsonbPathExpression(column.SQL, path, column.Type, domain, len(column.JSONPath), presence)
         if err != nil {
             return "", err
         }
@@ -221,7 +231,7 @@ func jsonListPredicate(column string, predicate mutation.Predicate) (string, err
     return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB list predicate %q", mutation.ErrUnsupported, predicate.Kind())
 }
 
-func jsonbPathExpression(column, path, operandType string, depth int, presence bool) (string, error) {
+func jsonbPathExpression(column, path, operandType, domain string, depth int, presence bool) (string, error) {
     guards := []string{"pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'object'"}
     for prefix := 1; prefix < depth; prefix++ {
         ancestor := column + " OPERATOR(pg_catalog.#>) (" + path + ")[1:" + strconv.Itoa(prefix) + "]"
@@ -236,6 +246,9 @@ func jsonbPathExpression(column, path, operandType string, depth int, presence b
     switch operandType {
     case "pg_catalog.text":
         guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")
+        if domain != "" {
+            guards = append(guards, "((" + text + `) COLLATE pg_catalog."C") OPERATOR(pg_catalog.=) ANY (` + domain + ")")
+        }
         return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + text + ` END COLLATE pg_catalog."C")`, nil
     case "pg_catalog.bool":
         guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'boolean'")
