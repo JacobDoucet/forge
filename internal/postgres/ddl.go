@@ -43,6 +43,14 @@ func RenderDDL(registry types.Registry) ([]StoreDDL, error) {
 		}
 		relations[key] = pk.name
 		statements[table.Store] = append(statements[table.Store], statement)
+		for _, index := range table.Indexes {
+			key := relationKey{table.Store, index.Name.fold()}
+			if previous, exists := relations[key]; exists {
+				return nil, fmt.Errorf("model %q: index %q collides with relation %q in store %q", table.Model, index.DeclaredName, previous, table.Store)
+			}
+			relations[key] = index.Name.name
+			statements[table.Store] = append(statements[table.Store], renderIndex(table.Name, index))
+		}
 	}
 	var stores []StoreDDL
 	for _, store := range slices.Sorted(maps.Keys(statements)) {

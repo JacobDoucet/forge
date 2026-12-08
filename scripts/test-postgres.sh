@@ -28,4 +28,4 @@ echo "Host connectivity and password authentication verified."
 
 echo "Testing rendered PostgreSQL schema"
 cd "$root"
-FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" go test -count=1 -run '^TestPostgres(Scalar|Array|JSONB)DDL$' ./internal/postgres
+FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" go test -count=1 ./internal/postgres

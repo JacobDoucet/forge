@@ -69,6 +69,7 @@ type Table struct {
 	Store   string
 	Name    Identifier
 	Columns []Column
+	Indexes []Index
 }
 
 // Plan builds the schema from a registry with resolved collection
@@ -98,8 +99,12 @@ func Plan(registry types.Registry) ([]Table, error) {
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
+		indexes, err := planIndexes(name, columns, obj.Indexes)
+		if err != nil {
+			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
+		}
 		names[key] = obj.Name
-		tables = append(tables, Table{Model: obj.Name, Store: collection.Store, Name: name, Columns: columns})
+		tables = append(tables, Table{Model: obj.Name, Store: collection.Store, Name: name, Columns: columns, Indexes: indexes})
 	}
 	return tables, nil
 }
