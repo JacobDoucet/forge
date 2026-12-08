@@ -1,17 +1,23 @@
 package {{ GetPkgName }}
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 import java.net.HttpURLConnection
 
 interface RequestInterceptor {
     fun intercept(request: HttpURLConnection)
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SelectManyResponse<T>(
     val data: List<T>,
-    val count: Int
-)
+    @JsonNames("total") val count: Int
+) {
+    var skip: Int? = null
+        private set
+}
 
 @Serializable
 data class MutationResponse<T>(

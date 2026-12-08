@@ -123,6 +123,12 @@ jobs:
       - name: Compile and test Kotlin enum wire serialization
         working-directory: example/apps/kotlin/enum-tests
         run: gradle --no-daemon test
+      - name: Generate Kotlin read client fixtures
+        run: |
+          FORGE_KOTLIN_READ_FIXTURES="$GITHUB_WORKSPACE/example/apps/kotlin/read-tests/build/generated-kotlin" go test ./templates/kotlin -run '^TestExportKotlinReadFixtures$' -count=1
+      - name: Compile and test Kotlin read wire serialization
+        working-directory: example/apps/kotlin/read-tests
+        run: gradle --no-daemon test
       - name: Upload generated example models
         uses: actions/upload-artifact@v4
         with:

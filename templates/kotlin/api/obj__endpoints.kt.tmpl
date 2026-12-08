@@ -15,6 +15,7 @@ import {{ GetModelPkgNamePrefix }}{{ UCC .Type }}
 {{- end }}
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
@@ -22,6 +23,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.io.OutputStreamWriter
 
+@Serializable
 data class Search{{ UCC $object.Name }}sParams(
     val query: {{ UCC $object.Name }}SearchQuery,
     val sort: {{ $object.Name }}SortParams? = null,
@@ -37,13 +39,7 @@ class {{ UCC $object.Name }}ApiClient(
 ) {
     
     suspend fun search{{ UCC $object.Name }}s(params: Search{{ UCC $object.Name }}sParams): SelectManyResponse<{{ UCC $object.Name }}WithRefs> = withContext(Dispatchers.IO) {
-        val requestBody = json.encodeToString(mapOf(
-            "query" to params.query,
-            "sort" to params.sort,
-            "projection" to params.projection,
-            "limit" to params.limit,
-            "skip" to params.skip
-        ))
+        val requestBody = json.encodeToString(params)
         
         val response = makeRequest(
             url = "${baseUrl}/{{ $object.HTTP.Endpoint }}/search",
@@ -54,6 +50,11 @@ class {{ UCC $object.Name }}ApiClient(
         json.decodeFromString<SelectManyResponse<{{ UCC $object.Name }}WithRefs>>(response)
     }
 
+    @Serializable
+    private data class ReadProjectionRequest(
+        val projection: {{ UCC $object.Name }}WithRefsProjection? = null
+    )
+
 {{ range ListIndexes .Object }}
 {{- if .Unique }}
     data class Select{{ $object.Name }}By{{ .Name | UCC }}Params(
@@ -62,9 +63,7 @@ class {{ UCC $object.Name }}ApiClient(
     )
 
     suspend fun select{{ $object.Name }}By{{ .Name | UCC }}(params: Select{{ $object.Name }}By{{ .Name | UCC }}Params): {{ UCC $object.Name }}WithRefs = withContext(Dispatchers.IO) {
-        val requestBody = json.encodeToString(mapOf(
-            "projection" to params.projection
-        ))
+        val requestBody = json.encodeToString(ReadProjectionRequest(params.projection))
         
         val response = makeRequest(
             url = "${baseUrl}/{{ $object.HTTP.Endpoint }}/{{ FormatKotlinIndexUrl $object . }}",
