@@ -12,6 +12,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/document_link"
 	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/envelope"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/nested_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
@@ -68,6 +69,18 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 		{"empty list", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{})}), nil},
 		{"nil list", nestedWhere(document.WhereClause{NullableTextIn: &nilList}), nil},
 
+		{"inequality includes absent and null", nestedWhere(document.WhereClause{NullableTextNe: nestedValue(literal)}), []string{missingDocument, missingLeaf, explicitNull, emptyText, other, nullAncestor}},
+		{"negative membership", nestedWhere(document.WhereClause{NullableTextNin: nestedValue([]string{literal, ""})}), []string{missingDocument, missingLeaf, explicitNull, other, nullAncestor}},
+		{"nil negative membership", nestedWhere(document.WhereClause{NullableTextNin: &nilList}), []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor}},
+		{"empty negative membership", nestedWhere(document.WhereClause{NullableTextNin: nestedValue([]string{})}), []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor}},
+		{"binary lower bound", nestedWhere(document.WhereClause{NullableTextGt: nestedValue(literal)}), []string{other}},
+		{"inclusive lower bound", nestedWhere(document.WhereClause{NullableTextGte: nestedValue(literal)}), []string{match, other}},
+		{"binary upper bound includes empty text", nestedWhere(document.WhereClause{NullableTextLt: nestedValue(literal)}), []string{emptyText}},
+		{"inclusive upper bound", nestedWhere(document.WhereClause{NullableTextLte: nestedValue(literal)}), []string{emptyText, match}},
+		{"conjunctive range", nestedWhere(document.WhereClause{NullableTextGt: nestedValue(""), NullableTextLte: nestedValue(literal)}), []string{match}},
+		{"range and negative membership", nestedWhere(document.WhereClause{NullableTextGte: nestedValue(literal), NullableTextNin: nestedValue([]string{literal})}), []string{other}},
+		{"contradictory range", nestedWhere(document.WhereClause{NullableTextGt: nestedValue(literal), NullableTextLte: nestedValue(literal)}), nil},
+
 		{"present includes explicit null", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(true)}), []string{explicitNull, emptyText, match, other}},
 		{"missing excludes explicit null", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(false)}), []string{missingDocument, missingLeaf, nullAncestor}},
 		{"present and equal", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(true), NullableTextEq: nestedValue(literal)}), []string{match}},
@@ -87,11 +100,24 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("matched %v, want %v, err=%v", got, tc.want, err)
 			}
+			predicate, err := postgresSearchPredicate(tc.where)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, _, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+			if err != nil || total != int64(len(got)) || len(page) != min(len(got), 2) {
+				t.Fatalf("page and filter disagreed: %+v, %d, %v", page, total, err)
+			}
 		})
 	}
 	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, nestedWhere(document.WhereClause{NullableTextExists: nestedValue(true)}), 1)
 	if err != nil || len(args) != 1 || !strings.Contains(filter, "$2::pg_catalog.text[]") {
 		t.Fatalf("nested presence must bind its path without a scalar operand: %q, %v, %v", filter, args, err)
+	}
+
+	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, nestedWhere(document.WhereClause{NullableTextNin: nestedValue([]string{literal})}), 65534)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("negative nested predicate exceeded its binding budget: %q, %v, %v", filter, args, err)
 	}
 
 	for _, tc := range []struct {
@@ -104,7 +130,10 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 		{"hidden leaf missing", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(false)}), core.ErrUnauthorized},
 		{"hidden leaf with empty membership", nestedWhere(document.WhereClause{PrivateTextIn: nestedValue([]string{})}), core.ErrUnauthorized},
 		{"unsupported sibling", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{}), StateEq: nestedValue(enum_state.Draft)}), core.ErrUnsupported},
-		{"unsupported operator", nestedWhere(document.WhereClause{NullableTextNe: nestedValue("other")}), core.ErrUnsupported},
+		{"hidden inequality", nestedWhere(document.WhereClause{PrivateTextNe: nestedValue("hidden")}), core.ErrUnauthorized},
+		{"hidden empty negative membership", nestedWhere(document.WhereClause{PrivateTextNin: nestedValue([]string{})}), core.ErrUnauthorized},
+		{"hidden ordered comparison", nestedWhere(document.WhereClause{PrivateTextLte: nestedValue(literal)}), core.ErrUnauthorized},
+		{"unsupported operator", nestedWhere(document.WhereClause{NullableTextLike: nestedValue("other")}), core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			filter, args, err := preparePostgresSearchFilter(ctx, store, actor, tc.where, 0)

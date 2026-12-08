@@ -106,7 +106,6 @@ func TestGeneratedJSONBTextSearch(t *testing.T) {
 		{"unknown path", field("body.attached.document.absent").Eq("probe"), core.ErrInvalid},
 		{"unknown reference path", field("body.attached.owner.name").Eq("probe"), core.ErrInvalid},
 		{"whole object field", field("body.empty").Exists(), core.ErrUnsupported},
-		{"negative membership", field(fieldName).NotIn(literal), core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sql, args, err := nested_record.AuthorizeSearchFilter(ctx, store, actor, &tc.predicate, 0)
@@ -115,6 +114,13 @@ func TestGeneratedJSONBTextSearch(t *testing.T) {
 			}
 		})
 	}
+	for _, guard := range []core.Predicate{field(fieldName).Ne(literal), field(fieldName).NotIn(literal), field(fieldName).Lte(literal)} {
+		sql, args, err := nested_record.CompilePredicate(guard, 0)
+		if sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("nested search widened typed mutation predicates: %q, %v, %v", sql, args, err)
+		}
+	}
+
 	collection := core.NewField[string](core.FieldSpec{Model: "NestedCollectionRecord", Name: "body.profiles.emptyText"}).Eq(literal)
 	sql, args, err = nested_collection_record.AuthorizeSearchFilter(ctx, store, privileged, &collection, 0)
 	if sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
