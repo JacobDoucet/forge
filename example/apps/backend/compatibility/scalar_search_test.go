@@ -541,3 +541,56 @@ func TestLegacyMongoNestedEnumFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedTimestampFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const missing = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const before = "000000000000000000000004"
+	const epoch = "000000000000000000000005"
+	const after = "000000000000000000000006"
+	const wrongType = "000000000000000000000007"
+	const leap = "000000000000000000000008"
+	beforeTime := time.Unix(-1, 999999999).In(time.FixedZone("west", -5*3600))
+	epochTime := time.UnixMilli(0).UTC()
+	afterTime := time.UnixMilli(1).UTC()
+	leapTime := time.Date(2000, 2, 29, 0, 0, 0, 0, time.UTC)
+	embedded := func(value any) bson.M { return bson.M{"detail": bson.M{"createdAt": value}} }
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, missing), "reservation": bson.M{"detail": bson.M{}}},
+		bson.M{"_id": searchObjectID(t, explicitNull), "reservation": embedded(nil)},
+		bson.M{"_id": searchObjectID(t, before), "reservation": embedded(beforeTime)},
+		bson.M{"_id": searchObjectID(t, epoch), "reservation": embedded(epochTime)},
+		bson.M{"_id": searchObjectID(t, after), "reservation": embedded(afterTime)},
+		bson.M{"_id": searchObjectID(t, wrongType), "reservation": embedded(0)},
+		bson.M{"_id": searchObjectID(t, leap), "reservation": embedded(leapTime)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		leaf task_comment.WhereClause
+		want []string
+	}{
+		{"offset and truncation before epoch", task_comment.WhereClause{CreatedAtEq: scalarSearchValue(beforeTime)}, []string{before}},
+		{"numeric value does not match epoch", task_comment.WhereClause{CreatedAtEq: scalarSearchValue(epochTime)}, []string{epoch}},
+		{"leap date", task_comment.WhereClause{CreatedAtEq: scalarSearchValue(leapTime)}, []string{leap}},
+		{"exclusive upper limit", task_comment.WhereClause{CreatedAtLt: scalarSearchValue(epochTime)}, []string{before}},
+		{"conjunctive bounds", task_comment.WhereClause{CreatedAtGte: scalarSearchValue(epochTime), CreatedAtLt: scalarSearchValue(afterTime)}, []string{epoch}},
+		{"membership", task_comment.WhereClause{CreatedAtIn: scalarSearchValue([]time.Time{beforeTime, afterTime})}, []string{before, after}},
+		{"negative membership", task_comment.WhereClause{CreatedAtNin: scalarSearchValue([]time.Time{beforeTime, afterTime})}, []string{absent, missing, explicitNull, epoch, wrongType, leap}},
+		{"raw presence", task_comment.WhereClause{CreatedAtExists: scalarSearchValue(true)}, []string{explicitNull, before, epoch, after, wrongType, leap}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Reservation: &task_reservation.WhereClause{Detail: &tc.leaf}}
+			got := searchMongoFixtureIDs(t, ctx, col, where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

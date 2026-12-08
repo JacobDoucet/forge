@@ -73,6 +73,11 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 					EnumValues:  slices.Clone(enum.Values),
 				})
 			}
+		case member.Codec == "Timestamp":
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Path: current, Type: "pg_catalog.timestamptz",
+				Encode: "postgres_predicate.Normalize(postgres_value.Timestamp)",
+			})
 		case member.Type == "bool":
 			fields = append(fields, postgresSearchDocumentField{
 				Name: name, SQL: column, Path: current, Type: "pg_catalog.bool",
