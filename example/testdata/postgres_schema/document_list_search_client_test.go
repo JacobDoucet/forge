@@ -388,3 +388,95 @@ func TestGeneratedDocumentListIntegerMemberFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedDocumentListBooleanMemberFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_boolean_filter", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const falseOnly = "000000000000000000000004"
+	const trueOnly = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const wrongType = "000000000000000000000007"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
+        ($1,'absent',NULL),($2,'empty','[]'),
+        ($3,'null or omitted','[{"count":1,"active":null},{"count":2}]'),
+        ($4,'false','[{"count":1,"active":false,"privateActive":false},{"count":2,"active":false}]'),
+        ($5,'true','[{"count":1,"active":true}]'),
+        ($6,'mixed','[{"count":1,"active":false},{"count":2,"active":true}]'),
+        ($7,'wrong type','[{"count":1,"active":"true"},{"count":2,"active":0}]')`,
+		absent, empty, nullOrOmitted, falseOnly, trueOnly, mixed, wrongType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := NewProjection(false)
+	projection.Id = true
+	path := []string{"active"}
+	yes, no := true, false
+	both, onlyFalse := []bool{false, true}, []bool{false}
+	var noOperands []bool
+	for _, tc := range []struct {
+		name  string
+		where document.WhereClause
+		args  []any
+		want  []string
+	}{
+		{"false equals", document.WhereClause{ActiveEq: &no}, []any{path, false}, []string{falseOnly, mixed}},
+		{"true equals", document.WhereClause{ActiveEq: &yes}, []any{path, true}, []string{trueOnly, mixed}},
+		{"membership", document.WhereClause{ActiveIn: &both}, []any{path, false, true}, []string{falseOnly, trueOnly, mixed}},
+		{"inequality", document.WhereClause{ActiveNe: &yes}, []any{path, true}, []string{absent, empty, nullOrOmitted, falseOnly, wrongType}},
+		{"negative membership", document.WhereClause{ActiveNin: &onlyFalse}, []any{path, false}, []string{absent, empty, nullOrOmitted, trueOnly, wrongType}},
+		{"lower bound", document.WhereClause{ActiveGt: &no}, []any{path, false}, []string{trueOnly, mixed}},
+		{"upper bound", document.WhereClause{ActiveLt: &yes}, []any{path, true}, []string{falseOnly, mixed}},
+		{"inclusive bound", document.WhereClause{ActiveLte: &no}, []any{path, false}, []string{falseOnly, mixed}},
+		{"separate elements satisfy bounds", document.WhereClause{ActiveGt: &no, ActiveLt: &yes}, []any{path, false, path, true}, []string{mixed}},
+		{"empty membership", document.WhereClause{ActiveIn: &noOperands}, nil, nil},
+		{"empty negative membership", document.WhereClause{ActiveNin: &noOperands}, nil, []string{absent, empty, nullOrOmitted, falseOnly, trueOnly, mixed, wrongType}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := document_list_search_record.WhereClause{Profiles: &tc.where}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) ||
+				strings.Contains(filter, "jsonb_array_elements") != (len(tc.args) > 0) {
+				t.Fatalf("unexpected Boolean predicate %q, %v, %v", filter, args, err)
+			}
+			result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible != projection {
+				t.Fatalf("Boolean member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("Boolean member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	protected := document_list_search_record.WhereClause{Profiles: &document.WhereClause{PrivateActiveEq: &no}}
+	result, _, err := client.Search(ctx, permissions.NewSuperActor(), protected, QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != falseOnly {
+		t.Fatalf("readable protected Boolean filter returned %+v, %v", result, err)
+	}
+	for _, where := range []document_list_search_record.WhereClause{
+		protected,
+		{Profiles: &document.WhereClause{PrivateActiveNin: &noOperands}},
+		{PrivateProfiles: &document.WhereClause{ActiveGt: &no}},
+	} {
+		trace.Statement = ""
+		result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
+			visible != (Projection{}) || trace.Statement != "" {
+			t.Fatalf("protected Boolean filter reached PostgreSQL: %+v, %+v, %v", result, visible, err)
+		}
+	}
+}
