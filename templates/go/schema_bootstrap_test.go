@@ -38,7 +38,8 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if strings.HasPrefix(file.Path, "generated/internal/postgres_patch/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
+		if strings.HasPrefix(file.Path, "generated/internal/postgres_patch/") ||
+			strings.HasPrefix(file.Path, "generated/internal/postgres_auth/") || strings.HasPrefix(file.Path, "generated/internal/postgres_read/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
 			strings.HasPrefix(file.Path, "generated/mutation/core/") || file.Path == "generated/mutation/typed.go" || file.Path == "generated/mutation/scalar_patch.go" ||
 			strings.HasPrefix(file.Path, "generated/mutation/fields/create_record/") ||
 			strings.HasPrefix(file.Path, "generated/mutation/fields/scoped_patch/") || strings.HasPrefix(file.Path, "generated/scoped_patch/") || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
@@ -116,7 +117,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/"+name] = data
 		}
-		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go"} {
+		for _, name := range []string{"authorized_create_test.go", "typed_patch_client_test.go", "scalar_read_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)

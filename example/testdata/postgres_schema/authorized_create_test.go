@@ -148,6 +148,12 @@ func TestAuthorizedPostgresCreate(t *testing.T) {
 
 func createFixtureStore(t *testing.T, ctx context.Context, trace ...pgx.QueryTracer) postgres_binding.Store {
 	t.Helper()
+	stores, _ := createFixtureStores(t, ctx, trace...)
+	return stores[postgres_record.StoreName]
+}
+
+func createFixtureStores(t *testing.T, ctx context.Context, trace ...pgx.QueryTracer) (map[string]postgres_binding.Store, postgres_schema.StoreBindings) {
+	t.Helper()
 	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
 	if err != nil || port == 0 {
 		t.Fatal("expected the disposable loopback PostgreSQL fixture port")
@@ -194,7 +200,7 @@ func createFixtureStore(t *testing.T, ctx context.Context, trace ...pgx.QueryTra
 	if err != nil {
 		t.Fatal(err)
 	}
-	return stores[postgres_record.StoreName]
+	return stores, schemaBindings
 }
 
 func assertCreateCount(t *testing.T, ctx context.Context, store postgres_binding.Store, want int) {

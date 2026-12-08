@@ -137,12 +137,18 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
 }
 
 func normalize(row Row) (Row, error) {
+    return normalizeSelected(row, nil)
+}
+
+func normalizeSelected(row Row, selected map[string]bool) (Row, error) {
     var err error
     row.Id, err = postgres_value.NormalizeID(row.Id)
     if err != nil {
         return Row{}, fmt.Errorf("field id: %w", err)
     }
     {{- range .Fields }}
+    {{- if or .Required (and (or .Codec .EnumPackage) (not .Map)) }}
+    if selected == nil || selected[{{quote .Name}}] {
     {{- if .Required }}
     if row.{{ .GoName }} == nil {
         return Row{}, fmt.Errorf("field %q is required", {{ quote .Name }})
@@ -167,6 +173,8 @@ func normalize(row Row) (Row, error) {
         if err := {{ .EnumPackage }}.Validate(*row.{{ .GoName }}); err != nil {
             return Row{}, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
         }
+    }
+    {{- end }}
     }
     {{- end }}
     {{- end }}

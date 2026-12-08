@@ -8,6 +8,7 @@ import (
     "time"
 
     {{quote (print . "actor_trace")}}
+    {{quote (print . "internal/postgres_auth")}}
     {{quote (print . "internal/postgres_binding")}}
     {{quote (print . "internal/postgres_predicate")}}
     mutation {{quote (print . "mutation/core")}}
@@ -45,43 +46,21 @@ func PrepareAuthorized(ctx context.Context, store postgres_binding.Store, table 
     if err := ctx.Err(); err != nil {
         return AuthorizedPatch{}, err
     }
-    identity, err := patchActorIdentity(actor)
+    identity, err := postgres_auth.ActorIdentity(actor)
     if err != nil {
         return AuthorizedPatch{}, err
     }
     schema := postgres_predicate.Schema(table.Columns)
-    read, write, err := mutation.AuthorizeMutation(schema, policy, identity, request, func(field mutation.FieldSpec, value string) (string, bool) {
-        if table.Columns[field.Name].Type != "pg_catalog.text" {
-            return "", false
-        }
-        _, err := field.Encode(value)
-        return value, err == nil
-    })
+    read, write, err := mutation.AuthorizeMutation(schema, policy, identity, request, postgres_auth.ScopeEncoder(table.Columns))
     if err != nil {
         return AuthorizedPatch{}, err
     }
 
-    scope := mutation.And(scopePredicate(policy.Model, read), scopePredicate(policy.Model, write))
+    scope := mutation.And(postgres_auth.Predicate(policy.Model, read), postgres_auth.Predicate(policy.Model, write))
     trace := actor_trace.Model{ActorId: identity.ID, ActorType: identity.Type, ActorName: identity.Name, At: time.Now()}
     patch, err := prepare(table, request, scope, trace)
     if err != nil {
         return AuthorizedPatch{}, err
     }
     return AuthorizedPatch{store: store, name: store.Table(table.Name), patch: patch, identity: identity}, nil
-}
-
-func scopePredicate(model string, scope mutation.Scope[string]) mutation.Predicate {
-    if len(scope) == 1 && len(scope[0]) == 0 {
-        return mutation.NewField[string](mutation.FieldSpec{Model: model, Name: "id"}).Exists()
-    }
-
-    alternatives := make([]mutation.Predicate, 0, len(scope))
-    for _, grant := range scope {
-        terms := make([]mutation.Predicate, 0, len(grant))
-        for _, term := range grant {
-            terms = append(terms, mutation.NewField[string](term.Field).Eq(term.Operand))
-        }
-        alternatives = append(alternatives, mutation.And(terms...))
-    }
-    return mutation.Or(alternatives...)
 }
