@@ -11,6 +11,10 @@ objects:
         type: timestamp
       - name: reviewed
         type: bool
+      - name: sequence
+        type: int64
+      - name: signedRank
+        type: int32
 
   - name: TaskReservation
     fields:

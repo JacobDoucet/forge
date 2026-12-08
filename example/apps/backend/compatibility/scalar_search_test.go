@@ -439,3 +439,57 @@ func TestLegacyMongoNestedBooleanFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedIntegerFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const missing = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const zero = "000000000000000000000004"
+	const precise = "000000000000000000000005"
+	const adjacent = "000000000000000000000006"
+	const wrongType = "000000000000000000000007"
+	const maximum = "000000000000000000000008"
+	const minimum = "000000000000000000000009"
+	const exact = int64(9007199254740993)
+	embedded := func(fields bson.M) bson.M { return bson.M{"detail": fields} }
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, missing), "reservation": embedded(bson.M{})},
+		bson.M{"_id": searchObjectID(t, explicitNull), "reservation": embedded(bson.M{"sequence": nil, "signedRank": nil})},
+		bson.M{"_id": searchObjectID(t, zero), "reservation": embedded(bson.M{"sequence": int64(0), "signedRank": int32(-1 << 31)})},
+		bson.M{"_id": searchObjectID(t, precise), "reservation": embedded(bson.M{"sequence": exact, "signedRank": int32(1<<31 - 1)})},
+		bson.M{"_id": searchObjectID(t, adjacent), "reservation": embedded(bson.M{"sequence": exact - 1, "signedRank": int32(0)})},
+		bson.M{"_id": searchObjectID(t, wrongType), "reservation": embedded(bson.M{"sequence": "0", "signedRank": "0"})},
+		bson.M{"_id": searchObjectID(t, maximum), "reservation": embedded(bson.M{"sequence": int64(1<<63 - 1)})},
+		bson.M{"_id": searchObjectID(t, minimum), "reservation": embedded(bson.M{"sequence": int64(-1 << 63)})},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		leaf task_comment.WhereClause
+		want []string
+	}{
+		{"exact above float precision", task_comment.WhereClause{SequenceEq: scalarSearchValue(exact)}, []string{precise}},
+		{"zero rejects a string", task_comment.WhereClause{SequenceEq: scalarSearchValue(int64(0))}, []string{zero}},
+		{"signed int64 minimum", task_comment.WhereClause{SequenceEq: scalarSearchValue(int64(-1 << 63))}, []string{minimum}},
+		{"signed int64 maximum", task_comment.WhereClause{SequenceEq: scalarSearchValue(int64(1<<63 - 1))}, []string{maximum}},
+		{"exclusive comparison preserves precision", task_comment.WhereClause{SequenceGt: scalarSearchValue(exact - 1), SequenceLte: scalarSearchValue(exact)}, []string{precise}},
+		{"negative membership includes absences", task_comment.WhereClause{SequenceNin: scalarSearchValue([]int64{0, exact})}, []string{absent, missing, explicitNull, adjacent, wrongType, maximum, minimum}},
+		{"int32 signed bounds", task_comment.WhereClause{SignedRankIn: scalarSearchValue([]int32{-1 << 31, 1<<31 - 1})}, []string{zero, precise}},
+		{"int32 upper bound excludes missing", task_comment.WhereClause{SignedRankLt: scalarSearchValue(int32(1))}, []string{zero, adjacent}},
+		{"raw presence includes null and wrong type", task_comment.WhereClause{SequenceExists: scalarSearchValue(true)}, []string{explicitNull, zero, precise, adjacent, wrongType, maximum, minimum}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Reservation: &task_reservation.WhereClause{Detail: &tc.leaf}}
+			got := searchMongoFixtureIDs(t, ctx, col, where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

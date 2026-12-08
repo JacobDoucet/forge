@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/JacobDoucet/forge/internal/postgres"
+	"github.com/JacobDoucet/forge/types"
 )
 
 type postgresSearchDocumentField struct {
@@ -66,6 +67,21 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 			fields = append(fields, postgresSearchDocumentField{
 				Name: name, SQL: column, Path: current, Type: "pg_catalog.bool",
 				Encode: "mutation.EncodeScalar[bool]",
+			})
+		case member.LogicalType == string(types.FieldTypeInt32):
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Path: current, Type: "pg_catalog.int4",
+				Encode: "mutation.EncodeScalar[int32]",
+			})
+		case member.LogicalType == string(types.FieldTypeInt64):
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Path: current, Type: "pg_catalog.int8",
+				Encode: "mutation.EncodeScalar[int64]",
+			})
+		case member.LogicalType == string(types.FieldTypeInt):
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Path: current, Type: "pg_catalog.int8",
+				Encode: "postgres_predicate.Operand(func(v int) (int64, error) { return int64(v), nil })",
 			})
 		}
 	}

@@ -48,8 +48,8 @@ func renderPostgresTemplate(name, source string, data any) ([]byte, error) {
 }
 
 type postgresRecordField struct {
-	Name, GoName, Type, Codec, EnumPackage, DocumentPackage string
-	Required, Array, Map, DocumentList                      bool
+	Name, GoName, Type, LogicalType, Codec, EnumPackage, DocumentPackage string
+	Required, Array, Map, DocumentList                                   bool
 }
 
 type postgresRecordPlan struct {
