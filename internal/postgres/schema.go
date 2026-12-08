@@ -142,6 +142,13 @@ func planColumn(registry types.Registry, name Identifier, field types.Field, emb
 	if _, isRef := field.ParseRef(); isRef {
 		return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
 	}
+	if value, isMap := field.ParseKeyVal(); isMap {
+		if err := validateJSONValue(registry, value, embedded); err != nil {
+			return Column{}, fmt.Errorf("map value: %w", err)
+		}
+		column.Kind = JSONObject
+		return column, nil
+	}
 	fieldType, isList := field.ParseList()
 	if !isList {
 		fieldType = field.Type

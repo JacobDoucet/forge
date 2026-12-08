@@ -16,7 +16,8 @@ func TestRenderDDLRejectsUnsupportedEmbeddedShapes(t *testing.T) {
 		{name: "cycle", typeName: "List<Profile>", want: `Profile.details: recursive embedded object "Profile"`},
 		{name: "reference", typeName: "List<ParentRef<Document>>", want: `Profile.details: reference type`},
 		{name: "persisted object", typeName: "Document", want: `Profile.details: object "Document" has a collection`},
-		{name: "typed map", typeName: "KeyVal<string>", want: `Profile.details: unsupported PostgreSQL storage type`},
+		{name: "nested map wrapper", typeName: "KeyVal<List<string>>", want: `Profile.details: unsupported PostgreSQL storage type`},
+		{name: "map cycle", typeName: "KeyVal<Profile>", want: `Profile.details: recursive embedded object "Profile"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := schemaRegistry(t)
