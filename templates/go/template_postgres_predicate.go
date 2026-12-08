@@ -51,12 +51,13 @@ func renderPostgresPredicate(params GenParams, table postgres.Table, record post
 		return nil, fmt.Errorf("missing PostgreSQL updated trace column")
 	}
 	for _, actor := range params.Registry.ListActors() {
-		key := "updatedBy" + utils.UCC(actor.Name)
+		actorType := utils.UCC(actor.Name)
+		key := "updatedBy" + actorType
 		column, found := auditColumns[key]
 		if !found {
 			return nil, fmt.Errorf("missing PostgreSQL trace column %q", key)
 		}
-		plan.UpdatedBy[actor.Name] = column
+		plan.UpdatedBy[actorType] = column
 	}
 	imports := make(map[string]bool)
 	for _, column := range table.Columns {

@@ -253,7 +253,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 	}
 	worker := types.Object{
-		Name:       "Worker",
+		Name:       "worker",
 		Fields:     []types.Field{{Name: "identity", Type: "string", Required: true}},
 		Actor:      types.Actor{Id: "id", Username: "{identity}"},
 		Collection: []types.Collection{{Name: "workers", Store: "work"}},
@@ -312,7 +312,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
