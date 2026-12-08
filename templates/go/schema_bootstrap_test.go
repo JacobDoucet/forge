@@ -245,6 +245,9 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Name: "CreateRecord",
 		Fields: []types.Field{
 			{Name: "counter32", Type: "int32"},
+			{Name: "counter64", Type: "int64"},
+			{Name: "enabled", Type: "bool"},
+			{Name: "state", Type: "State"},
 			{Name: "label", Type: "string", Required: true},
 			{Name: "tenantId", Type: "string", Required: true},
 			{Name: "occurredAt", Type: "timestamp"},

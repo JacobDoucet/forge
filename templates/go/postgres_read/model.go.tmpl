@@ -18,6 +18,8 @@ var readAuditColumns = map[string]string{
     {{- end}}
 }
 
+var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns)
+
 type ReadAuthority struct {
     scope postgres_read.Authority
 }
@@ -28,7 +30,7 @@ func AuthorizeRead(ctx context.Context, store postgres_binding.Store, actor perm
 }
 
 func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
-    return postgres_read.AuthorizeSearchFilter(ctx, store, StoreName, predicateColumns, postgresAccessPolicy, actor, predicate, offset)
+    return postgres_read.AuthorizeSearchFilter(ctx, store, StoreName, searchColumns, postgresAccessPolicy, actor, predicate, offset)
 }
 
 func (authority ReadAuthority) SameActor(actor permissions.Actor) bool {
@@ -70,7 +72,7 @@ func (authority ReadAuthority) read(ctx context.Context, id string, selection []
 }
 
 func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, bounds postgres_read.PageBounds) ([]FullRow, []string, int64, error) {
-    page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, sort, bounds)
+    page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, searchColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, sort, bounds)
     if err != nil {
         return nil, nil, 0, err
     }

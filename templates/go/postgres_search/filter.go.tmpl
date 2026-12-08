@@ -27,7 +27,7 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
     {{- range .Options }}
     if where.{{.Property}} != nil {
         {{- if .Comparison }}
-        terms = append(terms, postgresSearchComparison({{quote .Field}}, *where.{{.Property}}, {{.Negated}}))
+        terms = append(terms, postgresSearchComparison({{quote .Field}}, *where.{{.Property}}, mutation.{{.Comparison}}))
         {{- else if .Membership }}
         values := *where.{{.Property}}
         if len(values) > mutation.MaxPredicateOperands {
@@ -45,12 +45,23 @@ func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, erro
     return mutation.Where(mutation.And(terms...)), nil
 }
 
-func postgresSearchComparison[T any](name string, value T, negated bool) mutation.Predicate {
+func postgresSearchComparison[T any](name string, value T, operator mutation.Kind) mutation.Predicate {
     field := mutation.NewField[T](mutation.FieldSpec{Model: {{quote .Model}}, Name: name})
-    if negated {
+    switch operator {
+    case mutation.Eq:
+        return field.Eq(value)
+    case mutation.Ne:
         return field.Ne(value)
+    case mutation.Gt:
+        return field.Gt(value)
+    case mutation.Gte:
+        return field.Gte(value)
+    case mutation.Lt:
+        return field.Lt(value)
+    case mutation.Lte:
+        return field.Lte(value)
     }
-    return field.Eq(value)
+    return mutation.Predicate{}
 }
 
 func postgresSearchMembership[T any](name string, values []T, negated bool) mutation.Predicate {

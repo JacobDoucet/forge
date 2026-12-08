@@ -12,6 +12,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/actor_trace"
 	"example.com/forge-bootstrap-fixture/generated/create_record"
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
+	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_binding"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/create_record"
 	scoped "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/scoped_patch"
@@ -32,12 +33,17 @@ func TestGeneratedScalarSearchFilter(t *testing.T) {
 	const missing = "00000000000000000000000d"
 	const explicitNull = "00000000000000000000000e"
 	const text = "O'Reilly $1"
+	start := time.Date(2026, time.December, 8, 9, 14, 2, 123000000, time.FixedZone("fixture", -5*60*60))
+	end := start.Add(time.Millisecond)
 	table := store.Table(record.TableName)
 	if _, err := store.Executor().Exec(ctx, "INSERT INTO "+table+`
-		(id,label,"tenantId",guarded,"counter32")
-		VALUES ($1,'first','tenant',$6,2),($2,'second','tenant',$7,2),
-		       ($3,'empty','tenant','',0),($4,'missing','tenant',NULL,NULL),
-		       ($5,'null','tenant',NULL,NULL)`, first, second, empty, missing, explicitNull, text, strings.ToLower(text)); err != nil {
+        (id,label,"tenantId",guarded,"counter32","occurredAt","counter64",enabled,state)
+        VALUES ($1,'first','tenant',$6,2,$8,9223372036854775807,true,'ready'),
+               ($2,'second','tenant',$7,2,$9,-1,false,'draft'),
+               ($3,'empty','tenant','',0,NULL,0,false,NULL),
+               ($4,'missing','tenant',NULL,NULL,NULL,NULL,NULL,NULL),
+               ($5,'null','tenant',NULL,NULL,NULL,NULL,NULL,NULL)`,
+		first, second, empty, missing, explicitNull, text, strings.ToLower(text), start, end); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,6 +69,14 @@ func TestGeneratedScalarSearchFilter(t *testing.T) {
 		{"nil slice negative membership", create_record.WhereClause{GuardedNin: &nilMembers}, []string{first, second, empty, missing, explicitNull}},
 		{"canonical ID negative membership", create_record.WhereClause{IdNin: searchValue([]string{strings.ToUpper(first), missing})}, []string{second, empty, explicitNull}},
 		{"negative conjunction on one field", create_record.WhereClause{GuardedNe: searchValue(text), GuardedIn: searchValue([]string{text, ""})}, []string{empty}},
+
+		{"inclusive zero and exclusive upper bound", create_record.WhereClause{Counter32Gte: searchValue(int32(0)), Counter32Lt: searchValue(int32(2))}, []string{empty}},
+		{"exclusive zero and inclusive upper bound", create_record.WhereClause{Counter32Gt: searchValue(int32(0)), Counter32Lte: searchValue(int32(2))}, []string{first, second}},
+		{"binary text order", create_record.WhereClause{GuardedGt: searchValue(""), GuardedLt: searchValue("o'")}, []string{first}},
+		{"normalized timestamp range", create_record.WhereClause{OccurredAtGt: searchValue(start.Add(900 * time.Microsecond)), OccurredAtLte: searchValue(end.Add(900 * time.Microsecond))}, []string{second}},
+		{"boolean range", create_record.WhereClause{EnabledGt: searchValue(false)}, []string{first}},
+		{"enum range", create_record.WhereClause{StateGt: searchValue(enum_state.Draft)}, []string{first}},
+		{"int64 range", create_record.WhereClause{Counter64Gte: searchValue(int64(1<<63 - 1))}, []string{first}},
 		{"same field conjunction", create_record.WhereClause{GuardedEq: searchValue(text), GuardedIn: searchValue([]string{""})}, nil},
 		{"conjunction", create_record.WhereClause{GuardedIn: searchValue([]string{text, ""}), Counter32Eq: searchValue(int32(0))}, []string{empty}},
 	} {
@@ -85,6 +99,13 @@ func TestGeneratedScalarSearchFilter(t *testing.T) {
 			}
 		})
 	}
+
+	// A text range permitted by Search must not widen a typed mutation guard.
+	textField := core.NewField[string](core.FieldSpec{Model: "CreateRecord", Name: "guarded"})
+	if sql, args, err := record.CompilePredicate(textField.Gt(""), 0); sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("search ordering widened mutation predicates: %q, %v, %v", sql, args, err)
+	}
+
 }
 
 func TestGeneratedScalarSearchRejectsUnsupportedAndInvalidTerms(t *testing.T) {

@@ -5,6 +5,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "maps"
     "reflect"
     "slices"
     "strings"
@@ -55,6 +56,19 @@ func Authorize(ctx context.Context, store postgres_binding.Store, storeName, tab
         return Authority{}, err
     }
     return authority, nil
+}
+
+// OrderedSearchColumns grants comparisons to scalar search metadata without
+// widening the ordered mutation capabilities generated from the original map.
+func OrderedSearchColumns(columns map[string]postgres_predicate.Column) map[string]postgres_predicate.Column {
+    search := maps.Clone(columns)
+    for name, column := range search {
+        if name != "id" {
+            column.Spec.Ordered = true
+            search[name] = column
+        }
+    }
+    return search
 }
 
 // AuthorizeSearchFilter combines a trusted read scope with a validated caller
