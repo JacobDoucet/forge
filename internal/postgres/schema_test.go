@@ -95,7 +95,7 @@ func TestPlanRejectsUnsupportedSchema(t *testing.T) {
 		{name: "nested array", field: types.Field{Name: "tags", Type: "List<List<string>>"}, want: `field "tags": unsupported PostgreSQL storage type`},
 		{name: "timestamp array", field: types.Field{Name: "times", Type: "List<timestamp>"}, want: `field "times": unsupported PostgreSQL storage type`},
 		{name: "enum array", field: types.Field{Name: "states", Type: "List<State>"}, want: `field "states": unsupported PostgreSQL storage type`},
-		{name: "reference array", field: types.Field{Name: "ownerIds", Type: "List<Ref<User>>"}, want: `field "ownerIds": unsupported PostgreSQL storage type`},
+		{name: "reference array with missing target", field: types.Field{Name: "ownerIds", Type: "List<Ref<User>>"}, want: `field "ownerIds": unknown reference target "User"`},
 		{name: "missing reference target", field: types.Field{Name: "ownerId", Type: "Ref<User>"}, want: `field "ownerId": unknown reference target "User"`},
 		{name: "numeric enum", field: types.Field{Name: "priority", Type: "Priority"}, want: `field "priority": unsupported PostgreSQL storage type`},
 		{name: "invalid enum", field: types.Field{Name: "state2", Type: "Bad"}, want: `enum "Bad" has an invalid or repeated PostgreSQL value`},
