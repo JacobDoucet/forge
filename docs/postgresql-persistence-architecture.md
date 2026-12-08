@@ -41,6 +41,8 @@ The generated `persistence/postgres_schema` package accepts a pgx pool and expec
 
 Keep public model and reference IDs as opaque strings. Use canonical lowercase 24-digit hexadecimal IDs for new PostgreSQL collection models, compatible with an existing Mongo ObjectID's canonical string. Generate them in the application with cryptographically secure randomness, independently of the Mongo driver, and enforce uniqueness through the primary key. Translate database uniqueness conflicts through the generated error boundary. Applications must treat IDs as opaque and use an explicit creation timestamp for chronology. Use a checked `text COLLATE "C"` representation so equality and ordering of canonical strings are exact. Adapters may parse equivalent uppercase hex on input where the existing contract accepts it, then store and emit canonical lowercase. Keep existing Mongo generation, parsing and exposed Mongo-specific types. A custom backend whose IDs fall outside this domain requires an explicit compatible external-reference codec before it can be targeted. Forge does not silently rewrite custom IDs. Preserving existing IDs in a future data transfer does not authorize a transfer.
 
+The generated `persistence/postgres_value` package implements canonical ID generation and normalization. Text and timestamp helpers retain SQL NULL independently of empty or zero values. Text validation preserves supported UTF-8, and time normalization uses UTC milliseconds within the existing Go wire format's year range. The pgx fixture verifies these values against the rendered PostgreSQL schema.
+
 | Logical field | PostgreSQL representation |
 | --- | --- |
 | `bool`, `string`, enum | `boolean`, binary-comparable `text`, checked `text` with declared enum wire values |

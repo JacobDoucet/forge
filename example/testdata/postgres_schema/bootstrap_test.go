@@ -20,11 +20,7 @@ import (
 func TestGeneratedBootstrapRoutesAndValidatesStores(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
-	if err != nil || port == 0 {
-		t.Fatal("expected the disposable loopback PostgreSQL fixture port")
-	}
-	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=forge_test dbname=forge_test password=forge_test sslmode=disable", port)
+	dsn := fixtureDSN(t)
 	admin := newPool(t, ctx, dsn, "")
 	work := createStore(t, ctx, admin, dsn, "Work-Notes")
 	audit := createStore(t, ctx, admin, dsn, "audit")
@@ -66,7 +62,7 @@ func TestGeneratedBootstrapRoutesAndValidatesStores(t *testing.T) {
 	if _, err := work.Pool.Exec(ctx, "INSERT INTO notes (id, label) VALUES ($1, $2)", "0123456789abcdef01234567", "label"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = work.Pool.Exec(ctx, "INSERT INTO notes (id, label) VALUES ($1, $2)", "0123456789abcdef01234568", "label")
+	_, err := work.Pool.Exec(ctx, "INSERT INTO notes (id, label) VALUES ($1, $2)", "0123456789abcdef01234568", "label")
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
 		t.Fatalf("expected generated Note index to reject a duplicate label, got %v", err)
@@ -86,6 +82,15 @@ func TestGeneratedBootstrapRoutesAndValidatesStores(t *testing.T) {
 	if err := conflictedWork.Pool.QueryRow(ctx, "SELECT marker FROM notes").Scan(&marker); err != nil || marker != "existing" {
 		t.Fatalf("existing table marker = %q, err = %v", marker, err)
 	}
+}
+
+func fixtureDSN(t *testing.T) string {
+	t.Helper()
+	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
+	if err != nil || port == 0 {
+		t.Fatal("expected the disposable loopback PostgreSQL fixture port")
+	}
+	return fmt.Sprintf("host=127.0.0.1 port=%d user=forge_test dbname=forge_test password=forge_test sslmode=disable", port)
 }
 
 func newPool(t *testing.T, ctx context.Context, dsn, schema string) *pgxpool.Pool {
