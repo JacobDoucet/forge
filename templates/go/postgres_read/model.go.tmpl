@@ -95,7 +95,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
     },
     {{- end}}
     {{- range .SearchDocuments }}
-    {{- if not .ProjectionOnly }}
+    {{- if or (not .ProjectionOnly) .ListTextMember }}
     {{quote .Name}}: {
         {{- if .Path}}
         SQL: {{quote .SQL}},
@@ -103,6 +103,9 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
         JSONPath: []string{ {{- range .Path}} {{quote .}}, {{- end}} },
         {{- if .JSONList}}
         JSONList: true,
+        {{- end}}
+        {{- if .ListTextMember}}
+        ListTextMember: true,
         {{- end}}
         {{- if .EnumValues}}
         EnumValues: []string{ {{- range .EnumValues}} {{quote .}}, {{- end}} },
@@ -112,7 +115,9 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             Model: {{quote $.Model}},
             Name: {{quote .Name}},
             Path: {{quote .Name}},
-            {{- if .JSONList}}
+            {{- if .ListTextMember}}
+            Encode: {{.Encode}},
+            {{- else if .JSONList}}
             Array: true,
             {{- if .Encode}}
             Ordered: true,
@@ -142,7 +147,7 @@ func AuthorizeRead(ctx context.Context, store postgres_binding.Store, actor perm
 }
 
 func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
-    return postgres_read.AuthorizeSearchFilter(ctx, store, StoreName, predicateColumns, searchColumns, postgresAccessPolicy, actor, predicate, offset)
+    return postgres_read.AuthorizeSearchFilter(ctx, store, StoreName, predicateColumns, searchColumns, {{if .PageMembers}}readPageMembers{{else}}nil{{end}}, postgresAccessPolicy, actor, predicate, offset)
 }
 
 func (authority ReadAuthority) SameActor(actor permissions.Actor) bool {

@@ -16,7 +16,7 @@ const maxParameters = 65535
 type Column struct {
     SQL, Type string
     JSONPath, EnumValues []string
-    JSONList bool
+    JSONList, ListTextMember bool
     Spec mutation.FieldSpec
 }
 
@@ -56,9 +56,14 @@ func Compile(columns map[string]Column, predicate mutation.Predicate, offset int
     return compile(columns, predicate, offset, Schema(columns).ValidatePredicate)
 }
 
+// SearchSchema binds the list-member allowlist to the typed search columns.
+func SearchSchema(columns map[string]Column) mutation.SearchSchema {
+    return Schema(columns).ForSearch(func(name string) bool { return columns[name].ListTextMember })
+}
+
 // CompileSearch preserves empty membership after caller field authorization.
 func CompileSearch(columns map[string]Column, predicate mutation.Predicate, offset int) (string, []any, error) {
-    return compile(columns, predicate, offset, Schema(columns).ValidateSearchPredicate)
+    return compile(columns, predicate, offset, SearchSchema(columns).ValidatePredicate)
 }
 
 func compile(columns map[string]Column, predicate mutation.Predicate, offset int, validate func(mutation.Predicate) error) (string, []any, error) {
@@ -109,6 +114,13 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     }
     kind := predicate.Kind()
     values := predicate.Values()
+    var listSource string
+    if column.ListTextMember {
+        if kind != mutation.Eq || len(column.JSONPath) != 1 {
+            return "", fmt.Errorf("%w: PostgreSQL document-list members require direct text equality", mutation.ErrUnsupported)
+        }
+        listSource, column.SQL = column.SQL, "list_item.element"
+    }
     if len(values) == 0 && (!column.JSONList || column.Spec.Encode != nil) {
         // The validator permits empty membership only in search. Its field
         // was already resolved and checked even though no SQL value is read.
@@ -238,6 +250,9 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         }
     }
     total := "COALESCE(" + comparison + ", FALSE)"
+    if listSource != "" {
+        return fmt.Sprintf("(EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) 'array' THEN %s ELSE '[]'::pg_catalog.jsonb END) AS list_item(element) WHERE %s))", listSource, listSource, total), nil
+    }
     if kind == mutation.Ne || kind == mutation.NotIn {
         return "(NOT " + total + ")", nil
     }
