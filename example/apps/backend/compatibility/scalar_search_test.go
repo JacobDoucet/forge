@@ -60,6 +60,9 @@ func TestLegacyMongoScalarSearchFilter(t *testing.T) {
 		{"empty membership", task.WhereClause{DescriptionIn: scalarSearchValue([]string{})}, nil},
 		{"nil slice membership", task.WhereClause{DescriptionIn: &nilMembers}, nil},
 		{"canonical ID", task.WhereClause{IdEq: scalarSearchValue(strings.ToUpper(first))}, []string{first}},
+
+		{"canonical ID exists", task.WhereClause{IdExists: scalarSearchValue(true)}, []string{first, second, empty, missing, explicitNull}},
+		{"canonical ID missing", task.WhereClause{IdExists: scalarSearchValue(false)}, nil},
 		{"canonical ID membership", task.WhereClause{IdIn: scalarSearchValue([]string{strings.ToUpper(first), missing})}, []string{first, missing}},
 		{"inequality includes absence", task.WhereClause{DescriptionNe: scalarSearchValue(text)}, []string{second, empty, missing, explicitNull}},
 		{"zero inequality", task.WhereClause{Counter32Ne: scalarSearchValue(int32(0))}, []string{first, second, missing, explicitNull}},
@@ -213,6 +216,7 @@ func TestLegacyMongoNestedTextFilters(t *testing.T) {
 	const emptyText = "000000000000000000000004"
 	const match = "000000000000000000000005"
 	const other = "000000000000000000000006"
+	const nullAncestor = "000000000000000000000007"
 	const literal = "O'Reilly $3"
 	embedded := func(value any) bson.M {
 		return bson.M{"detail": bson.M{"text": value}}
@@ -224,6 +228,7 @@ func TestLegacyMongoNestedTextFilters(t *testing.T) {
 		bson.M{"_id": searchObjectID(t, emptyText), "reservation": embedded("")},
 		bson.M{"_id": searchObjectID(t, match), "reservation": embedded(literal)},
 		bson.M{"_id": searchObjectID(t, other), "reservation": embedded(strings.ToLower(literal))},
+		bson.M{"_id": searchObjectID(t, nullAncestor), "reservation": bson.M{"detail": nil}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -239,13 +244,18 @@ func TestLegacyMongoNestedTextFilters(t *testing.T) {
 		where task.WhereClause
 		want  []string
 	}{
-		{"empty embedded clause", task.WhereClause{Reservation: &task_reservation.WhereClause{}}, []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other}},
+		{"empty embedded clause", task.WhereClause{Reservation: &task_reservation.WhereClause{}}, []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor}},
 		{"equality", nested(task_comment.WhereClause{TextEq: scalarSearchValue(literal)}), []string{match}},
 		{"membership", nested(task_comment.WhereClause{TextIn: scalarSearchValue([]string{literal, ""})}), []string{emptyText, match}},
 		{"same-leaf conjunction", nested(task_comment.WhereClause{TextEq: scalarSearchValue(literal), TextIn: scalarSearchValue([]string{literal, ""})}), []string{match}},
 		{"contradictory same-leaf conjunction", nested(task_comment.WhereClause{TextEq: scalarSearchValue(literal), TextIn: scalarSearchValue([]string{""})}), nil},
 		{"empty list", nested(task_comment.WhereClause{TextIn: scalarSearchValue([]string{})}), nil},
 		{"nil list", nested(task_comment.WhereClause{TextIn: &nilList}), nil},
+
+		{"present includes explicit null", nested(task_comment.WhereClause{TextExists: scalarSearchValue(true)}), []string{explicitNull, emptyText, match, other}},
+		{"missing excludes explicit null", nested(task_comment.WhereClause{TextExists: scalarSearchValue(false)}), []string{missingDocument, missingLeaf, nullAncestor}},
+		{"present and equal", nested(task_comment.WhereClause{TextExists: scalarSearchValue(true), TextEq: scalarSearchValue(literal)}), []string{match}},
+		{"missing and equal", nested(task_comment.WhereClause{TextExists: scalarSearchValue(false), TextEq: scalarSearchValue(literal)}), nil},
 		{"root and nested conjunction", rootAndNested, []string{emptyText}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

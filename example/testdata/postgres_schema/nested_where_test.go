@@ -52,6 +52,7 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 	const emptyText = "000000000000000000000004"
 	const match = "000000000000000000000005"
 	const other = "000000000000000000000006"
+	const nullAncestor = "000000000000000000000007"
 	const literal = "O'Reilly $3"
 	table := store.Table(record.TableName)
 	if _, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
@@ -60,8 +61,9 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
         ($3,'{"empty":{},"attached":{"document":{"count":0,"nullableText":null}}}'),
         ($4,'{"empty":{},"attached":{"document":{"count":0,"nullableText":""}}}'),
         ($5,'{"empty":{},"attached":{"document":{"count":0,"nullableText":"O''Reilly $3","privateText":"hidden"}}}'),
-        ($6,'{"empty":{},"attached":{"document":{"count":0,"nullableText":"o''reilly $3"}}}')`,
-		missingDocument, missingLeaf, explicitNull, emptyText, match, other); err != nil {
+        ($6,'{"empty":{},"attached":{"document":{"count":0,"nullableText":"o''reilly $3"}}}'),
+        ($7,'{"empty":{},"attached":null}')`,
+		missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,13 +75,18 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 		where nested_record.WhereClause
 		want  []string
 	}{
-		{"empty embedded clause", nested_record.WhereClause{Body: &envelope.WhereClause{}}, []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other}},
+		{"empty embedded clause", nested_record.WhereClause{Body: &envelope.WhereClause{}}, []string{missingDocument, missingLeaf, explicitNull, emptyText, match, other, nullAncestor}},
 		{"equality", nestedWhere(document.WhereClause{NullableTextEq: nestedValue(literal)}), []string{match}},
 		{"membership", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{literal, ""})}), []string{emptyText, match}},
 		{"same-leaf conjunction", nestedWhere(document.WhereClause{NullableTextEq: nestedValue(literal), NullableTextIn: nestedValue([]string{literal, ""})}), []string{match}},
 		{"contradictory same-leaf conjunction", nestedWhere(document.WhereClause{NullableTextEq: nestedValue(literal), NullableTextIn: nestedValue([]string{""})}), nil},
 		{"empty list", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{})}), nil},
 		{"nil list", nestedWhere(document.WhereClause{NullableTextIn: &nilList}), nil},
+
+		{"present includes explicit null", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(true)}), []string{explicitNull, emptyText, match, other}},
+		{"missing excludes explicit null", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(false)}), []string{missingDocument, missingLeaf, nullAncestor}},
+		{"present and equal", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(true), NullableTextEq: nestedValue(literal)}), []string{match}},
+		{"missing and equal", nestedWhere(document.WhereClause{NullableTextExists: nestedValue(false), NullableTextEq: nestedValue(literal)}), nil},
 		{"root and nested conjunction", rootAndNested, []string{emptyText}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,12 +104,19 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 			}
 		})
 	}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, nestedWhere(document.WhereClause{NullableTextExists: nestedValue(true)}), 1)
+	if err != nil || len(args) != 1 || !strings.Contains(filter, "$2::pg_catalog.text[]") {
+		t.Fatalf("nested presence must bind its path without a scalar operand: %q, %v, %v", filter, args, err)
+	}
+
 	for _, tc := range []struct {
 		name  string
 		where nested_record.WhereClause
 		err   error
 	}{
 		{"hidden leaf", nestedWhere(document.WhereClause{PrivateTextEq: nestedValue("hidden")}), core.ErrUnauthorized},
+		{"hidden leaf exists", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(true)}), core.ErrUnauthorized},
+		{"hidden leaf missing", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(false)}), core.ErrUnauthorized},
 		{"hidden leaf with empty membership", nestedWhere(document.WhereClause{PrivateTextIn: nestedValue([]string{})}), core.ErrUnauthorized},
 		{"unsupported sibling", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{}), StateEq: nestedValue(enum_state.Draft)}), core.ErrUnsupported},
 		{"unsupported operator", nestedWhere(document.WhereClause{NullableTextNe: nestedValue("other")}), core.ErrUnsupported},
