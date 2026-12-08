@@ -72,6 +72,26 @@ func EmptyStores(t *testing.T, ctx context.Context, purpose string) map[string]p
 
 func stores(t *testing.T, ctx context.Context, purpose string, initialize bool, tracer []pgx.QueryTracer) map[string]postgres_binding.Store {
 	t.Helper()
+	schemas := Bindings(t, ctx, purpose, tracer...)
+	if initialize {
+		if err := postgres_schema.CreateStoreSchemas(ctx, schemas); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bindings := make(map[string]postgres_binding.Binding, len(schemas))
+	for name, schema := range schemas {
+		bindings[name] = postgres_binding.Binding(schema)
+	}
+	stores, err := postgres_binding.Resolve(ctx, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stores
+}
+
+// Bindings opens temporary store schemas and application-owned pools for a test.
+func Bindings(t *testing.T, ctx context.Context, purpose string, tracer ...pgx.QueryTracer) postgres_schema.StoreBindings {
+	t.Helper()
 	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
 	if err != nil || port == 0 {
 		t.Fatal("expected the disposable loopback PostgreSQL fixture port")
@@ -83,7 +103,6 @@ func stores(t *testing.T, ctx context.Context, purpose string, initialize bool, 
 	}
 	t.Cleanup(admin.Close)
 	schemas := make(postgres_schema.StoreBindings)
-	bindings := make(map[string]postgres_binding.Binding)
 	for _, name := range []string{"work", "audit"} {
 		schema := CreateSchema(t, ctx, admin, "forge_"+purpose+"_"+name)
 		qualified := pgx.Identifier{schema}.Sanitize()
@@ -101,16 +120,6 @@ func stores(t *testing.T, ctx context.Context, purpose string, initialize bool, 
 		}
 		t.Cleanup(pool.Close)
 		schemas[name] = postgres_schema.StoreBinding{Pool: pool, Schema: schema}
-		bindings[name] = postgres_binding.Binding(schemas[name])
 	}
-	if initialize {
-		if err := postgres_schema.CreateStoreSchemas(ctx, schemas); err != nil {
-			t.Fatal(err)
-		}
-	}
-	stores, err := postgres_binding.Resolve(ctx, bindings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return stores
+	return schemas
 }

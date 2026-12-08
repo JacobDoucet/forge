@@ -74,6 +74,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	var files []templates.OutFile
+	var rootModels []postgresRootModel
 	if len(tables) != 0 {
 		compiler, err := renderPostgresTemplate("postgres_predicate", postgresPredicateCompilerTemplate, params.PkgRoot)
 		if err != nil {
@@ -307,6 +308,13 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
+		if supportsLookup && supportsSearch && create != nil && supportsUpdate &&
+			!model.HasAggregation() && !model.HasHTTPMethods() && !model.HasMCPMethods() &&
+			hasPostgresRootLookups(model, uniqueLookups) {
+			rootModels = append(rootModels, postgresRootModel{
+				Model: utils.UCC(table.Model), Package: record.Package, Store: table.Store,
+			})
+		}
 		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
 			Package, PkgRoot                                               string
 			SupportsCreate, SupportsLookup, SupportsSearch, SupportsUpdate bool
@@ -361,6 +369,16 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	files = append(files, documents...)
+	if len(rootModels) != 0 && len(rootModels) == len(tables) && len(params.MongoStores) == 0 &&
+		!slices.ContainsFunc(params.Registry.ListCollections(), func(collection types.Collection) bool {
+			return collection.Type == string(types.CollectionTypeMongo)
+		}) {
+		root, err := renderPostgresRootClient(params, rootModels)
+		if err != nil {
+			return nil, fmt.Errorf("generate PostgreSQL root client: %w", err)
+		}
+		files = append(files, root...)
+	}
 	return files, nil
 }
 

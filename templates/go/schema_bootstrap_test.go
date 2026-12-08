@@ -36,6 +36,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
+		if file.Path == "generated/api/postgres.go" {
+			t.Fatal("generated a PostgreSQL root client for an unsupported collection shape")
+		}
 		if file.Path == "generated/create_record_api/legacy_lookup.go" {
 			for _, method := range []string{"SelectByByPartialLabel", "SelectByByMissingLookupCode", "SelectByByFixedLookupCode"} {
 				if bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) "+method+"(")) {
