@@ -110,7 +110,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go", "authorized_patch_test.go", "scoped_delete_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_search_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go", "authorized_patch_test.go", "scoped_delete_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -200,6 +200,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "active", Type: "bool"},
 		{Name: "emptyText", Type: "string"},
 		{Name: "nullableText", Type: "string"},
+		{Name: "privateText", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "omittedText", Type: "string"},
 		{Name: "observedAt", Type: "timestamp"},
 		{Name: "state", Type: "State"},
@@ -216,7 +217,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "attached", Type: "DocumentLink"},
 		{Name: "empty", Type: "EmptyDetails", Required: true},
 		{Name: "explicitNull", Type: "Document"},
-		{Name: "omitted", Type: "Document"},
+		{Name: "omitted", Type: "Document", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 	}}
 	nested := types.Object{
 		Name:       "NestedRecord",
