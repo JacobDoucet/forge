@@ -23,13 +23,15 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const schemaPath = "generated/persistence/postgres_schema/schema.go"
 	const valuePath = "generated/persistence/postgres_value/value.go"
 	const recordPath = "generated/internal/postgres_record/"
+	const tracePath = "generated/internal/postgres_trace/trace.go"
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if file.Path == schemaPath || file.Path == valuePath || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, "generated/enum_") {
+		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || strings.HasPrefix(file.Path, recordPath) ||
+			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") {
 			generated[file.Path] = file.Data
 		}
 		if file.Path != schemaPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
@@ -39,6 +41,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[schemaPath]) == 0 || len(generated[valuePath]) == 0 {
 		t.Fatal("Go generator did not emit PostgreSQL bootstrap and value codecs")
+	}
+	if len(generated[tracePath]) == 0 {
+		t.Fatal("Go generator did not emit the PostgreSQL actor trace codec")
 	}
 	for _, model := range []string{"event", "note"} {
 		if len(generated[recordPath+model+"/scalar.go"]) == 0 {
@@ -64,7 +69,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -112,7 +117,13 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Collection: []types.Collection{{Name: "notes", Store: "work"}},
 		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note})
+	worker := types.Object{
+		Name:       "Worker",
+		Fields:     []types.Field{{Name: "identity", Type: "string", Required: true}},
+		Actor:      types.Actor{Id: "id", Username: "{identity}"},
+		Collection: []types.Collection{{Name: "workers", Store: "work"}},
+	}
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +132,9 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		byModel[binding.Model] = binding.Collection
 	}
 	registry := types.NewRegistryWithStores(pkgRoot, "", topology.Stores)
+	if err := registry.RegisterIfActor(worker); err != nil {
+		t.Fatal(err)
+	}
 	actorRole := types.Object{Name: "ActorRole", Fields: []types.Field{{Name: "role", Type: "Role"}}}
 	if err := registry.RegisterPermissions(&actorRole, types.PermissionsDef{Rbac: []types.PermissionsRbacDef{{Name: "User"}}}); err != nil {
 		t.Fatal(err)
@@ -129,7 +143,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -137,7 +151,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		}
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
-	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, actorRole, types.Object{Name: "PostgresSchema"}) {
+	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, worker, actorRole, types.Object{Name: "PostgresSchema"}) {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
 		}

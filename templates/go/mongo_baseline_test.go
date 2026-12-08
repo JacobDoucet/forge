@@ -201,6 +201,9 @@ func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 				if strings.HasPrefix(file.Path, "internal/postgres_record/") {
 					t.Errorf("unexpected PostgreSQL scalar record %s", file.Path)
 				}
+				if file.Path == "internal/postgres_trace/trace.go" {
+					t.Error("emitted PostgreSQL actor trace codec without a PostgreSQL model")
+				}
 				if !tc.withMongo && strings.HasPrefix(file.Path, "mutation/") &&
 					strings.Contains(string(file.Data), "go.mongodb.org/mongo-driver") {
 					t.Errorf("unexpected MongoDB import in %s", file.Path)
