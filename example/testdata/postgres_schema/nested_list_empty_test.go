@@ -123,7 +123,6 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		{"protected ancestor", &collection_members.WhereClause{PrivateBranch: &collection_branch.WhereClause{LabelsEmpty: nestedListValue(true)}}, worker, core.ErrUnauthorized},
 		{"document traversal", &collection_members.WhereClause{Profiles: &document.WhereClause{CountEq: nestedListValue(int64(0))}}, super, core.ErrUnsupported},
 		{"text list regex", &collection_members.WhereClause{LabelsLike: nestedListValue("value")}, super, core.ErrUnsupported},
-		{"enum list presence", &collection_members.WhereClause{StatesExists: nestedListValue(true)}, super, core.ErrUnsupported},
 		{"map presence", &collection_members.WhereClause{NumbersExists: nestedListValue(true)}, super, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -512,5 +511,92 @@ func TestGeneratedNestedEnumListFilters(t *testing.T) {
 		if filter != "" || args != nil || !errors.Is(err, tc.want) {
 			t.Fatalf("invalid enum list filter returned %q, %v, %v, want %v", filter, args, err, tc.want)
 		}
+	}
+}
+
+func TestGeneratedNestedScalarListPresence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_list_presence")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const omittedParent = "000000000000000000000002"
+	const nullParent = "000000000000000000000003"
+	const omittedLeaf = "000000000000000000000004"
+	const explicitNull = "000000000000000000000005"
+	const empty = "000000000000000000000006"
+	const populated = "000000000000000000000007"
+	const malformedLeaf = "000000000000000000000008"
+	const malformedParent = "000000000000000000000009"
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),($2,'{}'),($3,'{"deep":null}'),($4,'{"deep":{}}'),
+        ($5,'{"deep":{"labels":null},"states":null}'),
+        ($6,'{"deep":{"labels":[]},"states":[]}'),
+        ($7,'{"deep":{"labels":["match"],"numbers":[1]},"states":["ready"],"flags":[false],"observedAt":["2026-12-08T17:00:00Z"]}'),
+        ($8,'{"deep":{"labels":{}},"states":["unlisted"]}'),($9,'{"deep":[{"labels":[]}]}')`,
+		absent, omittedParent, nullParent, omittedLeaf, explicitNull, empty, populated, malformedLeaf, malformedParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := []string{"deep", "labels"}
+	for _, tc := range []struct {
+		name string
+		body collection_members.WhereClause
+		args []any
+		want []string
+	}{
+		{"raw list presence", collection_members.WhereClause{Deep: &collection_branch.WhereClause{LabelsExists: nestedListValue(true)}}, []any{labels}, []string{explicitNull, empty, populated, malformedLeaf}},
+		{"missing excludes explicit null", collection_members.WhereClause{Deep: &collection_branch.WhereClause{LabelsExists: nestedListValue(false)}}, []any{labels}, []string{absent, omittedParent, nullParent, omittedLeaf, malformedParent}},
+		{"present and empty", collection_members.WhereClause{Deep: &collection_branch.WhereClause{LabelsExists: nestedListValue(true), LabelsEmpty: nestedListValue(true)}}, []any{labels, labels, labels}, []string{explicitNull, empty}},
+		{"missing and empty excludes a malformed parent", collection_members.WhereClause{Deep: &collection_branch.WhereClause{LabelsExists: nestedListValue(false), LabelsEmpty: nestedListValue(true)}}, []any{labels, labels, labels}, []string{absent, omittedParent, nullParent, omittedLeaf}},
+		{"membership and presence", collection_members.WhereClause{Deep: &collection_branch.WhereClause{LabelsIn: nestedListValue([]string{"match"}), LabelsExists: nestedListValue(true)}}, []any{labels, "match", labels}, []string{populated}},
+		{"enum presence has no domain argument", collection_members.WhereClause{StatesExists: nestedListValue(true)}, []any{[]string{"states"}}, []string{explicitNull, empty, populated, malformedLeaf}},
+		{"integer presence", collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersExists: nestedListValue(true)}}, []any{[]string{"deep", "numbers"}}, []string{populated}},
+		{"boolean presence", collection_members.WhereClause{FlagsExists: nestedListValue(true)}, []any{[]string{"flags"}}, []string{populated}},
+		{"timestamp presence", collection_members.WhereClause{ObservedAtExists: nestedListValue(true)}, []any{[]string{"observedAt"}}, []string{populated}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := nested_collection_record.WhereClause{Body: &tc.body}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, "match") || strings.Contains(filter, "labels") {
+				t.Fatalf("unexpected bound presence filter: %q, %v, %v", filter, args, err)
+			}
+			rows, err := store.Executor().Query(ctx, "SELECT id FROM "+table+" WHERE $1::pg_catalog.bool AND "+filter+" ORDER BY id", append([]any{true}, args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v, err=%v", got, tc.want, err)
+			}
+			predicate, err := postgresSearchPredicate(where)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+			if err != nil || total != int64(len(got)) || len(page) != min(len(got), 2) || len(selected) != 0 {
+				t.Fatalf("page and filter disagreed: %+v, %v, %d, %v", page, selected, total, err)
+			}
+		})
+	}
+
+	for _, present := range []bool{true, false} {
+		protected := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{
+			PrivateBranch: &collection_branch.WhereClause{LabelsExists: nestedListValue(present)},
+		}}
+		filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 0)
+		if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+			t.Fatalf("protected presence reached a predicate: %q, %v, %v", filter, args, err)
+		}
+	}
+	where := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{StatesExists: nestedListValue(true)}}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 65534)
+	if err != nil || !strings.Contains(filter, "$65535::pg_catalog.text[]") || !reflect.DeepEqual(args, []any{[]string{"states"}}) {
+		t.Fatalf("presence allocated more than one parameter: %q, %v, %v", filter, args, err)
+	}
+	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, where, 65535)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("presence exceeded the parameter budget: %q, %v, %v", filter, args, err)
 	}
 }
