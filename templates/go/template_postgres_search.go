@@ -49,6 +49,9 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
 	for _, field := range predicate.SearchDocuments {
 		documents[field.Name] = len(field.Path) != 0
+		if field.JSONList {
+			documentLists[field.Name] = true
+		}
 	}
 	var options func(types.Object, string, string) []searchOption
 	options = func(object types.Object, parent, access string) []searchOption {

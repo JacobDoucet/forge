@@ -82,6 +82,9 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
         SQL: {{quote .SQL}},
         Type: {{quote .Type}},
         JSONPath: []string{ {{- range .Path}} {{quote .}}, {{- end}} },
+        {{- if .JSONList}}
+        JSONList: true,
+        {{- end}}
         {{- if .EnumValues}}
         EnumValues: []string{ {{- range .EnumValues}} {{quote .}}, {{- end}} },
         {{- end}}
@@ -90,7 +93,10 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             Model: {{quote $.Model}},
             Name: {{quote .Name}},
             Path: {{quote .Name}},
-            {{- if .Path}}
+            {{- if .JSONList}}
+            Array: true,
+            Object: true,
+            {{- else if .Path}}
             Ordered: true,
             Encode: {{.Encode}},
             {{- else}}

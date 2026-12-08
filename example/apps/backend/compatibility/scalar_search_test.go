@@ -696,3 +696,43 @@ func TestLegacyMongoNestedDocumentSearchProjection(t *testing.T) {
 		delete(want, row.Id)
 	}
 }
+
+func TestLegacyMongoNestedListEmptiness(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const missingParent = "000000000000000000000001"
+	const nullParent = "000000000000000000000002"
+	const missingList = "000000000000000000000003"
+	const nullList = "000000000000000000000004"
+	const emptyList = "000000000000000000000005"
+	const populated = "000000000000000000000006"
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, missingParent)},
+		bson.M{"_id": searchObjectID(t, nullParent), "reservation": nil},
+		bson.M{"_id": searchObjectID(t, missingList), "reservation": bson.M{}},
+		bson.M{"_id": searchObjectID(t, nullList), "reservation": bson.M{"labels": nil, "comments": nil}},
+		bson.M{"_id": searchObjectID(t, emptyList), "reservation": bson.M{"labels": bson.A{}, "comments": bson.A{}}},
+		bson.M{"_id": searchObjectID(t, populated), "reservation": bson.M{"labels": bson.A{"", ""}, "comments": bson.A{bson.M{"text": "value"}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty := []string{missingParent, nullParent, missingList, nullList, emptyList}
+	for _, tc := range []struct {
+		name        string
+		reservation task_reservation.WhereClause
+		want        []string
+	}{
+		{"scalar empty", task_reservation.WhereClause{LabelsEmpty: scalarSearchValue(true)}, empty},
+		{"scalar nonempty", task_reservation.WhereClause{LabelsEmpty: scalarSearchValue(false)}, []string{populated}},
+		{"document empty", task_reservation.WhereClause{CommentsEmpty: scalarSearchValue(true)}, empty},
+		{"document nonempty", task_reservation.WhereClause{CommentsEmpty: scalarSearchValue(false)}, []string{populated}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.reservation})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

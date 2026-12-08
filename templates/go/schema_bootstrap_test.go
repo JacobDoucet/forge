@@ -48,6 +48,8 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
 			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_record/") || strings.HasPrefix(file.Path, "generated/nested_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/nested_collection_record/") || file.Path == "generated/nested_collection_record_api/postgres_search_filter.go" ||
+			strings.HasPrefix(file.Path, "generated/collection_members/") || strings.HasPrefix(file.Path, "generated/collection_branch/") ||
 			strings.HasPrefix(file.Path, "generated/array_record/") || strings.HasPrefix(file.Path, "generated/array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_search_record/") || strings.HasPrefix(file.Path, "generated/document_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/map_record/") || strings.HasPrefix(file.Path, "generated/map_record_api/") ||
@@ -143,6 +145,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			generated["generated/create_record_api/"+name] = data
 		}
 		for path, name := range map[string]string{
+			"generated/nested_collection_record_api/nested_list_empty_test.go":    "nested_list_empty_test.go",
 			"generated/nested_record_api/nested_search_client_test.go":            "nested_search_client_test.go",
 			"generated/nested_record_api/nested_where_test.go":                    "nested_where_test.go",
 			"generated/document_group_api/document_list_where_test.go":            "document_list_where_test.go",
@@ -275,7 +278,10 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "body", Type: "Envelope"}, {Name: "details", Type: "EmptyDetails"}},
 		Collection: []types.Collection{{Name: "nested_records", Store: "work"}},
 	}
+	collectionBranch := types.Object{Name: "CollectionBranch", Fields: []types.Field{{Name: "labels", Type: "List<string>"}}}
 	collections := types.Object{Name: "CollectionMembers", Fields: []types.Field{
+		{Name: "deep", Type: "CollectionBranch"},
+		{Name: "privateBranch", Type: "CollectionBranch", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "documents", Type: "KeyVal<Document>"},
 		{Name: "labels", Type: "List<string>"},
 		{Name: "numbers", Type: "KeyVal<int64>"},
@@ -426,7 +432,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, collectionBranch, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
