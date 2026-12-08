@@ -31,3 +31,5 @@ objects:
         type: List<TaskComment>
       - name: countersByName
         type: KeyVal<int64>
+      - name: scores
+        type: List<int64>

@@ -47,15 +47,14 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 		documentLists[field.Name] = true
 	}
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
-	nestedTextLists := make(map[string]bool)
 	for _, field := range predicate.SearchDocuments {
 		if field.ProjectionOnly {
 			continue
 		}
 		documents[field.Name] = len(field.Path) != 0
 		if field.JSONList {
-			if field.Type == "pg_catalog.text" {
-				nestedTextLists[field.Name] = true
+			if field.Encode != "" {
+				arrays[field.Name] = true
 			} else {
 				documentLists[field.Name] = true
 			}
@@ -75,7 +74,7 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotIn
 					next.Presence = name == "id" && op == SearchOperatorExists
-				} else if arrays[name] || nestedTextLists[name] {
+				} else if arrays[name] {
 					next.ArrayEmpty = op == SearchOperatorIsEmpty
 					next.ArrayElement = op == SearchOperatorEqual || op == SearchOperatorNotEqual
 					if !next.ArrayElement {

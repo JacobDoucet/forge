@@ -110,10 +110,14 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 				case member.EnumPackage != "":
 					collection.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
 				}
-			}
-			if collection.JSONList && collection.StorageType == "string" && member.Codec == "Text" {
-				collection.Type = "pg_catalog.text"
-				collection.Encode = "postgres_predicate.Normalize(postgres_value.Text)"
+				if collection.JSONList {
+					if member.Type == "string" && member.Codec == "Text" {
+						collection.Type = "pg_catalog.text"
+						collection.Encode = "postgres_predicate.Normalize(postgres_value.Text)"
+					} else if sqlType, encode := postgresIntegerSearchOperand(element); sqlType != "" {
+						collection.Type, collection.Encode = sqlType, encode
+					}
+				}
 			}
 			fields = append(fields, collection)
 			continue
@@ -145,15 +149,11 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 			leaf.Type, leaf.Normalize = "pg_catalog.timestamptz", "postgres_value.Timestamp"
 		case member.Type == "bool":
 			leaf.Type, leaf.Encode = "pg_catalog.bool", "mutation.EncodeScalar[bool]"
-		case member.LogicalType == string(types.FieldTypeInt32):
-			leaf.Type, leaf.Encode = "pg_catalog.int4", "mutation.EncodeScalar[int32]"
-		case member.LogicalType == string(types.FieldTypeInt64):
-			leaf.Type, leaf.Encode = "pg_catalog.int8", "mutation.EncodeScalar[int64]"
-		case member.LogicalType == string(types.FieldTypeInt):
-			leaf.Type = "pg_catalog.int8"
-			leaf.Encode = "postgres_predicate.Operand(func(v int) (int64, error) { return int64(v), nil })"
 		default:
-			continue
+			leaf.Type, leaf.Encode = postgresIntegerSearchOperand(member.LogicalType)
+			if leaf.Type == "" {
+				continue
+			}
 		}
 		if leaf.Encode == "" {
 			leaf.Encode = "postgres_predicate.Normalize(" + leaf.Normalize + ")"
@@ -162,4 +162,17 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 
 	}
 	return fields
+}
+
+func postgresIntegerSearchOperand(logicalType string) (string, string) {
+	switch types.FieldType(logicalType) {
+	case types.FieldTypeInt32:
+		return "pg_catalog.int4", "mutation.EncodeScalar[int32]"
+	case types.FieldTypeInt64:
+		return "pg_catalog.int8", "mutation.EncodeScalar[int64]"
+	case types.FieldTypeInt:
+		return "pg_catalog.int8", "postgres_predicate.Operand(func(v int) (int64, error) { return int64(v), nil })"
+	default:
+		return "", ""
+	}
 }

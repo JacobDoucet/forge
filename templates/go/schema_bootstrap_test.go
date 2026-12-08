@@ -398,6 +398,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "numbers", Type: "KeyVal<int64>"},
 		{Name: "observedAt", Type: "List<timestamp>"},
 		{Name: "profiles", Type: "List<Document>"},
+		{Name: "ranks", Type: "List<int32>"},
 		{Name: "secretValues", Type: "KeyVal<string>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "sizes", Type: "List<int64>"},
 		{Name: "states", Type: "List<State>", Required: true},
