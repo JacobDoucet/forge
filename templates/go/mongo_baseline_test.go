@@ -192,6 +192,9 @@ func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 			emitted := make(map[string]bool, len(output))
 			for _, file := range output {
 				emitted[file.Path] = true
+				if file.Path == "persistence/postgres_schema/schema.go" {
+					t.Error("emitted PostgreSQL bootstrap without a PostgreSQL model")
+				}
 				if !tc.withMongo && strings.HasPrefix(file.Path, "mutation/") &&
 					strings.Contains(string(file.Data), "go.mongodb.org/mongo-driver") {
 					t.Errorf("unexpected MongoDB import in %s", file.Path)

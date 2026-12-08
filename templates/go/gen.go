@@ -37,8 +37,14 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 	}
 
 	var outFiles []templates.OutFile
+	schema, err := renderPostgresBootstrap(params.Registry)
+	if err != nil {
+		return nil, fmt.Errorf("generate PostgreSQL schema bootstrap: %w", err)
+	}
+	if schema != nil {
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "persistence/postgres_schema/schema.go", Data: schema})
+	}
 
-	var err error
 	genFile := func(relPath string, newGen func(registry types.Registry) (templates.GoGeneratorFunc, error), modelCtx templates.GoTemplateContext) {
 		genFunc, genErr := newGen(params.Registry)
 		if genErr != nil {

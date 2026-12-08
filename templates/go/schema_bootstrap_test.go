@@ -1,0 +1,125 @@
+package model_template_go
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/JacobDoucet/forge/types"
+)
+
+func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
+	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
+	registry := bootstrapRegistry(t, pkgRoot)
+	files, err := Gen(GenParams{Registry: registry, PkgRoot: pkgRoot, OutDir: "generated/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const schemaPath = "generated/persistence/postgres_schema/schema.go"
+	var schema []byte
+	var modelFound bool
+	for _, file := range files {
+		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
+			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
+		}
+		if file.Path == schemaPath {
+			schema = file.Data
+		} else if bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
+			t.Errorf("unexpected pgx dependency outside the schema package in %s", file.Path)
+		}
+		modelFound = modelFound || file.Path == "generated/postgres_schema/model.go"
+	}
+	if len(schema) == 0 {
+		t.Fatal("Go generator did not emit the PostgreSQL schema bootstrap")
+	}
+	if !modelFound {
+		t.Fatal("logical PostgresSchema model was not emitted separately from bootstrap")
+	}
+
+	t.Run("PostgreSQL", func(t *testing.T) {
+		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" {
+			t.Skip("run task test:postgres with the disposable database")
+		}
+		dir := t.TempDir()
+		fixture := filepath.Join("..", "..", "example", "testdata", "postgres_schema")
+		for _, name := range []string{"go.mod", "go.sum", "bootstrap_test.go"} {
+			data, err := os.ReadFile(filepath.Join(fixture, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := filepath.Join(dir, filepath.FromSlash(schemaPath))
+		if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(out, schema, 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "./...")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generated PostgreSQL schema bootstrap failed: %v\n%s", err, output)
+		}
+	})
+}
+
+func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
+	t.Helper()
+	topology := types.PersistenceTopology{
+		Stores:     map[string]types.StoreEngine{"work": types.StorePostgres, "audit": types.StorePostgres},
+		EventStore: "audit",
+	}
+	note := types.Object{
+		Name:       "Note",
+		Fields:     []types.Field{{Name: "label", Type: "string", Required: true}},
+		Collection: []types.Collection{{Name: "notes", Store: "work"}},
+		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
+	}
+	bindings, err := topology.ResolveBindings([]types.Object{note})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byModel := make(map[string]types.Collection, len(bindings))
+	for _, binding := range bindings {
+		byModel[binding.Model] = binding.Collection
+	}
+	registry := types.NewRegistryWithStores(pkgRoot, "", topology.Stores)
+	actorRole := types.Object{Name: "ActorRole", Fields: []types.Field{{Name: "role", Type: "Role"}}}
+	if err := registry.RegisterPermissions(&actorRole, types.PermissionsDef{Rbac: []types.PermissionsRbacDef{{Name: "User"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RegisterEvent("NoteCreated"); err != nil {
+		t.Fatal(err)
+	}
+	for _, enum := range append(registry.GetEventEnums(), types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note"}}) {
+		if err := registry.RegisterEnum(enum); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
+	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, actorRole, types.Object{Name: "PostgresSchema"}) {
+		if binding, ok := byModel[obj.Name]; ok {
+			obj.Collection = []types.Collection{binding}
+		}
+		if err := registry.RegisterObject(obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registry.BuildRefs(); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
