@@ -201,6 +201,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 					predicatePlan.HasPlainSearchMaps = predicatePlan.HasPlainSearchMaps || !field.PublicInt
 					predicatePlan.HasSearchIntMaps = predicatePlan.HasSearchIntMaps || field.PublicInt
 				case field.JSONList:
+					member.Kind = "array"
 					member.StorageType, member.ElementType = "[]"+field.StorageType, field.StorageType
 					predicatePlan.HasSearchIntLists = predicatePlan.HasSearchIntLists || field.PublicInt
 				}

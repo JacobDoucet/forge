@@ -827,3 +827,51 @@ func TestLegacyMongoDocumentListMemberProjection(t *testing.T) {
 		t.Fatalf("projected document list changed order or values: %+v", rows[present])
 	}
 }
+
+func TestLegacyMongoNestedTextListMembership(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const zero = "000000000000000000000004"
+	const present = "000000000000000000000005"
+	const differentCase = "000000000000000000000006"
+	const literal = "O'Reilly $3"
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, null), "reservation": bson.M{"labels": nil}},
+		bson.M{"_id": searchObjectID(t, empty), "reservation": bson.M{"labels": bson.A{}}},
+		bson.M{"_id": searchObjectID(t, zero), "reservation": bson.M{"labels": bson.A{""}}},
+		bson.M{"_id": searchObjectID(t, present), "reservation": bson.M{"labels": bson.A{literal, literal}}},
+		bson.M{"_id": searchObjectID(t, differentCase), "reservation": bson.M{"labels": bson.A{strings.ToLower(literal)}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := []string{absent, null, empty, zero, present, differentCase}
+	var nilList []string
+	for _, tc := range []struct {
+		name  string
+		where task_reservation.WhereClause
+		want  []string
+	}{
+		{"equal duplicates", task_reservation.WhereClause{LabelsEq: scalarSearchValue(literal)}, []string{present}},
+		{"equal empty text", task_reservation.WhereClause{LabelsEq: scalarSearchValue("")}, []string{zero}},
+		{"binary match", task_reservation.WhereClause{LabelsEq: scalarSearchValue(strings.ToLower(literal))}, []string{differentCase}},
+		{"negative equality", task_reservation.WhereClause{LabelsNe: scalarSearchValue(literal)}, []string{absent, null, empty, zero, differentCase}},
+		{"membership", task_reservation.WhereClause{LabelsIn: scalarSearchValue([]string{literal, ""})}, []string{zero, present}},
+		{"negative membership", task_reservation.WhereClause{LabelsNin: scalarSearchValue([]string{literal, ""})}, []string{absent, null, empty, differentCase}},
+		{"empty membership", task_reservation.WhereClause{LabelsIn: scalarSearchValue([]string{})}, nil},
+		{"nil membership", task_reservation.WhereClause{LabelsIn: &nilList}, nil},
+		{"empty negative membership", task_reservation.WhereClause{LabelsNin: scalarSearchValue([]string{})}, all},
+		{"nil negative membership", task_reservation.WhereClause{LabelsNin: &nilList}, all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
