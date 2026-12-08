@@ -128,10 +128,7 @@ tasks:
     cmds:
       - docker compose -p forge-persistence -f test/persistence/compose.yml up -d --wait mongo
       - task: example:build
-      - cmd: go test -count=1 -timeout=10m ./...
-        dir: example/apps/backend
-        env:
-          FORGE_TEST_MONGO_URI: mongodb://127.0.0.1:27018
+      - cd example/apps/backend && FORGE_TEST_MONGO_URI=mongodb://127.0.0.1:27018 go test -count=1 -timeout=10m ./...
 
   test:postgres:
     desc: Run the PostgreSQL infrastructure smoke test (not adapter conformance)
