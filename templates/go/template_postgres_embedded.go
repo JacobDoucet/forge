@@ -37,7 +37,7 @@ func planPostgresDocument(params GenParams, shape string) (postgresDocumentPlan,
 	}
 	directory := templates.GetGoPackageDirname(obj)
 	plan := postgresDocumentPlan{
-		Package:        "postgres_" + directory,
+		Package:        "postgres_embedded_" + directory,
 		Directory:      directory,
 		DocumentImport: params.PkgRoot + "internal/postgres_document",
 	}

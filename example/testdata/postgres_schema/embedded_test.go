@@ -10,27 +10,29 @@ import (
 
 	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_document"
-	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/profile"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/note"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestGeneratedDocumentValidation(t *testing.T) {
-	valid := postgres_profile.Record{Count: postgres_document.Present(pointer(int64(0)))}
+	valid := postgres_embedded_document.Record{Count: postgres_document.Present(pointer(int64(0)))}
 	for _, tc := range []struct {
 		field string
-		edit  func(*postgres_profile.Record)
+		edit  func(*postgres_embedded_document.Record)
 	}{
-		{"count", func(row *postgres_profile.Record) { row.Count = postgres_document.Present[int64](nil) }},
-		{"emptyText", func(row *postgres_profile.Record) { row.EmptyText = postgres_document.Present(pointer("\x00")) }},
-		{"state", func(row *postgres_profile.Record) {
+		{"count", func(row *postgres_embedded_document.Record) { row.Count = postgres_document.Present[int64](nil) }},
+		{"emptyText", func(row *postgres_embedded_document.Record) {
+			row.EmptyText = postgres_document.Present(pointer("\x00"))
+		}},
+		{"state", func(row *postgres_embedded_document.Record) {
 			row.State = postgres_document.Present(pointer(enum_state.Value("unknown")))
 		}},
 	} {
 		row := valid
 		tc.edit(&row)
-		if data, err := postgres_profile.Encode(&row); data != nil || err == nil || !strings.Contains(err.Error(), tc.field) {
+		if data, err := postgres_embedded_document.Encode(&row); data != nil || err == nil || !strings.Contains(err.Error(), tc.field) {
 			t.Errorf("invalid %s produced data=%q, err=%v", tc.field, data, err)
 		}
 	}
@@ -50,7 +52,7 @@ func TestGeneratedEmbeddedDocumentOnPostgres(t *testing.T) {
 	const absentID = "000000000000000000000001"
 	const presentID = "000000000000000000000002"
 	inputTime := time.Date(1969, 12, 31, 18, 59, 59, 999999999, time.FixedZone("west", -5*3600))
-	input := postgres_profile.Record{
+	input := postgres_embedded_document.Record{
 		Count:        postgres_document.Present(pointer(int64(math.MaxInt64))),
 		Active:       postgres_document.Present(pointer(false)),
 		EmptyText:    postgres_document.Present(pointer("")),

@@ -43,7 +43,7 @@ func renderPostgresCodec(name, source, pkgRoot string) ([]byte, error) {
 
 type postgresRecordField struct {
 	Name, GoName, Type, Codec, EnumPackage, DocumentPackage string
-	Required, Array, Map                                    bool
+	Required, Array, Map, DocumentList                      bool
 }
 
 type postgresRecordPlan struct {
@@ -144,9 +144,15 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 				return postgresRecordPlan{}, fmt.Errorf("column %q has no registered enum", name)
 			}
 			field.setEnum(enum)
-		case postgres.JSONObject:
+		case postgres.JSONObject, postgres.JSONObjectList:
 			if !field.setScalarMap(params.Registry, fieldTypes[name]) {
 				shape := fieldTypes[name]
+				spec := types.Field{Type: shape}
+				if value, isMap := spec.ParseKeyVal(); isMap {
+					shape, field.Map = value, true
+				} else if element, isList := spec.ParseList(); isList {
+					shape, field.DocumentList = element, true
+				}
 				document, ok := embedded[shape]
 				if !ok {
 					var err error
@@ -162,8 +168,11 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 				field.DocumentPackage = document.Package
 				field.Type = document.Package + ".Record"
 				imports[params.PkgRoot+"internal/postgres_embedded/"+document.Directory] = true
+				if field.DocumentList {
+					imports[params.PkgRoot+"internal/postgres_document"] = true
+				}
 			}
-		case postgres.ReferenceID, postgres.JSONObjectList:
+		case postgres.ReferenceID:
 			continue
 		default:
 			return postgresRecordPlan{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
