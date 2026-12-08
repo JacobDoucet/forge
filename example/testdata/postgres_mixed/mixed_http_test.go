@@ -22,41 +22,37 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-func TestMixedHTTPReads(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	stores := postgres_search_fixture.Bindings(t, ctx, "mixed_http")
+const (
+	mixedReadFirstID   = "000000000000000000000001"
+	mixedReadSecondID  = "000000000000000000000002"
+	mixedReadForeignID = "000000000000000000000003"
+)
+
+func newMixedReadFixture(t *testing.T, ctx context.Context, options api.PostgresClientOptions) *api.CustomClient {
+	t.Helper()
+	stores := postgres_search_fixture.Bindings(t, ctx, "mixed_read")
 	directory := fixtureMongo(t, ctx)
-	workSearches := 0
 	root, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
 		"directory": api.BindMongoStore(directory),
 		"work":      api.BindPostgresStore(stores["work"]),
 		"audit":     api.BindPostgresStore(stores["audit"]),
-	}, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
-		OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
-			workSearches++
-			return err
-		},
-	}}}})
+	}, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
 		t.Fatal(err)
 	}
-	const first = "000000000000000000000001"
-	const second = "000000000000000000000002"
-	const foreign = "000000000000000000000003"
 	work := stores["work"]
 	table := pgx.Identifier{work.Schema, "records"}.Sanitize()
 	if _, err := work.Pool.Exec(ctx, "INSERT INTO "+table+`(id,label,"tenantId",secret) VALUES
 		($1,'alpha-a','alpha','hidden'),($2,'alpha-b','alpha','hidden'),($3,'foreign','beta','hidden')`,
-		first, second, foreign); err != nil {
+		mixedReadFirstID, mixedReadSecondID, mixedReadForeignID); err != nil {
 		t.Fatal(err)
 	}
 	var documents []any
 	for _, row := range []struct{ id, label, tenant string }{
-		{first, "alpha-a", "alpha"}, {second, "alpha-b", "alpha"}, {foreign, "foreign", "beta"},
+		{mixedReadFirstID, "alpha-a", "alpha"}, {mixedReadSecondID, "alpha-b", "alpha"}, {mixedReadForeignID, "foreign", "beta"},
 	} {
 		id, err := primitive.ObjectIDFromHex(row.id)
 		if err != nil {
@@ -67,6 +63,19 @@ func TestMixedHTTPReads(t *testing.T) {
 	if _, err := directory.Collection("records").InsertMany(ctx, documents); err != nil {
 		t.Fatal(err)
 	}
+	return root
+}
+
+func TestMixedHTTPReads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	workSearches := 0
+	root := newMixedReadFixture(t, ctx, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
+		OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
+			workSearches++
+			return err
+		},
+	}}}})
 	handler, err := http_server.ServeMux(root, http_server.ServeMuxProps{
 		ResolveActor: func(*http.Request) (permissions.Actor, error) { return &tenantActor{}, nil },
 	})
@@ -99,7 +108,7 @@ func TestMixedHTTPReads(t *testing.T) {
 			if err := json.Unmarshal(page.Body.Bytes(), &result); err != nil || page.Code != http.StatusOK ||
 				page.Header().Get("Content-Type") != "application/json" ||
 				result.Total != 2 || result.Skip != 1 || len(result.Data) != 1 ||
-				!reflect.DeepEqual(result.Data[0][adapter.model], map[string]any{"id": first, "label": "alpha-a"}) {
+				!reflect.DeepEqual(result.Data[0][adapter.model], map[string]any{"id": mixedReadFirstID, "label": "alpha-a"}) {
 				t.Fatalf("search returned %d %s, decode error %v", page.Code, page.Body.String(), err)
 			}
 			if adapter.path == "/work" && workSearches != 1 {
@@ -108,14 +117,14 @@ func TestMixedHTTPReads(t *testing.T) {
 			query := request(http.MethodGet, adapter.path+"/search?label=alpha-b&Limit=1", "")
 			result = pageResponse{}
 			if err := json.Unmarshal(query.Body.Bytes(), &result); err != nil || query.Code != http.StatusOK ||
-				result.Total != 1 || len(result.Data) != 1 || result.Data[0][adapter.model]["id"] != second {
+				result.Total != 1 || len(result.Data) != 1 || result.Data[0][adapter.model]["id"] != mixedReadSecondID {
 				t.Fatalf("query string search returned %d %s, decode error %v", query.Code, query.Body.String(), err)
 			}
 			if _, exposed := result.Data[0][adapter.model]["secret"]; exposed {
 				t.Fatalf("default projection included secret: %s", query.Body.String())
 			}
 			for _, lookup := range []struct{ path, id, label string }{
-				{"/id/" + first, first, "alpha-a"}, {"/label/alpha-b", second, "alpha-b"},
+				{"/id/" + mixedReadFirstID, mixedReadFirstID, "alpha-a"}, {"/label/alpha-b", mixedReadSecondID, "alpha-b"},
 			} {
 				record := request(http.MethodPost, adapter.path+lookup.path, selectFields)
 				payload := make(map[string]map[string]any)
@@ -128,7 +137,7 @@ func TestMixedHTTPReads(t *testing.T) {
 				path, body, code string
 				status           int
 			}{
-				{"/id/" + foreign, selectFields, string(coded_error.CodeNotFound), http.StatusNotFound},
+				{"/id/" + mixedReadForeignID, selectFields, string(coded_error.CodeNotFound), http.StatusNotFound},
 				{"/id/not-an-object-id", selectFields, adapter.invalidIDCode, adapter.invalidIDStatus},
 				{"/search", `{"limit":1001}`, "MAX_LIMIT_1000", http.StatusBadRequest},
 			} {

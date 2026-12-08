@@ -34,7 +34,7 @@ func TestGeneratedPostgresMixedRootClient(t *testing.T) {
 		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" || os.Getenv("FORGE_TEST_MIXED_MONGO_URI") == "" {
 			t.Skip("requires both disposable PostgreSQL and MongoDB fixtures")
 		}
-		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_root_client_test.go", "mixed_http_test.go")
+		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_root_client_test.go", "mixed_http_test.go", "mixed_mcp_test.go")
 	})
 }
 
@@ -180,6 +180,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"POST"}}
 	} else if mixed {
 		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET"}}
+		work.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}}
 		work.Indexes = append(work.Indexes, types.Index{Name: "by_secret", Fields: []types.IndexField{{Name: "secret"}}})
 	}
 	worker := types.Object{
@@ -219,6 +220,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 			Fields:      fields(),
 			Collection:  []types.Collection{{Type: "mongo", Name: "records", Store: "directory"}},
 			HTTP:        types.ObjectHTTPDef{Endpoint: "directory", Methods: []string{"GET"}},
+			MCP:         types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}},
 			Indexes:     []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
 			Permissions: permissions,
 			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},

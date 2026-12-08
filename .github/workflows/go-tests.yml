@@ -154,7 +154,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: example/testdata/postgres_mixed/go.mod
       - name: Ensure host PostgreSQL client
         run: |
           if ! command -v psql >/dev/null; then

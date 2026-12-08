@@ -385,7 +385,7 @@ func runBuild(cmd *cobra.Command, args []string) error {
 			if !slices.ContainsFunc(goFiles, func(file templates.OutFile) bool {
 				return filepath.Clean(file.Path) == rootClient
 			}) {
-				return fmt.Errorf("PostgreSQL named stores require supported scalar Go models without PostgreSQL HTTP write or MCP methods")
+				return fmt.Errorf("PostgreSQL named stores require supported scalar Go models without PostgreSQL HTTP or MCP write methods")
 			}
 		}
 		outFiles = append(outFiles, goFiles...)
