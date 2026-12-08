@@ -19,6 +19,9 @@ import (
 //go:embed postgres_record/scalar.go.tmpl
 var postgresScalarTemplate string
 
+//go:embed postgres_array/array.go.tmpl
+var postgresArraySource string
+
 //go:embed postgres_trace/trace.go.tmpl
 var postgresTraceTemplate string
 
@@ -36,13 +39,14 @@ func renderPostgresActorTrace(pkgRoot string) ([]byte, error) {
 
 type postgresScalarField struct {
 	Name, GoName, Type, Codec, EnumPackage string
-	Required                               bool
+	Required, Array                        bool
 }
 
 type postgresScalarRecord struct {
 	Package, ValuesImport, Table, Columns string
 	Imports                               []string
 	Fields                                []postgresScalarField
+	HasArrays, HasScalars                 bool
 }
 
 func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
@@ -55,6 +59,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	var files []templates.OutFile
+	var hasArrays bool
 	for _, table := range tables {
 		record, err := planPostgresScalarRecord(params, table)
 		if err != nil {
@@ -70,6 +75,14 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		path := params.OutDir + "internal/postgres_record/" + record.Package + "/scalar.go"
 		files = append(files, templates.OutFile{Path: path, Data: source})
+		hasArrays = hasArrays || record.HasArrays
+	}
+	if hasArrays {
+		source, err := format.Source([]byte(postgresArraySource))
+		if err != nil {
+			return nil, fmt.Errorf("format array codec: %w", err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_array/array.go", Data: source})
 	}
 	return files, nil
 }
@@ -91,11 +104,8 @@ func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresS
 	imports := make(map[string]bool)
 	var columns []string
 	for _, column := range table.Columns {
-		if column.Array {
-			continue
-		}
 		name := column.Name.String()
-		field := postgresScalarField{Name: name, GoName: utils.UCC(name), Required: column.Required}
+		field := postgresScalarField{Name: name, GoName: utils.UCC(name), Required: column.Required, Array: column.Array}
 		switch column.Kind {
 		case postgres.CanonicalID:
 			columns = append(columns, column.Name.SQL())
@@ -123,6 +133,13 @@ func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresS
 			continue
 		default:
 			return postgresScalarRecord{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
+		}
+		if field.Array {
+			record.HasArrays = true
+			imports["slices"] = true
+			imports[params.PkgRoot+"internal/postgres_array"] = true
+		} else {
+			record.HasScalars = true
 		}
 		record.Fields = append(record.Fields, field)
 		columns = append(columns, column.Name.SQL())
