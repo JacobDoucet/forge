@@ -269,12 +269,25 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- end}}
     {{- range $index, $field := .PageMembers}}
     if selected[{{quote $field.Name}}] {
-        member, present, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}}, {{$field.Required}}, {{$field.Normalize}})
+        member, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}},
+            []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}}, {{$field.Normalize}})
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
         }
-        if present {
-            ensurePageDocument(&row.{{$field.Root}}).{{$field.Accessor}} = member
+        if member.Parents > 0 {
+            parent0 := ensurePageDocument(&row.{{$field.Root}})
+            {{- range $field.Parents}}
+            if member.Parents == {{.Reached}} {
+                if member.NullParent {
+                    setNullPageParent(&parent{{.Previous}}.{{.Accessor}})
+                }
+            } else {
+                parent{{.Reached}} := ensurePageParent(&parent{{.Previous}}.{{.Accessor}})
+            {{- end}}
+            parent{{$field.Depth}}.{{$field.Accessor}} = member.Value
+            {{- range $field.Parents}}
+            }
+            {{- end}}
         }
     }
     {{- end}}
@@ -295,5 +308,20 @@ func ensurePageDocument[T any](document **T) *T {
         *document = new(T)
     }
     return *document
+}
+{{- end}}
+
+{{- if .HasPageParents}}
+func ensurePageParent[T any](field *postgres_document.Field[T]) *T {
+    parent, _ := field.Value()
+    if parent == nil {
+        parent = new(T)
+        *field = postgres_document.Present(parent)
+    }
+    return parent
+}
+
+func setNullPageParent[T any](field *postgres_document.Field[T]) {
+    *field = postgres_document.Present[T](nil)
 }
 {{- end}}

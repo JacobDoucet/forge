@@ -12,6 +12,7 @@ type postgresSearchDocumentField struct {
 	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
 	Path, EnumValues                                             []string
 	Required                                                     bool
+	Parents                                                      []postgresPageParent
 }
 
 // planPostgresSearchDocuments follows only scalar documents already accepted
@@ -33,7 +34,7 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 		if field.DocumentPackage == "" || field.DocumentList || field.Map {
 			continue
 		}
-		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil, registry)
+		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil, nil, registry)
 		if len(leaves) != 0 {
 			fields = append(fields, postgresSearchDocumentField{Name: field.Name})
 			fields = append(fields, leaves...)
@@ -42,7 +43,7 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 	return fields
 }
 
-func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string, registry types.Registry) []postgresSearchDocumentField {
+func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string, parents []postgresPageParent, registry types.Registry) []postgresSearchDocumentField {
 	var fields []postgresSearchDocumentField
 	for _, member := range document.Fields {
 		if member.Map || member.DocumentList || member.Array || strings.ContainsAny(member.Name, ".$") {
@@ -51,7 +52,10 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		name := parent + "." + member.Name
 		current := slices.Concat(path, []string{member.Name})
 		if member.DocumentPackage != "" {
-			leaves := searchDocumentLeaves(documents[member.DocumentPackage], documents, name, column, current, registry)
+			ancestors := slices.Concat(parents, []postgresPageParent{{
+				Accessor: member.GoName, Previous: len(parents), Reached: len(parents) + 1, Required: member.Required,
+			}})
+			leaves := searchDocumentLeaves(documents[member.DocumentPackage], documents, name, column, current, ancestors, registry)
 			if len(leaves) != 0 {
 				fields = append(fields, postgresSearchDocumentField{Name: name})
 				fields = append(fields, leaves...)
@@ -60,7 +64,7 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		}
 		leaf := postgresSearchDocumentField{
 			Name: name, SQL: column, Path: current, Required: member.Required,
-			StorageType: member.Type, Normalize: "nil",
+			StorageType: member.Type, Normalize: "nil", Parents: parents,
 		}
 		switch {
 		case member.Codec == "Text" && member.Type == "string":

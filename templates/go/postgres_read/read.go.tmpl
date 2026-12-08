@@ -185,7 +185,8 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
         }
         column := searchColumns[name]
         kind := projectedJSONKind(column.Type)
-        partialMember := quoted == "" && len(column.JSONPath) == 1 && kind != "" && strings.Count(name, ".") == 1
+        depth := len(column.JSONPath)
+        partialMember := quoted == "" && depth > 0 && kind != "" && strings.Count(name, ".") == depth
         if quoted == "" && !partialMember {
             return projectedFields{}, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
         }
@@ -210,7 +211,7 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
                 }
             }
             projected.args = append(projected.args, slices.Clone(column.JSONPath))
-            quoted = addMemberProjection(&projected, usedAliases, column.SQL, kind)
+            quoted = addMemberProjection(&projected, usedAliases, column.SQL, kind, depth)
         } else {
             projected.inner = append(projected.inner, quoted)
         }
@@ -233,7 +234,7 @@ func projectedJSONKind(sqlType string) string {
     }
 }
 
-func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, source, kind string) string {
+func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, source, kind string, depth int) string {
     alias, index := "", len(projected.args)
     for {
         alias = fmt.Sprintf(`"__forge_projected_%d"`, index)
@@ -245,17 +246,22 @@ func addMemberProjection(projected *projectedFields, usedAliases map[string]bool
     usedAliases[alias] = true
     path := fmt.Sprintf("$%d::pg_catalog.text[]", 2+len(projected.args))
     leaf := "(" + source + " OPERATOR(pg_catalog.#>) " + path + ")"
-    // SQL NULL represents an absent parent. An array envelope distinguishes
-    // a missing member from a selected JSON null. An invalid root or leaf
-    // yields an error marker, never its original structured content.
-    expression := fmt.Sprintf(`CASE
-        WHEN %s IS NULL THEN NULL
-        WHEN pg_catalog.jsonb_typeof(%s) IS DISTINCT FROM 'object' THEN 'null'::pg_catalog.jsonb
-        WHEN %s IS NULL THEN '[]'::pg_catalog.jsonb
-        WHEN pg_catalog.jsonb_typeof(%s) IN ('%s', 'null') THEN pg_catalog.jsonb_build_array(%s)
-        ELSE 'null'::pg_catalog.jsonb
-    END AS %s`, source, source, leaf, leaf, kind, leaf, alias)
-    projected.inner = append(projected.inner, expression)
+    // The envelope records the number of existing object ancestors, and
+    // optionally either a JSON null or the authorized leaf. Malformed
+    // objects and values produce only a failure marker.
+    var expression strings.Builder
+    fmt.Fprintf(&expression, "CASE WHEN %s IS NULL THEN NULL ", source)
+    fmt.Fprintf(&expression, "WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.<>) 'object' THEN 'null'::pg_catalog.jsonb ", source)
+    for prefix := 1; prefix < depth; prefix++ {
+        ancestor := fmt.Sprintf("(%s OPERATOR(pg_catalog.#>) (%s)[1:%d])", source, path, prefix)
+        fmt.Fprintf(&expression, "WHEN %s IS NULL THEN pg_catalog.jsonb_build_array(%d) ", ancestor, prefix)
+        fmt.Fprintf(&expression, "WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) 'null' THEN pg_catalog.jsonb_build_array(%d, NULL::pg_catalog.jsonb) ", ancestor, prefix)
+        fmt.Fprintf(&expression, "WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.<>) 'object' THEN 'null'::pg_catalog.jsonb ", ancestor)
+    }
+    fmt.Fprintf(&expression, "WHEN %s IS NULL THEN pg_catalog.jsonb_build_array(%d) ", leaf, depth)
+    fmt.Fprintf(&expression, "WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.=) ANY (ARRAY['%s', 'null']::pg_catalog.text[]) THEN pg_catalog.jsonb_build_array(%d, %s) ", leaf, kind, depth, leaf)
+    fmt.Fprintf(&expression, "ELSE 'null'::pg_catalog.jsonb END AS %s", alias)
+    projected.inner = append(projected.inner, expression.String())
     return alias
 }
 

@@ -172,14 +172,15 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			if field.EnumPackage != "" {
 				documentImports[params.PkgRoot+field.EnumPackage] = true
 			}
-			if len(field.Path) == 1 && strings.Count(field.Name, ".") == 1 {
+			if len(field.Path) > 0 && strings.Count(field.Name, ".") == len(field.Path) {
 				root, _, _ := strings.Cut(field.Name, ".")
+				predicatePlan.HasPageParents = predicatePlan.HasPageParents || len(field.Parents) > 0
 				if field.StorageType == "time.Time" {
 					documentImports["time"] = true
 				}
 				predicatePlan.PageMembers = append(predicatePlan.PageMembers, postgresPageMember{
-					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[0]), Required: field.Required,
-					StorageType: field.StorageType, Normalize: field.Normalize,
+					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[len(field.Path)-1]), Required: field.Required,
+					StorageType: field.StorageType, Normalize: field.Normalize, Parents: field.Parents, Depth: len(field.Parents),
 				})
 			}
 		}
