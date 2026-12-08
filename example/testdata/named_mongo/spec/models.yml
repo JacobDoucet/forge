@@ -3,6 +3,9 @@ permissions:
     - name: User
 events:
   - ItemCreated
+eventPermissions:
+  read:
+    - rbac: User
 objects:
   - name: LiveItem
     fields:
@@ -12,6 +15,11 @@ objects:
     collection:
       - type: mongo
         name: items
+    permissions:
+      read:
+        - rbac: User
+      write:
+        - rbac: User
   - name: ArchivedItem
     fields:
       - name: label
@@ -20,6 +28,11 @@ objects:
     collection:
       - name: items
         store: archive
+    permissions:
+      read:
+        - rbac: User
+      write:
+        - rbac: User
   - name: RemoteItem
     fields:
       - name: label
