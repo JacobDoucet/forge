@@ -167,7 +167,13 @@ type projectedFields struct {
     args []any
 }
 
-func (authority Authority) projection(selection []string, includeExtra bool, searchColumns map[string]postgres_predicate.Column) (projectedFields, error) {
+// PageMember describes a field that may be projected separately from its JSONB parent.
+type PageMember struct {
+    SQL, Kind string
+    Path []string
+}
+
+func (authority Authority) projection(selection []string, includeExtra bool, members map[string]PageMember) (projectedFields, error) {
     idColumn := authority.columns["id"]
     projected := projectedFields{
         inner: []string{idColumn.SQL},
@@ -183,10 +189,8 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
         if quoted == "" && includeExtra {
             quoted = authority.extraProjectionColumns[name]
         }
-        column := searchColumns[name]
-        kind := projectedJSONKind(column.Type)
-        depth := len(column.JSONPath)
-        partialMember := quoted == "" && depth > 0 && kind != "" && strings.Count(name, ".") == depth
+        member, hasMember := members[name]
+        partialMember := quoted == "" && hasMember
         if quoted == "" && !partialMember {
             return projectedFields{}, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
         }
@@ -210,8 +214,8 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
                     usedAliases[stored] = true
                 }
             }
-            projected.args = append(projected.args, slices.Clone(column.JSONPath))
-            quoted = addMemberProjection(&projected, usedAliases, column.SQL, kind, depth)
+            projected.args = append(projected.args, slices.Clone(member.Path))
+            quoted = addMemberProjection(&projected, usedAliases, member.SQL, member.Kind, len(member.Path))
         } else {
             projected.inner = append(projected.inner, quoted)
         }
@@ -219,19 +223,6 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
         projected.visible = append(projected.visible, name)
     }
     return projected, nil
-}
-
-func projectedJSONKind(sqlType string) string {
-    switch sqlType {
-    case "pg_catalog.text", "pg_catalog.timestamptz":
-        return "string"
-    case "pg_catalog.bool":
-        return "boolean"
-    case "pg_catalog.int4", "pg_catalog.int8":
-        return "number"
-    default:
-        return ""
-    }
 }
 
 func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, source, kind string, depth int) string {
@@ -319,16 +310,17 @@ type SearchAuthority struct {
     authority Authority
     scope mutation.Predicate
     searchColumns map[string]postgres_predicate.Column
+    pageMembers map[string]PageMember
 }
 
-func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, extraProjectionColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
+func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, extraProjectionColumns map[string]string, pageMembers map[string]PageMember, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
     authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
     if err != nil {
         return SearchAuthority{}, err
     }
     authority.target = store.Table(tableName)
     authority.extraProjectionColumns = extraProjectionColumns
-    return SearchAuthority{authority: authority, scope: scope, searchColumns: searchColumns}, nil
+    return SearchAuthority{authority: authority, scope: scope, searchColumns: searchColumns, pageMembers: pageMembers}, nil
 }
 
 func (search SearchAuthority) SameActor(actor permissions.Actor) bool {
@@ -349,7 +341,7 @@ func (search SearchAuthority) Prepare(ctx context.Context, predicate *mutation.P
     if bounds.Offset < 0 {
         return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page offset must be nonnegative", mutation.ErrInvalid)
     }
-    projected, err := authority.projection(selection, true, search.searchColumns)
+    projected, err := authority.projection(selection, true, search.pageMembers)
     if err != nil {
         return PagePlan{}, err
     }

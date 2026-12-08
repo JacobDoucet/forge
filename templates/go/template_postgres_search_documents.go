@@ -52,9 +52,20 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		name := parent + "." + member.Name
 		current := slices.Concat(path, []string{member.Name})
 		if member.DocumentList {
-			fields = append(fields, postgresSearchDocumentField{
+			list := postgresSearchDocumentField{
 				Name: name, SQL: column, Type: "pg_catalog.jsonb", Path: current, JSONList: true,
-			})
+			}
+			if member.DocumentPackage == "" {
+				list.StorageType, list.EnumPackage, list.Normalize = member.Type, member.EnumPackage, "nil"
+				list.Required, list.Parents = member.Required, parents
+				switch {
+				case member.Codec != "":
+					list.Normalize = "postgres_value." + member.Codec
+				case member.EnumPackage != "":
+					list.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
+				}
+			}
+			fields = append(fields, list)
 			continue
 		}
 		if member.DocumentPackage != "" {

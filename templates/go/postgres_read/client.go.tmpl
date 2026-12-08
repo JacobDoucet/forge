@@ -317,10 +317,12 @@ func postgresReadFields(projection Projection) []string {
     }
     {{- end}}
     {{- range .PageMembers}}
+    {{- if not .ElementType}}
     {{- $projection := printf "projection.%sFields" .Root}}
     if projection.{{.Root}}{{range .Parents}} && {{$projection}}.{{.Accessor}}{{ $projection = printf "%s.%sFields" $projection .Accessor }}{{end}} && {{$projection}}.{{.Accessor}} {
         fields = append(fields, {{quote .Name}})
     }
+    {{- end}}
     {{- end}}
     {{- range .AuditFields}}
     if projection.{{.GoName}} {
@@ -393,6 +395,7 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
     }
     {{- end}}
     {{- range .PageMembers}}
+    {{- if not .ElementType}}
     if slices.Contains(selected, {{quote .Name}}) {
         visible.{{.Root}} = true
         {{- $projection := printf "visible.%sFields" .Root}}
@@ -424,6 +427,7 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
             {{- end}}
         }
     }
+    {{- end}}
     {{- end}}
     {{- range .AuditFields}}
     if slices.Contains(selected, {{quote .Name}}) {

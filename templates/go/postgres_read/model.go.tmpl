@@ -48,6 +48,14 @@ var readPageColumns = map[string]string{
 }
 {{- end }}
 
+{{- if .PageMembers }}
+var readPageMembers = map[string]postgres_read.PageMember{
+    {{- range .PageMembers }}
+    {{quote .Name}}: {SQL: {{quote .SQL}}, Kind: {{quote .Kind}}, Path: []string{ {{- range .Path}} {{quote .}}, {{- end}} }},
+    {{- end}}
+}
+{{- end }}
+
 var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[string]postgres_predicate.Column{
     {{- range .SearchArrays }}
     {{quote .Name}}: {
@@ -167,7 +175,7 @@ type PreparedSearch struct {
 }
 
 func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (SearchAuthority, error) {
-    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if or .SearchArrays .PageJSONFields}}readPageColumns{{else}}readAuditColumns{{end}}, postgresAccessPolicy, actor)
+    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if or .SearchArrays .PageJSONFields}}readPageColumns{{else}}readAuditColumns{{end}}, {{if .PageMembers}}readPageMembers{{else}}nil{{end}}, postgresAccessPolicy, actor)
     return SearchAuthority{scope: scope}, err
 }
 
@@ -276,7 +284,14 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- range $index, $field := .PageMembers}}
     if selected[{{quote $field.Name}}] {
         member, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}},
-            []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}}, {{$field.Normalize}})
+            []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
+            {{- if $field.ElementType}}
+            postgres_document.CollectionDecoder(postgres_document.DecodeList[{{$field.ElementType}}],
+                postgres_document.ScalarDecoder[{{$field.ElementType}}]({{$field.Normalize}})),
+            {{- else}}
+            postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}}),
+            {{- end}}
+        )
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
         }

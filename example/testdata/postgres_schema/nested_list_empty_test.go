@@ -128,7 +128,7 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 			}
 		})
 	}
-	for _, field := range []string{"body.deep.labels", "body.profiles", "body.profiles.count"} {
+	for _, field := range []string{"body.profiles", "body.profiles.count"} {
 		rows, selected, total, err := record.ReadSearchPage(ctx, store, super, nil, []string{field}, nil, postgres_read.PageBounds{Limit: 2})
 		if rows != nil || selected != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("filter metadata granted projection of %s: %+v, %v, %d, %v", field, rows, selected, total, err)

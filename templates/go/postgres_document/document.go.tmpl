@@ -131,7 +131,7 @@ type ProjectedMember[T any] struct {
 }
 
 // DecodeProjectedMember decodes the envelope for a single authorized member.
-func DecodeProjectedMember[T any](data []byte, parents []bool, required bool, normalize func(*T) (*T, error)) (ProjectedMember[T], error) {
+func DecodeProjectedMember[T any](data []byte, parents []bool, required bool, decode func([]byte) (*T, error)) (ProjectedMember[T], error) {
     if data == nil {
         return ProjectedMember[T]{}, nil
     }
@@ -157,7 +157,7 @@ func DecodeProjectedMember[T any](data []byte, parents []bool, required bool, no
     if len(parts) == 2 {
         fields["member"] = parts[1]
     }
-    value, err := Take(fields, "member", required, normalize)
+    value, err := TakeWith(fields, "member", required, decode)
     if err != nil {
         return ProjectedMember[T]{}, invalid
     }
@@ -183,10 +183,14 @@ func PutCollection[C, T any](fields Object, name string, field Field[C], require
 func TakeCollection[C, T any](fields Object, name string, required bool,
     decode func([]byte, func([]byte) (*T, error)) (C, error), decodeElement func([]byte) (*T, error),
 ) (Field[C], error) {
-    return TakeWith(fields, name, required, func(data []byte) (*C, error) {
+    return TakeWith(fields, name, required, CollectionDecoder(decode, decodeElement))
+}
+
+func CollectionDecoder[C, T any](decode func([]byte, func([]byte) (*T, error)) (C, error), decodeElement func([]byte) (*T, error)) func([]byte) (*C, error) {
+    return func(data []byte) (*C, error) {
         value, err := decode(data, decodeElement)
         return &value, err
-    })
+    }
 }
 
 func EncodeList[T any](values []T, encode func(*T) ([]byte, error)) ([]byte, error) {
