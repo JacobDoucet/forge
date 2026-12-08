@@ -17,6 +17,9 @@ import (
     {{quote (print .PkgRoot "internal/postgres_trace")}}
     mutation {{quote (print .PkgRoot "mutation/core")}}
     {{quote (print .PkgRoot "permissions")}}
+    {{- range .SearchDocumentImports}}
+    {{quote .}}
+    {{- end}}
     {{- if or .SearchDocumentText .SearchArrayText}}
     {{quote (print .PkgRoot "persistence/postgres_value")}}
     {{- end}}
@@ -76,6 +79,9 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
         SQL: {{quote .SQL}},
         Type: {{quote .Type}},
         JSONPath: []string{ {{- range .Path}} {{quote .}}, {{- end}} },
+        {{- if .EnumValues}}
+        EnumValues: []string{ {{- range .EnumValues}} {{quote .}}, {{- end}} },
+        {{- end}}
         {{- end}}
         Spec: mutation.FieldSpec{
             Model: {{quote $.Model}},

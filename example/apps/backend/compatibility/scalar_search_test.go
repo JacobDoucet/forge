@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_priority"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
@@ -483,6 +484,53 @@ func TestLegacyMongoNestedIntegerFilters(t *testing.T) {
 		{"int32 signed bounds", task_comment.WhereClause{SignedRankIn: scalarSearchValue([]int32{-1 << 31, 1<<31 - 1})}, []string{zero, precise}},
 		{"int32 upper bound excludes missing", task_comment.WhereClause{SignedRankLt: scalarSearchValue(int32(1))}, []string{zero, adjacent}},
 		{"raw presence includes null and wrong type", task_comment.WhereClause{SequenceExists: scalarSearchValue(true)}, []string{explicitNull, zero, precise, adjacent, wrongType, maximum, minimum}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Reservation: &task_reservation.WhereClause{Detail: &tc.leaf}}
+			got := searchMongoFixtureIDs(t, ctx, col, where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLegacyMongoNestedEnumFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const noRoot = "000000000000000000000001"
+	const noLeaf = "000000000000000000000002"
+	const null = "000000000000000000000003"
+	const lower = "000000000000000000000004"
+	const higher = "000000000000000000000005"
+	const wrongType = "000000000000000000000006"
+	embedded := func(value any) bson.M { return bson.M{"detail": bson.M{"reviewPriority": value}} }
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, noRoot)},
+		bson.M{"_id": searchObjectID(t, noLeaf), "reservation": bson.M{"detail": bson.M{}}},
+		bson.M{"_id": searchObjectID(t, null), "reservation": embedded(nil)},
+		bson.M{"_id": searchObjectID(t, lower), "reservation": embedded(enum_task_priority.Low)},
+		bson.M{"_id": searchObjectID(t, higher), "reservation": embedded(enum_task_priority.Medium)},
+		bson.M{"_id": searchObjectID(t, wrongType), "reservation": embedded(42)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		leaf task_comment.WhereClause
+		want []string
+	}{
+		{"equality", task_comment.WhereClause{ReviewPriorityEq: scalarSearchValue(enum_task_priority.Low)}, []string{lower}},
+		{"inequality", task_comment.WhereClause{ReviewPriorityNe: scalarSearchValue(enum_task_priority.Low)}, []string{noRoot, noLeaf, null, higher, wrongType}},
+		{"membership", task_comment.WhereClause{ReviewPriorityIn: scalarSearchValue([]enum_task_priority.Value{enum_task_priority.Medium, enum_task_priority.Low})}, []string{lower, higher}},
+		{"negative membership", task_comment.WhereClause{ReviewPriorityNin: scalarSearchValue([]enum_task_priority.Value{enum_task_priority.Medium, enum_task_priority.Low})}, []string{noRoot, noLeaf, null, wrongType}},
+		{"empty negative membership", task_comment.WhereClause{ReviewPriorityNin: scalarSearchValue([]enum_task_priority.Value{})}, []string{noRoot, noLeaf, null, lower, higher, wrongType}},
+		{"ordered greater", task_comment.WhereClause{ReviewPriorityGt: scalarSearchValue(enum_task_priority.Low)}, []string{higher}},
+		{"ordered less", task_comment.WhereClause{ReviewPriorityLt: scalarSearchValue(enum_task_priority.Medium)}, []string{lower}},
+		{"inclusive bounds", task_comment.WhereClause{ReviewPriorityGte: scalarSearchValue(enum_task_priority.Low), ReviewPriorityLte: scalarSearchValue(enum_task_priority.Low)}, []string{lower}},
+		{"raw presence", task_comment.WhereClause{ReviewPriorityExists: scalarSearchValue(true)}, []string{null, lower, higher, wrongType}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			where := task.WhereClause{Reservation: &task_reservation.WhereClause{Detail: &tc.leaf}}

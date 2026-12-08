@@ -9,13 +9,13 @@ import (
 )
 
 type postgresSearchDocumentField struct {
-	Name, SQL, Type, Encode string
-	Path                    []string
+	Name, SQL, Type, Encode, EnumPackage string
+	Path, EnumValues                     []string
 }
 
 // planPostgresSearchDocuments follows only scalar documents already accepted
 // by the storage planner. The path names are the codec's stored JSON keys.
-func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan) []postgresSearchDocumentField {
+func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan, registry types.Registry) []postgresSearchDocumentField {
 	if !record.HasDocuments {
 		return nil
 	}
@@ -32,7 +32,7 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 		if field.DocumentPackage == "" || field.DocumentList || field.Map {
 			continue
 		}
-		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil)
+		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil, registry)
 		if len(leaves) != 0 {
 			fields = append(fields, postgresSearchDocumentField{Name: field.Name})
 			fields = append(fields, leaves...)
@@ -41,7 +41,7 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 	return fields
 }
 
-func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string) []postgresSearchDocumentField {
+func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string, registry types.Registry) []postgresSearchDocumentField {
 	var fields []postgresSearchDocumentField
 	for _, member := range document.Fields {
 		if member.Map || member.DocumentList || member.Array || strings.ContainsAny(member.Name, ".$") {
@@ -50,7 +50,7 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 		name := parent + "." + member.Name
 		current := slices.Concat(path, []string{member.Name})
 		if member.DocumentPackage != "" {
-			leaves := searchDocumentLeaves(documents[member.DocumentPackage], documents, name, column, current)
+			leaves := searchDocumentLeaves(documents[member.DocumentPackage], documents, name, column, current, registry)
 			if len(leaves) != 0 {
 				fields = append(fields, postgresSearchDocumentField{Name: name})
 				fields = append(fields, leaves...)
@@ -63,6 +63,16 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 				Name: name, SQL: column, Path: current, Type: "pg_catalog.text",
 				Encode: "postgres_predicate.Normalize(postgres_value.Text)",
 			})
+		case member.EnumPackage != "":
+			enum, ok := registry.GetEnum(member.LogicalType)
+			if ok && enum.Type == types.FieldTypeString {
+				fields = append(fields, postgresSearchDocumentField{
+					Name: name, SQL: column, Path: current, Type: "pg_catalog.text",
+					Encode:      "postgres_predicate.Normalize(postgres_value.Enum(" + member.EnumPackage + ".Validate))",
+					EnumPackage: member.EnumPackage,
+					EnumValues:  slices.Clone(enum.Values),
+				})
+			}
 		case member.Type == "bool":
 			fields = append(fields, postgresSearchDocumentField{
 				Name: name, SQL: column, Path: current, Type: "pg_catalog.bool",

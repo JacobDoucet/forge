@@ -129,7 +129,7 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 		{"hidden leaf exists", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(true)}), core.ErrUnauthorized},
 		{"hidden leaf missing", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(false)}), core.ErrUnauthorized},
 		{"hidden leaf with empty membership", nestedWhere(document.WhereClause{PrivateTextIn: nestedValue([]string{})}), core.ErrUnauthorized},
-		{"unsupported sibling", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{}), StateEq: nestedValue(enum_state.Draft)}), core.ErrUnsupported},
+		{"unsupported sibling", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{}), ObservedAtEq: nestedValue(time.Unix(0, 0))}), core.ErrUnsupported},
 		{"hidden inequality", nestedWhere(document.WhereClause{PrivateTextNe: nestedValue("hidden")}), core.ErrUnauthorized},
 		{"hidden empty negative membership", nestedWhere(document.WhereClause{PrivateTextNin: nestedValue([]string{})}), core.ErrUnauthorized},
 		{"hidden ordered comparison", nestedWhere(document.WhereClause{PrivateTextLte: nestedValue(literal)}), core.ErrUnauthorized},
@@ -303,5 +303,103 @@ func TestGeneratedLegacyNestedIntegerFilters(t *testing.T) {
 	protected := nested_record.WhereClause{Body: &envelope.WhereClause{Omitted: &document.WhereClause{CountNin: nestedValue([]int64{})}}}
 	if filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 2); filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
 		t.Fatalf("protected integer ancestor returned %q, %v, %v", filter, args, err)
+	}
+}
+
+func TestGeneratedLegacyNestedEnumFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_enum")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const noRoot = "000000000000000000000001"
+	const noLeaf = "000000000000000000000002"
+	const null = "000000000000000000000003"
+	const lower = "000000000000000000000004"
+	const higher = "000000000000000000000005"
+	const wrongType = "000000000000000000000006"
+	const invalidValue = "000000000000000000000007"
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),
+        ($2,'{"empty":{},"attached":{"document":{"count":0}}}'),
+        ($3,'{"empty":{},"attached":{"document":{"count":0,"state":null}}}'),
+        ($4,'{"empty":{},"attached":{"document":{"count":0,"state":"draft"}}}'),
+        ($5,'{"empty":{},"attached":{"document":{"count":0,"state":"ready"}},"omitted":{"count":0,"state":"ready"}}'),
+        ($6,'{"empty":{},"attached":{"document":{"count":0,"state":42}}}')`, noRoot, noLeaf, null, lower, higher, wrongType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, leaf document.WhereClause, want []string) {
+		t.Helper()
+		predicate, err := postgresSearchPredicate(nestedWhere(leaf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 10})
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.Id)
+		}
+		if err != nil || !slices.Equal(ids, want) || total != int64(len(want)) {
+			t.Fatalf("matched %v, want %v, total %d, err %v", ids, want, total, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		leaf document.WhereClause
+		want []string
+	}{
+		{"equality", document.WhereClause{StateEq: nestedValue(enum_state.Draft)}, []string{lower}},
+		{"inequality", document.WhereClause{StateNe: nestedValue(enum_state.Draft)}, []string{noRoot, noLeaf, null, higher, wrongType}},
+		{"membership", document.WhereClause{StateIn: nestedValue([]enum_state.Value{enum_state.Ready, enum_state.Draft})}, []string{lower, higher}},
+		{"negative membership", document.WhereClause{StateNin: nestedValue([]enum_state.Value{enum_state.Ready, enum_state.Draft})}, []string{noRoot, noLeaf, null, wrongType}},
+		{"empty negative membership", document.WhereClause{StateNin: nestedValue([]enum_state.Value{})}, []string{noRoot, noLeaf, null, lower, higher, wrongType}},
+		{"ordered greater", document.WhereClause{StateGt: nestedValue(enum_state.Draft)}, []string{higher}},
+		{"ordered less", document.WhereClause{StateLt: nestedValue(enum_state.Ready)}, []string{lower}},
+		{"inclusive bounds", document.WhereClause{StateGte: nestedValue(enum_state.Draft), StateLte: nestedValue(enum_state.Draft)}, []string{lower}},
+		{"raw presence", document.WhereClause{StateExists: nestedValue(true)}, []string{null, lower, higher, wrongType}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { check(t, tc.leaf, tc.want) })
+	}
+
+	_, err = store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,'{"empty":{},"attached":{"document":{"count":0,"state":"zzz"}}}')`, invalidValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, document.WhereClause{StateGt: nestedValue(enum_state.Draft)}, []string{higher})
+	check(t, document.WhereClause{StateNe: nestedValue(enum_state.Draft)}, []string{noRoot, noLeaf, null, higher, wrongType, invalidValue})
+	check(t, document.WhereClause{StateExists: nestedValue(true)}, []string{null, lower, higher, wrongType, invalidValue})
+
+	where := nestedWhere(document.WhereClause{StateEq: nestedValue(enum_state.Draft)})
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 1)
+	if err != nil || len(args) != 3 || strings.Contains(filter, "draft") || strings.Contains(filter, "ready") ||
+		!strings.Contains(filter, "$2::pg_catalog.text[]") || !strings.Contains(filter, "$3::pg_catalog.text[]") {
+		t.Fatalf("enum path and domain were not separately bound: %q, %v, %v", filter, args, err)
+	}
+	args[0].([]string)[0] = "spoof"
+	args[1].([]string)[0] = "spoof"
+	_, args, err = preparePostgresSearchFilter(ctx, store, actor, where, 1)
+	if err != nil || len(args) != 3 || !slices.Equal(args[0].([]string), []string{"attached", "document", "state"}) ||
+		!slices.Equal(args[1].([]string), []string{"draft", "ready"}) {
+		t.Fatalf("bound arguments aliased generated metadata: %v, %v", args, err)
+	}
+	for _, tc := range []struct {
+		where  nested_record.WhereClause
+		offset int
+		cause  error
+	}{
+		{where, 65533, core.ErrInvalid},
+		{nestedWhere(document.WhereClause{StateEq: nestedValue(enum_state.Value("zzz"))}), 0, core.ErrInvalid},
+		{nested_record.WhereClause{Body: &envelope.WhereClause{Omitted: &document.WhereClause{StateNin: nestedValue([]enum_state.Value{})}}}, 0, core.ErrUnauthorized},
+	} {
+		filter, args, err := preparePostgresSearchFilter(ctx, store, actor, tc.where, tc.offset)
+		if filter != "" || args != nil || !errors.Is(err, tc.cause) {
+			t.Fatalf("invalid enum request returned %q, %v, %v, want %v", filter, args, err, tc.cause)
+		}
+	}
+	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, nestedWhere(document.WhereClause{StateExists: nestedValue(true)}), 65534)
+	if err != nil || len(args) != 1 || !strings.Contains(filter, "$65535::pg_catalog.text[]") {
+		t.Fatalf("enum presence must bind only its path: %q, %v, %v", filter, args, err)
 	}
 }
