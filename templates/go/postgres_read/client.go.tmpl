@@ -105,6 +105,63 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
 
 {{- end}}
 
+{{- $resource := .Resource}}
+{{- range .UniqueLookups}}
+func (client *postgresMutationClient) {{.Method}}(ctx context.Context, actor permissions.Actor, query model.{{.Method}}Query, projection Projection) (Model, Projection, error) {
+    authority, err := record.AuthorizeSearch(ctx, client.store, actor)
+    if err != nil {
+        return Model{}, Projection{}, postgresSearchError(err)
+    }
+    for _, hook := range client.readHooks {
+        if hook.OnBefore{{.Method}} == nil {
+            continue
+        }
+        query, projection, err = hook.OnBefore{{.Method}}(ctx, actor, query, projection)
+        if err != nil {
+            return Model{}, Projection{}, err
+        }
+        if !authority.SameActor(actor) {
+            return Model{}, Projection{}, postgresSearchError(mutation.ErrUnauthorized)
+        }
+    }
+
+    where := model.WhereClause{ {{.Accessor}}Eq: &query.{{.Accessor}}}
+    options := QueryOptions{Projection: &projection, Limit: 1}
+    result, visible, err := client.searchAuthorized(ctx, actor, authority, where, options, postgres{{.Method}}SearchShape)
+    if err != nil {
+        return Model{}, Projection{}, err
+    }
+    if len(result.Data) == 0 {
+        return Model{}, Projection{}, coded_error.NewNotFoundError({{quote $resource}})
+    }
+
+    value := result.Data[0]
+    for _, hook := range client.readHooks {
+        if hook.On{{.Method}} == nil {
+            continue
+        }
+        if err := hook.On{{.Method}}(ctx, actor, value, visible, nil); err != nil {
+            return Model{}, Projection{}, err
+        }
+        if !authority.SameActor(actor) {
+            return Model{}, Projection{}, postgresSearchError(mutation.ErrUnauthorized)
+        }
+    }
+    return value, visible, nil
+}
+
+func postgres{{.Method}}SearchShape(where model.WhereClause, options QueryOptions) error {
+    hasKey := where.{{.Accessor}}Eq != nil
+    where.{{.Accessor}}Eq = nil
+    if !hasKey || !reflect.DeepEqual(where, model.WhereClause{}) || options.Limit != 1 ||
+        options.Skip != 0 || !reflect.DeepEqual(options.Sort, model.SortParams{}) {
+        return errors.Join(coded_error.NewInvalidRequestError("PostgreSQL unique lookup requires one equality key"), mutation.ErrUnsupported)
+    }
+    return nil
+}
+
+{{- end}}
+
 const defaultPostgresSearchPageSize = 100
 
 {{- if .SupportsSearch }}
@@ -113,6 +170,12 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
     if err != nil {
         return QueryResult{}, Projection{}, postgresSearchError(err)
     }
+    {{- if .UniqueLookups}}
+    return client.searchAuthorized(ctx, actor, authority, where, options, nil)
+}
+
+func (client *postgresMutationClient) searchAuthorized(ctx context.Context, actor permissions.Actor, authority record.SearchAuthority, where model.WhereClause, options QueryOptions, checkLookupShape func(model.WhereClause, QueryOptions) error) (QueryResult, Projection, error) {
+    {{- end}}
     page, err := preparePostgresSearchOptions(ctx, authority, where, options)
     if err != nil {
         return QueryResult{}, Projection{}, postgresSearchError(err)
@@ -128,6 +191,13 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
         if !authority.SameActor(actor) {
             return QueryResult{}, Projection{}, postgresSearchError(mutation.ErrUnauthorized)
         }
+        {{- if .UniqueLookups}}
+        if checkLookupShape != nil {
+            if err := checkLookupShape(where, options); err != nil {
+                return QueryResult{}, Projection{}, err
+            }
+        }
+        {{- end}}
         page, err = preparePostgresSearchOptions(ctx, authority, where, options)
         if err != nil {
             return QueryResult{}, Projection{}, postgresSearchError(err)
@@ -138,6 +208,12 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
     if err != nil {
         err = postgresSearchError(err)
     }
+    {{- if .UniqueLookups}}
+    if err == nil && checkLookupShape != nil && result.Total > 1 {
+        result, projection = QueryResult{}, Projection{}
+        err = coded_error.NewUnexpectedError("PostgreSQL unique lookup returned multiple matches")
+    }
+    {{- end}}
     for _, hook := range client.readHooks {
         if hook.OnSearch == nil {
             continue
