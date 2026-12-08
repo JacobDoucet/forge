@@ -22,7 +22,7 @@ func TestRenderDDLRejectsUnsupportedReferenceTargets(t *testing.T) {
 		{name: "Mongo backend", field: "Ref<Parent>", target: types.Object{
 			Name: "Parent", Collection: []types.Collection{{Name: "parents", Type: "mongo"}},
 		}, want: `reference target "Parent": requires one named PostgreSQL collection`},
-		{name: "reference list", field: "List<Ref<Parent>>", target: postgresModel("Parent", "work", "parents", nil), want: `unsupported PostgreSQL storage type "List<Ref<Parent>>"`},
+		{name: "parent reference list", field: "List<ParentRef<Parent>>", target: postgresModel("Parent", "work", "parents", nil), want: `unsupported PostgreSQL storage type "List<ParentRef<Parent>>"`},
 		{name: "embedded reference map", field: "KeyVal<Ref<Parent>>", target: postgresModel("Parent", "work", "parents", nil), want: `unsupported PostgreSQL storage type "KeyVal<Ref<Parent>>"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

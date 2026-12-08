@@ -67,11 +67,12 @@ type Column struct {
 }
 
 type Table struct {
-	Model   string
-	Store   string
-	Name    Identifier
-	Columns []Column
-	Indexes []Index
+	Model     string
+	Store     string
+	Name      Identifier
+	Columns   []Column
+	Indexes   []Index
+	Junctions []Junction
 }
 
 // Plan builds the schema from a registry with resolved collection
@@ -97,7 +98,7 @@ func Plan(registry types.Registry) ([]Table, error) {
 		if previous, ok := names[key]; ok {
 			return nil, fmt.Errorf("PostgreSQL table %q for model %q collides with model %q in store %q", name.name, obj.Name, previous, collection.Store)
 		}
-		columns, err := planColumns(registry, collection.Store, obj.Fields, embedded)
+		columns, junctions, err := planTableStorage(registry, collection.Store, name, obj.Fields, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
@@ -106,7 +107,7 @@ func Plan(registry types.Registry) ([]Table, error) {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
 		names[key] = obj.Name
-		tables = append(tables, Table{Model: obj.Name, Store: collection.Store, Name: name, Columns: columns, Indexes: indexes})
+		tables = append(tables, Table{Model: obj.Name, Store: collection.Store, Name: name, Columns: columns, Indexes: indexes, Junctions: junctions})
 	}
 	return tables, nil
 }
@@ -122,9 +123,10 @@ func validatedCollection(registry types.Registry, obj types.Object) (types.Colle
 	return collection, nil
 }
 
-// fields excludes generated reverse references, which live outside Object.Fields.
-func planColumns(registry types.Registry, store string, fields []types.Field, embedded map[string]bool) ([]Column, error) {
+// planTableStorage receives declared fields without generated reverse references.
+func planTableStorage(registry types.Registry, store string, table Identifier, fields []types.Field, embedded map[string]bool) ([]Column, []Junction, error) {
 	columns := make([]Column, 0, len(fields)+1)
+	var junctions []Junction
 	columns = append(columns, Column{Name: Identifier{name: "id"}, Kind: CanonicalID, Required: true})
 	// The primary key and PostgreSQL system columns are reserved in every table.
 	seen := make(map[string]string)
@@ -134,20 +136,35 @@ func planColumns(registry types.Registry, store string, fields []types.Field, em
 	for _, field := range fields {
 		name, err := parseIdentifier(field.Name)
 		if err != nil {
-			return nil, fmt.Errorf("field %q: %w", field.Name, err)
+			return nil, nil, fmt.Errorf("field %q: %w", field.Name, err)
 		}
 		key := name.fold()
 		if previous, ok := seen[key]; ok {
-			return nil, fmt.Errorf("field %q collides with PostgreSQL column %q", field.Name, previous)
+			return nil, nil, fmt.Errorf("field %q collides with PostgreSQL column %q", field.Name, previous)
+		}
+		seen[key] = name.name
+		if target, isJunction := junctionTarget(field); isJunction {
+			junction, err := planJunction(registry, store, table, name, target, field.Required)
+			if err != nil {
+				return nil, nil, fmt.Errorf("field %q: %w", field.Name, err)
+			}
+			if junction.Presence.name != "" {
+				presence := junction.Presence.fold()
+				if previous, ok := seen[presence]; ok {
+					return nil, nil, fmt.Errorf("field %q: junction presence column %q collides with column %q", field.Name, junction.Presence.name, previous)
+				}
+				seen[presence] = junction.Presence.name
+			}
+			junctions = append(junctions, junction)
+			continue
 		}
 		column, err := planColumn(registry, store, name, field, embedded)
 		if err != nil {
-			return nil, fmt.Errorf("field %q: %w", field.Name, err)
+			return nil, nil, fmt.Errorf("field %q: %w", field.Name, err)
 		}
-		seen[key] = name.name
 		columns = append(columns, column)
 	}
-	return columns, nil
+	return columns, junctions, nil
 }
 
 func planColumn(registry types.Registry, store string, name Identifier, field types.Field, embedded map[string]bool) (Column, error) {

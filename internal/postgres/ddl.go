@@ -16,6 +16,8 @@ type StoreDDL struct {
 }
 
 const maxTableColumns = 1600
+const binaryCollation = ` COLLATE pg_catalog."C"`
+const comparableText = `pg_catalog.text` + binaryCollation
 
 // RenderDDL creates one set of statements per resolved PostgreSQL store.
 // Applying the statements requires a clean target schema.
@@ -28,6 +30,17 @@ func RenderDDL(registry types.Registry) ([]StoreDDL, error) {
 	relations := make(map[relationKey]string)
 	for _, table := range tables {
 		relations[relationKey{table.Store, table.Name.fold()}] = table.Name.name
+	}
+	for _, table := range tables {
+		for _, junction := range table.Junctions {
+			for _, name := range []Identifier{junction.Name, junctionPrimaryKey(junction)} {
+				key := relationKey{table.Store, name.fold()}
+				if previous, exists := relations[key]; exists {
+					return nil, fmt.Errorf("model %q: junction for %q uses name %q that collides with relation %q in store %q", table.Model, junction.Field.name, name.name, previous, table.Store)
+				}
+				relations[key] = name.name
+			}
+		}
 	}
 
 	statements := make(map[string][]string)
@@ -54,6 +67,9 @@ func RenderDDL(registry types.Registry) ([]StoreDDL, error) {
 	}
 	// All tables must exist before adding references, including cyclic pairs.
 	for _, table := range tables {
+		for _, junction := range table.Junctions {
+			statements[table.Store] = append(statements[table.Store], renderJunction(table.Name, junction))
+		}
 		for _, column := range table.Columns {
 			if column.Kind == ReferenceID {
 				statements[table.Store] = append(statements[table.Store], renderForeignKey(table.Name, column))
@@ -68,10 +84,16 @@ func RenderDDL(registry types.Registry) ([]StoreDDL, error) {
 }
 
 func renderTable(table Table, pk Identifier) (string, error) {
-	if len(table.Columns) > maxTableColumns {
-		return "", fmt.Errorf("PostgreSQL table has %d columns, exceeding the %d-column limit", len(table.Columns), maxTableColumns)
+	columnCount := len(table.Columns)
+	for _, junction := range table.Junctions {
+		if junction.Presence.name != "" {
+			columnCount++
+		}
 	}
-	columns := make([]string, 0, len(table.Columns))
+	if columnCount > maxTableColumns {
+		return "", fmt.Errorf("PostgreSQL table has %d columns, exceeding the %d-column limit", columnCount, maxTableColumns)
+	}
+	columns := make([]string, 0, columnCount)
 	constraints := []string{"CONSTRAINT " + pk.SQL() + ` PRIMARY KEY ("id")`}
 	names := map[Identifier]bool{pk: true}
 	for _, column := range table.Columns {
@@ -93,12 +115,15 @@ func renderTable(table Table, pk Identifier) (string, error) {
 			constraints = append(constraints, "CONSTRAINT "+name.SQL()+" CHECK ("+check+")")
 		}
 	}
+	for _, junction := range table.Junctions {
+		if junction.Presence.name != "" {
+			columns = append(columns, junction.Presence.SQL()+" pg_catalog.bool NOT NULL DEFAULT false")
+		}
+	}
 	return "CREATE TABLE " + table.Name.SQL() + " (\n    " + strings.Join(append(columns, constraints...), ",\n    ") + "\n);", nil
 }
 
 func columnSQL(column Column) (sqlType, check string, err error) {
-	const binaryCollation = ` COLLATE pg_catalog."C"`
-	const comparableText = `pg_catalog.text` + binaryCollation
 	name := column.Name.SQL()
 	var suffix, shape string
 	if column.Array {
