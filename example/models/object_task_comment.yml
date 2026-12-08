@@ -29,3 +29,5 @@ objects:
         type: List<string>
       - name: comments
         type: List<TaskComment>
+      - name: countersByName
+        type: KeyVal<int64>

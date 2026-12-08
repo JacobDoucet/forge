@@ -34,7 +34,7 @@ type postgresPageParent struct {
 
 type postgresPageMember struct {
 	Name, Root, Accessor, StorageType, Normalize string
-	SQL, Kind, ElementType                       string
+	SQL, Kind, ElementType, ModelPath            string
 	Path                                         []string
 	Parents                                      []postgresPageParent
 	Depth                                        int
@@ -53,7 +53,10 @@ type postgresPredicatePlan struct {
 	SearchDocumentLists     []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
 	SearchScalarMaps        []postgresPredicateField
-	HasDirectScalarMaps     bool
+	HasPlainSearchMaps      bool
+	HasSearchIntMaps        bool
+	HasSearchIntLists       bool
+	HasPageCollections      bool
 	PageMembers             []postgresPageMember
 	HasPageParents          bool
 	HasPageMaps             bool
@@ -152,7 +155,8 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 					return postgresPredicatePlan{}, fmt.Errorf("missing map value type for %q", name)
 				}
 				plan.SearchScalarMaps = append(plan.SearchScalarMaps, field)
-				plan.HasDirectScalarMaps = plan.HasDirectScalarMaps || field.GoType != string(types.FieldTypeInt)
+				plan.HasPlainSearchMaps = plan.HasPlainSearchMaps || field.GoType != string(types.FieldTypeInt)
+				plan.HasSearchIntMaps = plan.HasSearchIntMaps || field.GoType == string(types.FieldTypeInt)
 			}
 			continue
 		case postgres.ReferenceID:
@@ -168,6 +172,7 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 				return postgresPredicatePlan{}, fmt.Errorf("missing native array storage type for %q", name)
 			}
 			plan.SearchArrayText = plan.SearchArrayText || column.Kind == postgres.Text
+			plan.HasSearchIntLists = plan.HasSearchIntLists || field.GoType == string(types.FieldTypeInt)
 			plan.SearchArrays = append(plan.SearchArrays, field)
 			continue
 		}
