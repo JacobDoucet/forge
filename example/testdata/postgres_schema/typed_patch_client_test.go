@@ -94,9 +94,9 @@ func TestTypedPostgresMutationClient(t *testing.T) {
 	if capable, err := AsMutationClient(client); err != nil || capable != client {
 		t.Fatalf("capability lookup returned %v and %v", capable, err)
 	}
-	obj := create_record.Model{Id: id, Label: "not implemented"}
+	obj := create_record.Model{Id: id, Label: "unselected"}
 	if _, _, err := client.Update(ctx, actor, obj, create_record.NewProjection(false)); err == nil {
-		t.Fatal("a legacy hook masked an unsupported Update")
+		t.Fatal("a legacy hook masked an Update with no selected fields")
 	}
 
 	rejected := mutation.Result{Outcome: mutation.OutcomeRejected}

@@ -22,11 +22,19 @@ type AuthorizedPatch struct {
     name string
     patch preparedPatch
     identity mutation.Identity
+    trace actor_trace.Model
 }
 
 func (patch AuthorizedPatch) SameActor(other AuthorizedPatch) bool {
     return reflect.DeepEqual(patch.identity, other.identity)
 }
+
+func (patch AuthorizedPatch) MatchesActor(actor permissions.Actor) bool {
+    identity, err := postgres_auth.ActorIdentity(actor)
+    return err == nil && reflect.DeepEqual(patch.identity, identity)
+}
+
+func (patch AuthorizedPatch) Trace() actor_trace.Model { return patch.trace }
 
 func (patch AuthorizedPatch) Execute(ctx context.Context) (mutation.Result, error) {
     rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
@@ -57,10 +65,10 @@ func PrepareAuthorized(ctx context.Context, store postgres_binding.Store, table 
     }
 
     scope := mutation.And(postgres_auth.Predicate(policy.Model, read), postgres_auth.Predicate(policy.Model, write))
-    trace := actor_trace.Model{ActorId: identity.ID, ActorType: identity.Type, ActorName: identity.Name, At: time.Now()}
+    trace := actor_trace.Model{ActorId: identity.ID, ActorType: identity.Type, ActorName: identity.Name, At: time.Now().UTC().Truncate(time.Millisecond)}
     patch, err := prepare(table, request, scope, trace)
     if err != nil {
         return AuthorizedPatch{}, err
     }
-    return AuthorizedPatch{store: store, name: store.Table(table.Name), patch: patch, identity: identity}, nil
+    return AuthorizedPatch{store: store, name: store.Table(table.Name), patch: patch, identity: identity, trace: trace}, nil
 }
