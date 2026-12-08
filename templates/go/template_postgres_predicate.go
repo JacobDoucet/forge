@@ -115,13 +115,12 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			storedField := stored[name]
 			if storedField.DocumentList && !storedField.Map && storedField.DocumentPackage != "" {
 				plan.SearchDocumentLists = append(plan.SearchDocumentLists, field)
+				plan.PageJSONFields = append(plan.PageJSONFields, field)
 			}
 			continue
 		case postgres.JSONObject:
 			storedField := stored[name]
-			scalarMap := storedField.Map && storedField.DocumentPackage == ""
-			document := !storedField.Map && storedField.DocumentPackage != ""
-			if scalarMap || document {
+			if storedField.Map || storedField.DocumentPackage != "" {
 				plan.PageJSONFields = append(plan.PageJSONFields, field)
 			}
 			continue
