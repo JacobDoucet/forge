@@ -38,17 +38,22 @@ func Normalize[T any](normalize func(*T) (*T, error)) func(any) (any, error) {
     })
 }
 
+// Schema exposes the canonical field capabilities to internal policy checks.
+func Schema(columns map[string]Column) mutation.Schema {
+    schema := make(mutation.Schema, len(columns))
+    for name, column := range columns {
+        schema[name] = column.Spec
+    }
+    return schema
+}
+
 // Compile accepts only columns and codecs emitted for the model. offset is the
 // number of parameters already reserved by the surrounding statement.
 func Compile(columns map[string]Column, predicate mutation.Predicate, offset int) (string, []any, error) {
     if offset < 0 || offset > maxParameters {
         return "", nil, fmt.Errorf("%w: invalid PostgreSQL predicate parameter offset", mutation.ErrInvalid)
     }
-    schema := make(mutation.Schema, len(columns))
-    for name, column := range columns {
-        schema[name] = column.Spec
-    }
-    if err := schema.ValidatePredicate(predicate); err != nil {
+    if err := Schema(columns).ValidatePredicate(predicate); err != nil {
         return "", nil, err
     }
     compiler := compiler{columns: columns, offset: offset}
