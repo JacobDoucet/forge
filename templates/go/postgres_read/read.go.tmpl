@@ -60,7 +60,7 @@ func Authorize(ctx context.Context, store postgres_binding.Store, storeName, tab
 
 // OrderedSearchColumns grants comparisons to scalar search metadata without
 // widening the ordered mutation capabilities generated from the original map.
-func OrderedSearchColumns(columns, documents map[string]postgres_predicate.Column) map[string]postgres_predicate.Column {
+func OrderedSearchColumns(columns, searchOnly map[string]postgres_predicate.Column) map[string]postgres_predicate.Column {
     search := maps.Clone(columns)
     for name, column := range search {
         if name != "id" {
@@ -68,7 +68,7 @@ func OrderedSearchColumns(columns, documents map[string]postgres_predicate.Colum
             search[name] = column
         }
     }
-    maps.Copy(search, documents)
+    maps.Copy(search, searchOnly)
     return search
 }
 

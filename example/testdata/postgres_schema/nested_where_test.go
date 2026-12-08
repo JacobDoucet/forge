@@ -2,37 +2,22 @@ package nested_record_api
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"fmt"
-	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"example.com/forge-bootstrap-fixture/generated/actor_role"
 	"example.com/forge-bootstrap-fixture/generated/document"
 	"example.com/forge-bootstrap-fixture/generated/document_link"
 	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/envelope"
-	"example.com/forge-bootstrap-fixture/generated/internal/postgres_binding"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/nested_record"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
 	"example.com/forge-bootstrap-fixture/generated/nested_record"
-	"example.com/forge-bootstrap-fixture/generated/permissions"
-	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type nestedWhereActor struct{ permissions.SuperActor }
-
-func (*nestedWhereActor) ActorType() permissions.ActorType  { return permissions.ActorTypeWorker }
-func (*nestedWhereActor) GetActorId() string                { return "worker:nested-search" }
-func (*nestedWhereActor) GetActorRoles() []actor_role.Model { return nil }
-func (*nestedWhereActor) GetRoleMap() permissions.RoleMap   { return permissions.BuildRoleMap(nil) }
 
 func nestedValue[T any](value T) *T { return &value }
 
@@ -43,8 +28,8 @@ func nestedWhere(leaf document.WhereClause) nested_record.WhereClause {
 func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store := nestedWhereStore(t, ctx)
-	actor := &nestedWhereActor{}
+	store := postgres_search_fixture.Stores(t, ctx, "nested_where")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
 
 	const missingDocument = "000000000000000000000001"
 	const missingLeaf = "000000000000000000000002"
@@ -128,58 +113,4 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 			}
 		})
 	}
-}
-
-func nestedWhereStore(t *testing.T, ctx context.Context) postgres_binding.Store {
-	t.Helper()
-	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
-	if err != nil || port == 0 {
-		t.Fatal("expected the disposable loopback PostgreSQL fixture port")
-	}
-	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=forge_test dbname=forge_test password=forge_test sslmode=disable", port)
-	admin, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(admin.Close)
-	schemas := make(postgres_schema.StoreBindings)
-	bindings := make(map[string]postgres_binding.Binding)
-	for _, name := range []string{"work", "audit"} {
-		var token [8]byte
-		if _, err := rand.Read(token[:]); err != nil {
-			t.Fatal(err)
-		}
-		schema := fmt.Sprintf("forge_nested_where_%s_%x", name, token)
-		qualified := pgx.Identifier{schema}.Sanitize()
-		if _, err := admin.Exec(ctx, "CREATE SCHEMA "+qualified); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if _, err := admin.Exec(cleanup, "DROP SCHEMA "+qualified+" CASCADE"); err != nil {
-				t.Errorf("drop nested search fixture: %v", err)
-			}
-		})
-		config, err := pgxpool.ParseConfig(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		config.ConnConfig.RuntimeParams["search_path"] = qualified
-		pool, err := pgxpool.NewWithConfig(ctx, config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		schemas[name] = postgres_schema.StoreBinding{Pool: pool, Schema: schema}
-		bindings[name] = postgres_binding.Binding(schemas[name])
-	}
-	if err := postgres_schema.CreateStoreSchemas(ctx, schemas); err != nil {
-		t.Fatal(err)
-	}
-	stores, err := postgres_binding.Resolve(ctx, bindings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return stores[record.StoreName]
 }

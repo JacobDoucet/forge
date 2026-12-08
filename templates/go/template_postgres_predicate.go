@@ -33,6 +33,7 @@ type postgresPredicatePlan struct {
 	UpdatedBy               map[string]string
 	AuditFields             []postgresAuditField
 	SearchDocuments         []postgresSearchDocumentField
+	SearchArrays            []postgresPredicateField
 }
 
 func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan) (postgresPredicatePlan, error) {
@@ -66,6 +67,9 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 	imports := make(map[string]bool)
 	for _, column := range table.Columns {
 		if column.Array {
+			plan.SearchArrays = append(plan.SearchArrays, postgresPredicateField{
+				Name: column.Name.String(), SQL: column.Name.SQL(),
+			})
 			continue
 		}
 		name := column.Name.String()
