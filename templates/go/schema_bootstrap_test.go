@@ -332,7 +332,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields: []types.Field{
 			{Name: "flags", Type: "KeyVal<bool>", Required: true},
 			{Name: "large", Type: "KeyVal<int64>"},
-			{Name: "ranks", Type: "KeyVal<int32>"},
+			{Name: "ranks", Type: "KeyVal<int32>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "states", Type: "KeyVal<State>"},
 			{Name: "texts", Type: "KeyVal<string>"},
 			{Name: "times", Type: "KeyVal<timestamp>"},

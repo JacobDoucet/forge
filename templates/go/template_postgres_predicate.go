@@ -36,6 +36,7 @@ type postgresPredicatePlan struct {
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
+	SearchScalarMaps        []postgresPredicateField
 	SearchArrayText         bool
 }
 
@@ -116,7 +117,13 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 				plan.SearchDocumentLists = append(plan.SearchDocumentLists, field)
 			}
 			continue
-		case postgres.ReferenceID, postgres.JSONObject:
+		case postgres.JSONObject:
+			storedField := stored[name]
+			if storedField.Map && storedField.DocumentPackage == "" {
+				plan.SearchScalarMaps = append(plan.SearchScalarMaps, field)
+			}
+			continue
+		case postgres.ReferenceID:
 			continue
 		default:
 			return postgresPredicatePlan{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
