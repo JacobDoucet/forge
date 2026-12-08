@@ -34,6 +34,7 @@ type postgresPredicatePlan struct {
 	AuditFields             []postgresAuditField
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
+	SearchDocumentLists     []postgresPredicateField
 	SearchArrayText         bool
 }
 
@@ -108,7 +109,13 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			field.EnumPackage = enumPackage
 			imports[params.PkgRoot+enumPackage] = true
 			field.Encode = "postgres_predicate.Normalize(postgres_value.Enum(" + enumPackage + ".Validate))"
-		case postgres.ReferenceID, postgres.JSONObject, postgres.JSONObjectList:
+		case postgres.JSONObjectList:
+			storedField := stored[name]
+			if storedField.DocumentList && !storedField.Map && storedField.DocumentPackage != "" {
+				plan.SearchDocumentLists = append(plan.SearchDocumentLists, field)
+			}
+			continue
+		case postgres.ReferenceID, postgres.JSONObject:
 			continue
 		default:
 			return postgresPredicatePlan{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)

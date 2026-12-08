@@ -50,7 +50,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/nested_record/") || file.Path == "generated/nested_record_api/postgres_search_filter.go" ||
 			strings.HasPrefix(file.Path, "generated/array_record/") || file.Path == "generated/array_record_api/postgres_search_filter.go" ||
 			strings.HasPrefix(file.Path, "generated/envelope/") || strings.HasPrefix(file.Path, "generated/document/") ||
-			strings.HasPrefix(file.Path, "generated/document_link/") || strings.HasPrefix(file.Path, "generated/empty_details/") {
+			strings.HasPrefix(file.Path, "generated/document_link/") || strings.HasPrefix(file.Path, "generated/empty_details/") ||
+			strings.HasPrefix(file.Path, "generated/document_group/") || file.Path == "generated/document_group_api/postgres_search_filter.go" ||
+			strings.HasPrefix(file.Path, "generated/nested_settings/") || strings.HasPrefix(file.Path, "generated/unreferenced_leaf/") {
 			generated[file.Path] = file.Data
 		}
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
@@ -129,9 +131,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			generated["generated/create_record_api/"+name] = data
 		}
 		for path, name := range map[string]string{
-			"generated/nested_record_api/nested_where_test.go":      "nested_where_test.go",
-			"generated/array_record_api/array_where_test.go":        "array_where_test.go",
-			"generated/internal/postgres_search_fixture/fixture.go": "postgres_search_fixture.go",
+			"generated/nested_record_api/nested_where_test.go":         "nested_where_test.go",
+			"generated/document_group_api/document_list_where_test.go": "document_list_where_test.go",
+			"generated/array_record_api/array_where_test.go":           "array_where_test.go",
+			"generated/internal/postgres_search_fixture/fixture.go":    "postgres_search_fixture.go",
 		} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {

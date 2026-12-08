@@ -42,6 +42,10 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	for _, field := range predicate.SearchArrays {
 		arrays[field.Name] = true
 	}
+	documentLists := make(map[string]bool, len(predicate.SearchDocumentLists))
+	for _, field := range predicate.SearchDocumentLists {
+		documentLists[field.Name] = true
+	}
 	documents := make(map[string]bool, len(predicate.SearchDocuments))
 	for _, field := range predicate.SearchDocuments {
 		documents[field.Name] = len(field.Path) != 0
@@ -68,6 +72,8 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 					}
 					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
 					next.Negated = op == SearchOperatorNotEqual || op == SearchOperatorNotIn
+				} else if documentLists[name] {
+					next.ArrayEmpty = op == SearchOperatorIsEmpty
 				} else if documentPath && leaf {
 					if op == SearchOperatorEqual {
 						next.Comparison = comparisons[op]

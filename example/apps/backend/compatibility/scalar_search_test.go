@@ -335,3 +335,42 @@ func TestLegacyMongoNativeArrayFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoEmbeddedListEmptiness(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const missing = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const single = "000000000000000000000004"
+	const repeated = "000000000000000000000005"
+	comment := bson.M{"text": "", "authorId": "worker"}
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, missing)},
+		bson.M{"_id": searchObjectID(t, null), "comments": nil},
+		bson.M{"_id": searchObjectID(t, empty), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, single), "comments": bson.A{comment}},
+		bson.M{"_id": searchObjectID(t, repeated), "comments": bson.A{comment, comment}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		where task.WhereClause
+		want  []string
+	}{
+		{"empty includes absence", task.WhereClause{CommentsEmpty: scalarSearchValue(true)}, []string{missing, null, empty}},
+		{"nonempty includes repeated documents", task.WhereClause{CommentsEmpty: scalarSearchValue(false)}, []string{single, repeated}},
+		{"root and empty", task.WhereClause{IdEq: scalarSearchValue(empty), CommentsEmpty: scalarSearchValue(true)}, []string{empty}},
+		{"contradictory root and empty", task.WhereClause{IdEq: scalarSearchValue(single), CommentsEmpty: scalarSearchValue(true)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, tc.where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -72,7 +72,7 @@ func postgresSearchArrayEmpty(name string, empty bool) mutation.Predicate {
     if empty {
         return mutation.Or(field.IsMissing(), lengthZero)
     }
-    return mutation.And(field.Exists(), mutation.Not(lengthZero))
+    return mutation.And(field.IsArray(), mutation.Not(lengthZero))
 }
 
 func postgresSearchPresence(name string, present bool) mutation.Predicate {
