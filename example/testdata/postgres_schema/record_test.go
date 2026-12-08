@@ -53,7 +53,7 @@ func TestGeneratedScalarRecordRoundTripOnPostgres(t *testing.T) {
 	if err := postgres_schema.CreateStoreSchemas(ctx, postgres_schema.StoreBindings{"work": work, "audit": audit}); err != nil {
 		t.Fatal(err)
 	}
-	const wantColumns = `"id", "counter", "details", "enabled", "label", "observedAt", "rank", "state", "tags"`
+	const wantColumns = `"id", "counter", "details", "enabled", "label", "observedAt", "profile", "rank", "state", "tags"`
 	if note.Columns != wantColumns || note.Table != `"notes"` {
 		t.Fatalf("table=%s, columns=%s", note.Table, note.Columns)
 	}
@@ -73,7 +73,7 @@ func TestGeneratedScalarRecordRoundTripOnPostgres(t *testing.T) {
 	wantPresent.Id = strings.ToLower(present.Id)
 	wantPresent.ObservedAt = pointer(time.UnixMilli(-1).UTC())
 	wantPresent.Counter = pointer(int64(0))
-	const insert = `INSERT INTO ` + note.Table + ` (` + note.Columns + `) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+	const insert = `INSERT INTO ` + note.Table + ` (` + note.Columns + `) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
 	const query = `SELECT ` + note.Columns + ` FROM ` + note.Table + ` WHERE id = $1`
 	for _, tc := range []struct{ input, want note.Row }{{absent, absent}, {present, wantPresent}} {
 		args, err := note.Args(tc.input)
@@ -95,7 +95,7 @@ func TestGeneratedScalarRecordRoundTripOnPostgres(t *testing.T) {
 	if got, err := note.Scan(missing); !reflect.DeepEqual(got, note.Row{}) || !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("missing row produced %+v and %v", got, err)
 	}
-	const invalidProjection = `SELECT "id", "counter", "details", "enabled", NULL::text, "observedAt", "rank", "state", "tags" FROM ` + note.Table + ` WHERE id = $1`
+	const invalidProjection = `SELECT "id", "counter", "details", "enabled", NULL::text, "observedAt", "profile", "rank", "state", "tags" FROM ` + note.Table + ` WHERE id = $1`
 	got, err := note.Scan(work.Pool.QueryRow(ctx, invalidProjection, absent.Id))
 	if !reflect.DeepEqual(got, note.Row{}) || err == nil || !strings.Contains(err.Error(), `field "label" is required`) {
 		t.Fatalf("invalid projection produced %+v and %v", got, err)

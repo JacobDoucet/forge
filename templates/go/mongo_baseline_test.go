@@ -210,6 +210,9 @@ func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 				if file.Path == "internal/postgres_json_map/map.go" {
 					t.Error("emitted PostgreSQL JSONB map codec without a PostgreSQL model")
 				}
+				if file.Path == "internal/postgres_document/document.go" || strings.HasPrefix(file.Path, "internal/postgres_embedded/") {
+					t.Errorf("unexpected PostgreSQL embedded document file %s", file.Path)
+				}
 				if !tc.withMongo && strings.HasPrefix(file.Path, "mutation/") &&
 					strings.Contains(string(file.Data), "go.mongodb.org/mongo-driver") {
 					t.Errorf("unexpected MongoDB import in %s", file.Path)

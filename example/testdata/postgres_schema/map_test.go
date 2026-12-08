@@ -11,6 +11,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/map_record"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestGeneratedJSONBMapValidation(t *testing.T) {
@@ -86,7 +87,7 @@ func TestGeneratedJSONBMapsOnPostgres(t *testing.T) {
 			}
 			*input.Texts[key] = "changed after encoding"
 		}
-		if _, err := work.Pool.Exec(ctx, insert, args...); err != nil {
+		if _, err := work.Pool.Exec(ctx, insert, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 		got, err := map_record.Scan(work.Pool.QueryRow(ctx, selectRow, input.Id))

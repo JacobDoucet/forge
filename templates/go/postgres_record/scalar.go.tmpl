@@ -31,6 +31,10 @@ func Args(row Row) ([]any, error) {
     {{- range .Fields }}
     {{- if .Map }}
     json{{ .GoName }}, err := postgres_json_map.Encode(row.{{ .GoName }}, {{ template "mapNormalizer" . }})
+    {{- else if .DocumentPackage }}
+    json{{ .GoName }}, err := {{ .DocumentPackage }}.Encode(row.{{ .GoName }})
+    {{- end }}
+    {{- if or .Map .DocumentPackage }}
     if err != nil {
         return nil, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
     }
@@ -39,8 +43,8 @@ func Args(row Row) ([]any, error) {
     return []any{
         row.Id,
         {{- range .Fields }}
-        {{- if .Map }}
-        json{{ .GoName }},
+        {{- if or .Map .DocumentPackage }}
+        jsonArgument(json{{ .GoName }}),
         {{- else if .Array }}
         slices.Clone(row.{{ .GoName }}),
         {{- else }}
@@ -56,19 +60,19 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     {{- range .Fields }}
     {{- if .Array }}
     var array{{ .GoName }} postgres_array.Value[{{ .Type }}]
-    {{- else if .Map }}
+    {{- else if or .Map .DocumentPackage }}
     var json{{ .GoName }} []byte
     {{- end }}
     {{- end }}
     if err := source.Scan(
         &row.Id,
         {{- range .Fields }}
-        &{{ if .Array }}array{{ else if .Map }}json{{ else }}row.{{ end }}{{ .GoName }},
+        &{{ if .Array }}array{{ else if or .Map .DocumentPackage }}json{{ else }}row.{{ end }}{{ .GoName }},
         {{- end }}
     ); err != nil {
         return Row{}, err
     }
-    {{- if or .HasArrays .HasMaps }}
+    {{- if or .HasArrays .HasMaps .HasDocuments }}
     var err error
     {{- end }}
     {{- range .Fields }}
@@ -76,8 +80,10 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     row.{{ .GoName }}, err = array{{ .GoName }}.Values()
     {{- else if .Map }}
     row.{{ .GoName }}, err = postgres_json_map.Decode[{{ .Type }}](json{{ .GoName }}, {{ template "mapNormalizer" . }})
+    {{- else if .DocumentPackage }}
+    row.{{ .GoName }}, err = {{ .DocumentPackage }}.Decode(json{{ .GoName }})
     {{- end }}
-    {{- if or .Array .Map }}
+    {{- if or .Array .Map .DocumentPackage }}
     if err != nil {
         return Row{}, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
     }
@@ -132,9 +138,20 @@ func scalar[T any](value *T) any {
 }
 {{ end -}}
 
+{{ if or .HasMaps .HasDocuments -}}
+// pgx infers bytea from []byte when parameter OIDs are unavailable. Send a
+// string for a present JSONB value so unprepared queries use the right type.
+func jsonArgument(data []byte) any {
+    if data == nil {
+        return nil
+    }
+    return string(data)
+}
+{{ end -}}
+
 {{- define "mapNormalizer" -}}
 {{- if .Codec -}}postgres_value.{{ .Codec }}
-{{- else if .EnumPackage -}}postgres_json_map.Enum({{ .EnumPackage }}.Validate)
+{{- else if .EnumPackage -}}postgres_value.Enum({{ .EnumPackage }}.Validate)
 {{- else -}}nil
 {{- end -}}
 {{- end -}}

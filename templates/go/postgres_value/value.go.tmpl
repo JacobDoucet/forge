@@ -58,3 +58,16 @@ func Timestamp(value *time.Time) (*time.Time, error) {
     }
     return &timestamp, nil
 }
+
+// Enum adapts the generated enum validator for nullable storage values.
+func Enum[T ~string](validate func(T) error) func(*T) (*T, error) {
+    return func(value *T) (*T, error) {
+        if value == nil {
+            return nil, nil
+        }
+        if err := validate(*value); err != nil {
+            return nil, err
+        }
+        return value, nil
+    }
+}

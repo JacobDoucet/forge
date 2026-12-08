@@ -45,16 +45,6 @@ func Decode[T any](data []byte, normalize func(*T) (*T, error)) (map[string]*T, 
     return decoded, nil
 }
 
-// Enum adapts the existing enum validator to a normalizer for present map entries.
-func Enum[T ~string](validate func(T) error) func(*T) (*T, error) {
-    return func(value *T) (*T, error) {
-        if err := validate(*value); err != nil {
-            return nil, err
-        }
-        return value, nil
-    }
-}
-
 func normalizeEntries[T any](value map[string]*T, normalize func(*T) (*T, error)) error {
     for _, key := range slices.Sorted(maps.Keys(value)) {
         if _, err := postgres_value.Text(&key); err != nil {
