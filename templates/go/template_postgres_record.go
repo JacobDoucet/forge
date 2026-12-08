@@ -311,8 +311,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		hasHTTPWrites := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET))
 		})
+		hasMCPWrites := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
+			return !strings.EqualFold(method, string(types.MCPGet)) && !strings.EqualFold(method, string(types.MCPSearch))
+		})
 		if supportsLookup && supportsSearch && create != nil && supportsUpdate &&
-			!model.HasAggregation() && !hasHTTPWrites && !model.HasMCPMethods() &&
+			!model.HasAggregation() && !hasHTTPWrites && !hasMCPWrites &&
 			hasPostgresRootLookups(model, uniqueLookups) {
 			rootModels = append(rootModels, postgresRootModel{
 				Model: utils.UCC(table.Model), Package: record.Package, Store: table.Store,
