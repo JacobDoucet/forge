@@ -60,13 +60,6 @@ func TestRenderScalarDDLIncludesGeneratedColumnsInLimit(t *testing.T) {
 }
 
 func TestPostgresScalarDDL(t *testing.T) {
-	port := os.Getenv("FORGE_TEST_SCALAR_POSTGRES_PORT")
-	if port == "" {
-		t.Skip("run task test:postgres with the disposable database")
-	}
-	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
-		t.Fatalf("invalid PostgreSQL fixture port %q", port)
-	}
 	registry := schemaRegistry(t)
 	if err := registry.RegisterEnum(types.Enum{
 		Name: "State", Type: types.FieldTypeString, Values: []string{"active", `owner's\queue`},
@@ -88,11 +81,7 @@ func TestPostgresScalarDDL(t *testing.T) {
 		t.Fatalf("DDL = %+v, err = %v", stores, err)
 	}
 	ddl := stores[0].Statements[0]
-	script := `BEGIN;
-CREATE TEMP TABLE forge_temp_anchor ();
-SET LOCAL search_path = pg_temp;
-SET LOCAL standard_conforming_strings = off;
-` + ddl + `
+	assertions := `
 DO $assert$
 DECLARE
   relation oid := '"Task""Queue"'::regclass;
@@ -163,8 +152,91 @@ BEGIN
   END;
 END
 $assert$;
-ROLLBACK;
 `
+	runSchemaFixture(t, ddl, assertions)
+}
+
+func TestPostgresArrayDDL(t *testing.T) {
+	registry := schemaRegistry(t)
+	if err := registry.RegisterObject(postgresModel("ListRecord", "work", "array_records", []types.Field{
+		{Name: "labels", Type: "List<string>"},
+		{Name: "flags", Type: "List<bool>", Required: true},
+		{Name: "priorities", Type: "List<int32>"},
+		{Name: "counts", Type: "List<int>"},
+		{Name: "ordinals", Type: "List<int64>"},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	stores, err := RenderScalarDDL(registry)
+	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 1 {
+		t.Fatalf("DDL = %+v, err = %v", stores, err)
+	}
+	runSchemaFixture(t, stores[0].Statements[0], `
+DO $assert$
+DECLARE
+  columns text[];
+BEGIN
+  SELECT array_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':' || coalesce(c.collname, '-') ORDER BY a.attnum)
+    INTO columns
+    FROM pg_attribute AS a LEFT JOIN pg_collation AS c ON c.oid = a.attcollation
+    WHERE a.attrelid = 'array_records'::regclass AND a.attnum BETWEEN 2 AND 6;
+  IF columns IS DISTINCT FROM ARRAY['labels:text[]:false:C', 'flags:boolean[]:true:-',
+       'priorities:integer[]:false:-', 'counts:bigint[]:false:-', 'ordinals:bigint[]:false:-'] THEN
+    RAISE EXCEPTION 'unexpected array column definitions: %', columns;
+  END IF;
+
+  INSERT INTO array_records (id, flags) VALUES ('0123456789abcdef01234567', ARRAY[true]);
+  INSERT INTO array_records (id, labels, flags) VALUES ('0123456789abcdef01234568', ARRAY[]::text[], ARRAY[false]);
+  INSERT INTO array_records (id, labels, flags, priorities, counts, ordinals)
+    VALUES ('0123456789abcdef01234569', ARRAY['b', 'a', 'a'], ARRAY[false, false, true],
+            ARRAY[-2147483648, 2147483647], ARRAY[7, 8], ARRAY[9223372036854775807]);
+  IF NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234567' AND labels IS NULL) OR
+     NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234568' AND cardinality(labels) = 0) OR
+     NOT EXISTS (SELECT 1 FROM array_records WHERE id = '0123456789abcdef01234569' AND labels = ARRAY['b', 'a', 'a']
+       AND flags = ARRAY[false, false, true] AND priorities = ARRAY[-2147483648, 2147483647]
+       AND counts = ARRAY[7, 8]::bigint[] AND ordinals = ARRAY[9223372036854775807]) THEN
+    RAISE EXCEPTION 'array presence, order or duplicates were lost';
+  END IF;
+
+  BEGIN
+    INSERT INTO array_records (id) VALUES ('0123456789abcdef01234570');
+    RAISE EXCEPTION 'absent required array accepted';
+  EXCEPTION WHEN not_null_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE array_records SET labels = '[0:1]={x,y}'::text[];
+    RAISE EXCEPTION 'zero-based array accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE array_records SET labels = ARRAY[['x', 'y'], ['z', 'w']];
+    RAISE EXCEPTION 'two-dimensional array accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE array_records SET ordinals = ARRAY[1, NULL];
+    RAISE EXCEPTION 'null array element accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END
+$assert$;
+`)
+}
+
+func runSchemaFixture(t *testing.T, ddl, assertions string) {
+	t.Helper()
+	port := os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT")
+	if port == "" {
+		t.Skip("run task test:postgres with the disposable database")
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		t.Fatalf("invalid PostgreSQL fixture port %q", port)
+	}
+	script := `BEGIN;
+CREATE TEMP TABLE forge_temp_anchor ();
+SET LOCAL search_path = pg_temp;
+SET LOCAL standard_conforming_strings = off;
+` + ddl + "\n" + assertions + "\nROLLBACK;\n"
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn := fmt.Sprintf("host=127.0.0.1 hostaddr=127.0.0.1 port=%s user=forge_test dbname=forge_test connect_timeout=5 sslmode=disable", port)
@@ -177,6 +249,6 @@ ROLLBACK;
 	cmd.Env = append(cmd.Env, "PGPASSWORD=forge_test", "PGPASSFILE=/dev/null")
 	cmd.Stdin = strings.NewReader(script)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("executing scalar schema fixture: %v\n%s\n%s", err, output, ddl)
+		t.Fatalf("executing PostgreSQL schema fixture: %v\n%s\n%s", err, output, ddl)
 	}
 }

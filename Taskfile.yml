@@ -130,7 +130,7 @@ tasks:
       - bash scripts/test-mongo.sh
 
   test:postgres:
-    desc: Run PostgreSQL infrastructure and rendered scalar schema tests
+    desc: Run PostgreSQL infrastructure and rendered schema tests
     cmds:
       - bash scripts/test-postgres.sh
 

@@ -81,19 +81,35 @@ func renderTable(table Table, pk Identifier) (string, error) {
 }
 
 func columnSQL(column Column) (sqlType, check string, err error) {
-	const comparableText = `pg_catalog.text COLLATE pg_catalog."C"`
+	const binaryCollation = ` COLLATE pg_catalog."C"`
+	const comparableText = `pg_catalog.text` + binaryCollation
 	name := column.Name.SQL()
+	var suffix, shape string
+	if column.Array {
+		if !column.Kind.supportsArray() {
+			return "", "", fmt.Errorf("unsupported array element kind %d", column.Kind)
+		}
+		suffix = "[]"
+		// array_position handles one-dimensional arrays only. CASE guards the
+		// call from malformed dimensions and preserves SQL NULL and empty arrays.
+		shape = fmt.Sprintf(`CASE
+        WHEN %[1]s IS NULL OR pg_catalog.cardinality(%[1]s) OPERATOR(pg_catalog.=) 0 THEN true
+        WHEN pg_catalog.array_ndims(%[1]s) OPERATOR(pg_catalog.=) 1 AND pg_catalog.array_lower(%[1]s, 1) OPERATOR(pg_catalog.=) 1
+            THEN pg_catalog.array_position(%[1]s, NULL) IS NULL
+        ELSE false
+    END`, name)
+	}
 	switch column.Kind {
 	case CanonicalID:
 		return comparableText, name + ` OPERATOR(pg_catalog.~) '^[0-9a-f]{24}$'`, nil
 	case Boolean:
-		return "pg_catalog.bool", "", nil
+		return "pg_catalog.bool" + suffix, shape, nil
 	case Text:
-		return comparableText, "", nil
+		return "pg_catalog.text" + suffix + binaryCollation, shape, nil
 	case Int32:
-		return "pg_catalog.int4", "", nil
+		return "pg_catalog.int4" + suffix, shape, nil
 	case Int64:
-		return "pg_catalog.int8", "", nil
+		return "pg_catalog.int8" + suffix, shape, nil
 	case Timestamp:
 		return "pg_catalog.timestamptz", fmt.Sprintf("pg_catalog.isfinite(%s) AND pg_catalog.date_trunc('milliseconds', %s) OPERATOR(pg_catalog.=) %s", name, name, name), nil
 	case TextEnum:
