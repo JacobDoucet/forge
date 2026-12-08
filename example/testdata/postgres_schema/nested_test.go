@@ -3,12 +3,14 @@ package bootstrap_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document_link"
@@ -236,5 +238,77 @@ func TestGeneratedDirectDocumentTextProjection(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), summary) || strings.Contains(err.Error(), secret) ||
 		rows != nil || fields != nil || total != 0 {
 		t.Fatalf("malformed structured value exposed contents or a partial page: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+}
+
+func TestGeneratedDirectDocumentTypedProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "typed_document_members", trace)[nested_record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	super := permissions.NewSuperActor()
+	const absent = "000000000000000000000001"
+	const partial = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	const exact = int64(9007199254740993)
+	table := store.Table(nested_record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),($2,'{"empty":{},"accepted":null,"reviewedAt":null}'),
+        ($3,'{"empty":{},"accepted":false,"version":9007199254740993,"size":0,"reviewedAt":"1969-12-31T18:59:59.999999999-05:00","reviewState":"ready","privateRank":2147483647}')`,
+		absent, partial, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds := postgres_read.PageBounds{Limit: 3}
+	selection := []string{"body.privateRank", "body.accepted", "body.version", "body.size", "body.reviewedAt", "body.reviewState"}
+	rows, fields, total, err := nested_record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	if err != nil || total != 3 || len(rows) != 3 || !slices.Equal(fields, selection[1:]) ||
+		strings.Contains(trace.Statement, `candidate."body"`) || strings.Contains(trace.Statement, "privateRank") {
+		t.Fatalf("wrong scalar member selection: %+v, %v, %d, %v, SQL %q", rows, fields, total, err, trace.Statement)
+	}
+	missingMembers := &postgres_embedded_envelope.Record{
+		Accepted:   postgres_document.Present[bool](nil),
+		ReviewedAt: postgres_document.Present[time.Time](nil),
+	}
+	allMembers := &postgres_embedded_envelope.Record{
+		Accepted:    postgres_document.Present(pointer(false)),
+		Version:     postgres_document.Present(pointer(exact)),
+		Size:        postgres_document.Present(pointer(int64(0))),
+		ReviewedAt:  postgres_document.Present(pointer(time.UnixMilli(-1).UTC())),
+		ReviewState: postgres_document.Present(pointer(enum_state.Ready)),
+	}
+	if rows[0].Id != absent || rows[0].Body != nil || rows[1].Id != partial || rows[2].Id != present ||
+		!reflect.DeepEqual(rows[1].Body, missingMembers) || !reflect.DeepEqual(rows[2].Body, allMembers) {
+		t.Fatalf("typed member values or presence changed: %+v", rows)
+	}
+	id := core.NewField[string](core.FieldSpec{Model: "NestedRecord", Name: "id"})
+	rows, fields, total, err = nested_record.ReadSearchPage(ctx, store, super, core.Where(id.Eq(present)), []string{selection[0]}, nil, bounds)
+	if err != nil || total != 1 || len(rows) != 1 || !slices.Equal(fields, selection[:1]) || rows[0].Body == nil {
+		t.Fatalf("privileged int32 member returned %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	if value, ok := rows[0].Body.PrivateRank.Value(); !ok || value == nil || *value != 2147483647 {
+		t.Fatalf("privileged int32 value changed: %v, %t", value, ok)
+	}
+	for _, tc := range []struct {
+		member, invalid, restricted string
+	}{
+		{"accepted", `"sentinel"`, "sentinel"},
+		{"version", `9223372036854775808`, "9223372036854775808"},
+		{"reviewState", `"invalid-enum-token"`, "invalid-enum-token"},
+		{"reviewedAt", `"invalid-timestamp-token"`, "invalid-timestamp-token"},
+	} {
+		t.Run(tc.member, func(t *testing.T) {
+			value := fmt.Sprintf(`{"empty":{},"%s":%s}`, tc.member, tc.invalid)
+			if _, err := store.Executor().Exec(ctx, "UPDATE "+table+" SET body=$1::pg_catalog.jsonb WHERE id=$2", value, present); err != nil {
+				t.Fatal(err)
+			}
+			field := "body." + tc.member
+			rows, fields, total, err := nested_record.ReadSearchPage(ctx, store, worker, nil, []string{field}, nil, bounds)
+			if err == nil || !strings.Contains(err.Error(), field) || strings.Contains(err.Error(), tc.restricted) ||
+				rows != nil || fields != nil || total != 0 {
+				t.Fatalf("malformed typed member exposed contents or a partial page: %+v, %v, %d, %v", rows, fields, total, err)
+			}
+		})
 	}
 }

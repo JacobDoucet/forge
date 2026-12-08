@@ -249,6 +249,12 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	documentLink := types.Object{Name: "DocumentLink", Fields: []types.Field{{Name: "document", Type: "Document", Required: true}}}
 	envelope := types.Object{Name: "Envelope", Fields: []types.Field{
 		{Name: "summary", Type: "string"},
+		{Name: "accepted", Type: "bool"},
+		{Name: "version", Type: "int64"},
+		{Name: "size", Type: "int"},
+		{Name: "reviewedAt", Type: "timestamp"},
+		{Name: "reviewState", Type: "State"},
+		{Name: "privateRank", Type: "int32", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "privateLabel", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "attached", Type: "DocumentLink"},
 		{Name: "empty", Type: "EmptyDetails", Required: true},

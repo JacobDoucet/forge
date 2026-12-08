@@ -184,12 +184,12 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
             quoted = authority.extraProjectionColumns[name]
         }
         column := searchColumns[name]
-        partialText := len(column.JSONPath) == 1 && column.Type == "pg_catalog.text" &&
-            len(column.EnumValues) == 0 && strings.Count(name, ".") == 1
-        if quoted == "" && !partialText {
+        kind := projectedJSONKind(column.Type)
+        partialMember := quoted == "" && len(column.JSONPath) == 1 && kind != "" && strings.Count(name, ".") == 1
+        if quoted == "" && !partialMember {
             return projectedFields{}, fmt.Errorf("%w: unsupported PostgreSQL projection field %q", mutation.ErrInvalid, name)
         }
-        if partialText {
+        if partialMember {
             root, _, _ := strings.Cut(name, ".")
             if slices.Contains(selection, root) {
                 return projectedFields{}, fmt.Errorf("%w: overlapping PostgreSQL projection for %q", mutation.ErrInvalid, root)
@@ -199,7 +199,7 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
         if !authority.canRead(name) {
             continue
         }
-        if partialText {
+        if partialMember {
             if usedAliases == nil {
                 usedAliases = make(map[string]bool)
                 for _, stored := range authority.columns {
@@ -210,7 +210,7 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
                 }
             }
             projected.args = append(projected.args, slices.Clone(column.JSONPath))
-            quoted = addTextProjection(&projected, usedAliases, column.SQL)
+            quoted = addMemberProjection(&projected, usedAliases, column.SQL, kind)
         } else {
             projected.inner = append(projected.inner, quoted)
         }
@@ -220,7 +220,20 @@ func (authority Authority) projection(selection []string, includeExtra bool, sea
     return projected, nil
 }
 
-func addTextProjection(projected *projectedFields, usedAliases map[string]bool, source string) string {
+func projectedJSONKind(sqlType string) string {
+    switch sqlType {
+    case "pg_catalog.text", "pg_catalog.timestamptz":
+        return "string"
+    case "pg_catalog.bool":
+        return "boolean"
+    case "pg_catalog.int4", "pg_catalog.int8":
+        return "number"
+    default:
+        return ""
+    }
+}
+
+func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, source, kind string) string {
     alias, index := "", len(projected.args)
     for {
         alias = fmt.Sprintf(`"__forge_projected_%d"`, index)
@@ -239,9 +252,9 @@ func addTextProjection(projected *projectedFields, usedAliases map[string]bool, 
         WHEN %s IS NULL THEN NULL
         WHEN pg_catalog.jsonb_typeof(%s) IS DISTINCT FROM 'object' THEN 'null'::pg_catalog.jsonb
         WHEN %s IS NULL THEN '[]'::pg_catalog.jsonb
-        WHEN pg_catalog.jsonb_typeof(%s) IN ('string', 'null') THEN pg_catalog.jsonb_build_array(%s)
+        WHEN pg_catalog.jsonb_typeof(%s) IN ('%s', 'null') THEN pg_catalog.jsonb_build_array(%s)
         ELSE 'null'::pg_catalog.jsonb
-    END AS %s`, source, source, leaf, leaf, leaf, alias)
+    END AS %s`, source, source, leaf, leaf, kind, leaf, alias)
     projected.inner = append(projected.inner, expression)
     return alias
 }

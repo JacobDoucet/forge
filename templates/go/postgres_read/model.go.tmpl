@@ -4,7 +4,7 @@ package {{.Package}}
 import (
     "context"
     "errors"
-    {{- if or .SearchArrays .PageJSONFields .PageTextMembers }}
+    {{- if or .SearchArrays .PageJSONFields .PageMembers }}
     "fmt"
     {{- end}}
     {{- if .SearchArrays }}
@@ -12,7 +12,7 @@ import (
     {{- end}}
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
-    {{- if .PageTextMembers}}
+    {{- if .PageMembers}}
     {{quote (print .PkgRoot "internal/postgres_document")}}
     {{- end}}
     {{quote (print .PkgRoot "internal/postgres_predicate")}}
@@ -213,7 +213,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- range .PageJSONFields}}
     var json{{.Accessor}} []byte
     {{- end}}
-    {{- range $index, $field := .PageTextMembers}}
+    {{- range $index, $field := .PageMembers}}
     var member{{$index}} []byte
     {{- end}}
     var traces postgres_trace.Decoder
@@ -234,7 +234,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         case {{quote .Name}}:
             destinations = append(destinations, &json{{.Accessor}})
         {{- end}}
-        {{- range $index, $field := .PageTextMembers}}
+        {{- range $index, $field := .PageMembers}}
         case {{quote $field.Name}}:
             destinations = append(destinations, &member{{$index}})
         {{- end}}
@@ -267,9 +267,9 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         }
     }
     {{- end}}
-    {{- range $index, $field := .PageTextMembers}}
+    {{- range $index, $field := .PageMembers}}
     if selected[{{quote $field.Name}}] {
-        member, present, err := postgres_document.DecodeProjectedMember(member{{$index}}, {{$field.Required}}, postgres_value.Text)
+        member, present, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}}, {{$field.Required}}, {{$field.Normalize}})
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
         }
@@ -289,7 +289,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     return FullRow{Row: row, Audit: audit}, nil
 }
 
-{{- if .PageTextMembers}}
+{{- if .PageMembers}}
 func ensurePageDocument[T any](document **T) *T {
     if *document == nil {
         *document = new(T)

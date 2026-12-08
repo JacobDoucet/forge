@@ -9,9 +9,9 @@ import (
 )
 
 type postgresSearchDocumentField struct {
-	Name, SQL, Type, Encode, EnumPackage string
-	Path, EnumValues                     []string
-	Required                             bool
+	Name, SQL, Type, Encode, EnumPackage, StorageType, Normalize string
+	Path, EnumValues                                             []string
+	Required                                                     bool
 }
 
 // planPostgresSearchDocuments follows only scalar documents already accepted
@@ -58,48 +58,40 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 			}
 			continue
 		}
+		leaf := postgresSearchDocumentField{
+			Name: name, SQL: column, Path: current, Required: member.Required,
+			StorageType: member.Type, Normalize: "nil",
+		}
 		switch {
 		case member.Codec == "Text" && member.Type == "string":
-			fields = append(fields, postgresSearchDocumentField{
-				Name: name, SQL: column, Path: current, Type: "pg_catalog.text",
-				Encode: "postgres_predicate.Normalize(postgres_value.Text)", Required: member.Required,
-			})
+			leaf.Type, leaf.Normalize = "pg_catalog.text", "postgres_value.Text"
 		case member.EnumPackage != "":
 			enum, ok := registry.GetEnum(member.LogicalType)
-			if ok && enum.Type == types.FieldTypeString {
-				fields = append(fields, postgresSearchDocumentField{
-					Name: name, SQL: column, Path: current, Type: "pg_catalog.text",
-					Encode:      "postgres_predicate.Normalize(postgres_value.Enum(" + member.EnumPackage + ".Validate))",
-					EnumPackage: member.EnumPackage,
-					EnumValues:  slices.Clone(enum.Values),
-				})
+			if !ok || enum.Type != types.FieldTypeString {
+				continue
 			}
+			leaf.Type = "pg_catalog.text"
+			leaf.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
+			leaf.EnumPackage, leaf.EnumValues = member.EnumPackage, slices.Clone(enum.Values)
 		case member.Codec == "Timestamp":
-			fields = append(fields, postgresSearchDocumentField{
-				Name: name, SQL: column, Path: current, Type: "pg_catalog.timestamptz",
-				Encode: "postgres_predicate.Normalize(postgres_value.Timestamp)",
-			})
+			leaf.Type, leaf.Normalize = "pg_catalog.timestamptz", "postgres_value.Timestamp"
 		case member.Type == "bool":
-			fields = append(fields, postgresSearchDocumentField{
-				Name: name, SQL: column, Path: current, Type: "pg_catalog.bool",
-				Encode: "mutation.EncodeScalar[bool]",
-			})
+			leaf.Type, leaf.Encode = "pg_catalog.bool", "mutation.EncodeScalar[bool]"
 		case member.LogicalType == string(types.FieldTypeInt32):
-			fields = append(fields, postgresSearchDocumentField{
-				Name: name, SQL: column, Path: current, Type: "pg_catalog.int4",
-				Encode: "mutation.EncodeScalar[int32]",
-			})
+			leaf.Type, leaf.Encode = "pg_catalog.int4", "mutation.EncodeScalar[int32]"
 		case member.LogicalType == string(types.FieldTypeInt64):
-			fields = append(fields, postgresSearchDocumentField{
-				Name: name, SQL: column, Path: current, Type: "pg_catalog.int8",
-				Encode: "mutation.EncodeScalar[int64]",
-			})
+			leaf.Type, leaf.Encode = "pg_catalog.int8", "mutation.EncodeScalar[int64]"
 		case member.LogicalType == string(types.FieldTypeInt):
-			fields = append(fields, postgresSearchDocumentField{
-				Name: name, SQL: column, Path: current, Type: "pg_catalog.int8",
-				Encode: "postgres_predicate.Operand(func(v int) (int64, error) { return int64(v), nil })",
-			})
+			leaf.Type = "pg_catalog.int8"
+			leaf.Encode = "postgres_predicate.Operand(func(v int) (int64, error) { return int64(v), nil })"
+		default:
+			continue
 		}
+		if leaf.Encode == "" {
+			leaf.Encode = "postgres_predicate.Normalize(" + leaf.Normalize + ")"
+		}
+		fields = append(fields, leaf)
+
 	}
 	return fields
 }
