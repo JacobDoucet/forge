@@ -118,13 +118,7 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
     {{- range .Fields }}
     {{- if .Array }}
     row.{{ .GoName }}, err = array{{ .GoName }}.Values()
-    {{- else if and .Map .DocumentPackage }}
-    row.{{ .GoName }}, err = postgres_json_map.DecodeValues(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
-    {{- else if .Map }}
-    row.{{ .GoName }}, err = decodeJSON{{ .GoName }}(json{{ .GoName }})
-    {{- else if .DocumentList }}
-    row.{{ .GoName }}, err = postgres_document.DecodeList(json{{ .GoName }}, {{ .DocumentPackage }}.Decode)
-    {{- else if .DocumentPackage }}
+    {{- else if or .Map .DocumentPackage }}
     row.{{ .GoName }}, err = decodeJSON{{ .GoName }}(json{{ .GoName }})
     {{- end }}
     {{- if or .Array .Map .DocumentPackage }}
@@ -137,11 +131,19 @@ func Scan(source interface{ Scan(...any) error }) (Row, error) {
 }
 
 {{- range .Fields }}
-{{- if and .Map (not .DocumentPackage) }}
+{{- if and .Map .DocumentPackage }}
+func decodeJSON{{ .GoName }}(data []byte) (map[string]*{{ .Type }}, error) {
+    return postgres_json_map.DecodeValues(data, {{ .DocumentPackage }}.Decode)
+}
+{{- else if .Map }}
 func decodeJSON{{ .GoName }}(data []byte) (map[string]*{{ .Type }}, error) {
     return postgres_json_map.Decode[{{ .Type }}](data, {{ template "mapNormalizer" . }})
 }
-{{- else if and .DocumentPackage (not .Map) (not .DocumentList) }}
+{{- else if .DocumentList }}
+func decodeJSON{{ .GoName }}(data []byte) ([]{{ .Type }}, error) {
+    return postgres_document.DecodeList(data, {{ .DocumentPackage }}.Decode)
+}
+{{- else if .DocumentPackage }}
 func decodeJSON{{ .GoName }}(data []byte) (*{{ .Type }}, error) {
     return {{ .DocumentPackage }}.Decode(data)
 }

@@ -3,12 +3,16 @@ package document_group_api
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/document"
 	"example.com/forge-bootstrap-fixture/generated/document_group"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_document"
+	embedded "example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/document_group"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
@@ -93,12 +97,13 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 		selection []string
 		sort      []postgres_read.SortTerm
 	}{
-		{selection: []string{"profiles"}},
+		{selection: []string{"unsupported"}},
+		{selection: []string{"profiles.privateText"}},
 		{sort: []postgres_read.SortTerm{{Field: "profiles"}}},
 	} {
 		rows, fields, total, err := record.ReadSearchPage(ctx, store, privileged, nil, tc.selection, tc.sort, postgres_read.PageBounds{Limit: 2})
 		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
-			t.Fatalf("document-list metadata widened projection or sort: %+v, %v, %d, %v", rows, fields, total, err)
+			t.Fatalf("document-list metadata widened unsupported projection or sort: %+v, %v, %d, %v", rows, fields, total, err)
 		}
 	}
 
@@ -117,6 +122,79 @@ func TestGeneratedDocumentListEmptiness(t *testing.T) {
 			sql, args, err := preparePostgresSearchFilter(ctx, store, tc.actor, tc.where, 0)
 			if sql != "" || args != nil || !errors.Is(err, tc.want) {
 				t.Fatalf("gated filter returned %q, %v, %v, want %v", sql, args, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGeneratedWholeDocumentCollectionProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_collection_projection", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	super := permissions.NewSuperActor()
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	const protected = "private"
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+`
+        (id,entries,profiles)
+        VALUES ($1,NULL,NULL),($2,'{}','[]'),
+              ($3,'{"null":null,"key":{"count":0,"privateText":"private"}}',
+               '[{"count":0,"nullableText":null},{"count":1,"privateText":"private"},{"count":0,"nullableText":null}]')`, absent, empty, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := []string{"entries", "profiles"}
+	bounds := postgres_read.PageBounds{Limit: 3}
+	rows, fields, total, err := record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	if err != nil || total != 3 || len(rows) != 3 || len(fields) != 0 ||
+		rows[2].Entries != nil || rows[2].Profiles != nil || strings.Contains(trace.Statement, `"entries"`) || strings.Contains(trace.Statement, `"profiles"`) {
+		t.Fatalf("descendant permissions leaked collections: %+v, %v, %d, %v, SQL %q", rows, fields, total, err, trace.Statement)
+	}
+	rows, fields, total, err = record.ReadSearchPage(ctx, store, super, nil, selection, nil, bounds)
+	if err != nil || total != 3 || len(rows) != 3 || !slices.Equal(fields, selection) ||
+		rows[0].Id != absent || rows[0].Entries != nil || rows[0].Profiles != nil ||
+		rows[1].Id != empty || rows[1].Entries == nil || len(rows[1].Entries) != 0 || rows[1].Profiles == nil || len(rows[1].Profiles) != 0 {
+		t.Fatalf("collection absence or emptiness changed: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	zero := embedded.Record{
+		Count:        postgres_document.Present(documentListFilterValue(int64(0))),
+		NullableText: postgres_document.Present[string](nil),
+	}
+	withPrivate := embedded.Record{
+		Count:       postgres_document.Present(documentListFilterValue(int64(1))),
+		PrivateText: postgres_document.Present(documentListFilterValue(protected)),
+	}
+	mapped := withPrivate
+	mapped.Count = zero.Count
+	if rows[2].Id != present || !reflect.DeepEqual(rows[2].Profiles, []embedded.Record{zero, withPrivate, zero}) ||
+		!reflect.DeepEqual(rows[2].Entries, map[string]*embedded.Record{"null": nil, "key": &mapped}) {
+		t.Fatalf("collection values or ordering changed: %+v", rows[2])
+	}
+
+	predicate, err := postgresSearchPredicate(document_group.WhereClause{ProfilesEmpty: documentListFilterValue(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, fields, total, err = record.ReadSearchPage(ctx, store, super, predicate, selection, nil, bounds)
+	if err != nil || total != 1 || len(rows) != 1 || rows[0].Id != present || !slices.Equal(fields, selection) || len(rows[0].Profiles) != 3 {
+		t.Fatalf("emptiness filter disagreed with the projection: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+	for _, tc := range []struct{ field, invalid string }{
+		{"entries", `{"key":{"count":false}}`},
+		{"profiles", `[{"count":false}]`},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			column := pgx.Identifier{tc.field}.Sanitize()
+			if _, err := store.Executor().Exec(ctx, "UPDATE "+table+" SET "+column+"=$1::pg_catalog.jsonb WHERE id=$2", tc.invalid, present); err != nil {
+				t.Fatal(err)
+			}
+			rows, fields, total, err := record.ReadSearchPage(ctx, store, super, nil, []string{tc.field}, nil, bounds)
+			if err == nil || !strings.Contains(err.Error(), tc.field) || rows != nil || fields != nil || total != 0 {
+				t.Fatalf("malformed collection exposed a partial page: %+v, %v, %d, %v", rows, fields, total, err)
 			}
 		})
 	}
