@@ -91,7 +91,12 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL patch identity: %w", err)
 		}
+		capabilities, err := renderPostgresTemplate("postgres_patch_fields", postgresPatchFieldsTemplate, nil)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL mutation field capabilities: %w", err)
+		}
 		files = append(files,
+			templates.OutFile{Path: params.OutDir + "mutation/scalar_patch.go", Data: capabilities},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/authorize.go", Data: authorize},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/identity.go", Data: identity},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler},
@@ -140,11 +145,22 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		insertPath := params.OutDir + "internal/postgres_record/" + record.Package + "/insert.go"
 		files = append(files, templates.OutFile{Path: insertPath, Data: insert})
-		predicate, err := renderPostgresPredicate(params, table, record)
+		predicatePlan, err := planPostgresPredicate(params, table, record)
+		if err != nil {
+			return nil, fmt.Errorf("plan %q predicates: %w", table.Model, err)
+		}
+		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)
 		}
-		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/predicate.go", Data: predicate})
+		mutationFields, err := renderPostgresMutationFields(predicatePlan)
+		if err != nil {
+			return nil, fmt.Errorf("model %q mutation fields: %w", table.Model, err)
+		}
+		files = append(files,
+			templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/predicate.go", Data: predicate},
+			templates.OutFile{Path: params.OutDir + "mutation/fields/" + record.Package + "/fields.go", Data: mutationFields},
+		)
 		model, found := params.Registry.Get(table.Model)
 		if !found {
 			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
@@ -162,6 +178,14 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			path := params.OutDir + record.Package + "_api/postgres_create.go"
 			files = append(files, templates.OutFile{Path: path, Data: create})
 		}
+		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
+			Package, PkgRoot string
+			SupportsCreate   bool
+		}{Package: record.Package, PkgRoot: params.PkgRoot, SupportsCreate: create != nil})
+		if err != nil {
+			return nil, fmt.Errorf("model %q mutation client: %w", table.Model, err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/mutation.go", Data: mutationClient})
 		hasArrays = hasArrays || record.HasArrays
 		hasMaps = hasMaps || record.HasMaps
 	}

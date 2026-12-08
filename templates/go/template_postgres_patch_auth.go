@@ -33,9 +33,17 @@ func genPostgresPatchPolicy(params GenParams, model types.Object) ([]byte, error
 	writeMutationRules(&output, model, model.Permissions.Write, "mutation")
 	writeMutationFieldPolicies(&output, model, params.Registry, "mutation")
 	fmt.Fprintln(&output, "}")
-	fmt.Fprintln(&output, `// ApplyAuthorizedPatch derives the record scope and audit from the authenticated actor.
+	fmt.Fprintln(&output, `func PrepareAuthorizedPatch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, request mutation.Request) (postgres_patch.AuthorizedPatch, error) {
+	return postgres_patch.PrepareAuthorized(ctx, store, patchTable, postgresPatchPolicy, actor, request)
+}
+
+// ApplyAuthorizedPatch derives the record scope and audit from the authenticated actor.
 func ApplyAuthorizedPatch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, request mutation.Request) (mutation.Result, error) {
-	return postgres_patch.ApplyAuthorized(ctx, store, patchTable, postgresPatchPolicy, actor, request)
+	patch, err := PrepareAuthorizedPatch(ctx, store, actor, request)
+	if err != nil {
+		return mutation.Result{Outcome: mutation.OutcomeRejected}, err
+	}
+	return patch.Execute(ctx)
 }`)
 	return format.Source(output.Bytes())
 }
