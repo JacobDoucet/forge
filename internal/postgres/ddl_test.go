@@ -1,0 +1,182 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JacobDoucet/forge/types"
+)
+
+func TestRenderScalarDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T) {
+	registry := schemaRegistry(t)
+	for _, model := range []types.Object{
+		postgresModel("LiveTask", "work", "tasks", nil),
+		postgresModel("ArchiveTask", "archive", "tasks", nil),
+	} {
+		if err := registry.RegisterObject(model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stores, err := RenderScalarDDL(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stores) != 2 || stores[0].Store != "archive" || stores[1].Store != "work" ||
+		len(stores[0].Statements) != 1 || !reflect.DeepEqual(stores[0].Statements, stores[1].Statements) {
+		t.Fatalf("unexpected store DDL: %+v", stores)
+	}
+	repeated, err := RenderScalarDDL(registry)
+	if err != nil || !reflect.DeepEqual(repeated, stores) {
+		t.Fatalf("rendering was not deterministic: %+v, %v", repeated, err)
+	}
+	primaryIndex := constraintName("pk", Identifier{name: "tasks"}, Identifier{name: "id"})
+	if err := registry.RegisterObject(postgresModel("Conflict", "work", primaryIndex.name, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if stores, err := RenderScalarDDL(registry); err == nil || !strings.Contains(err.Error(), "collides with relation") || stores != nil {
+		t.Fatalf("DDL with a conflicting relation = %+v, err = %v", stores, err)
+	}
+}
+
+func TestRenderScalarDDLIncludesGeneratedColumnsInLimit(t *testing.T) {
+	registry := schemaRegistry(t)
+	fields := make([]types.Field, maxTableColumns-2)
+	for i := range fields {
+		fields[i] = types.Field{Name: fmt.Sprintf("field_%d", i), Type: "string"}
+	}
+	if err := registry.RegisterObject(postgresModel("TooWide", "work", "too_wide", fields)); err != nil {
+		t.Fatal(err)
+	}
+	if stores, err := RenderScalarDDL(registry); err == nil || !strings.Contains(err.Error(), "1601 columns, exceeding the 1600-column limit") || stores != nil {
+		t.Fatalf("DDL for an oversized table = %+v, err = %v", stores, err)
+	}
+}
+
+func TestPostgresScalarDDL(t *testing.T) {
+	port := os.Getenv("FORGE_TEST_SCALAR_POSTGRES_PORT")
+	if port == "" {
+		t.Skip("run task test:postgres with the disposable database")
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		t.Fatalf("invalid PostgreSQL fixture port %q", port)
+	}
+	registry := schemaRegistry(t)
+	if err := registry.RegisterEnum(types.Enum{
+		Name: "State", Type: types.FieldTypeString, Values: []string{"active", `owner's\queue`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RegisterObject(postgresModel("Task", "work", `Task"Queue`, []types.Field{
+		{Name: "label", Type: "string", Required: true},
+		{Name: "queued", Type: "bool"},
+		{Name: "priority", Type: "int32"},
+		{Name: "ordinal", Type: "int64"},
+		{Name: "startedAt", Type: "timestamp"},
+		{Name: "state", Type: "State"},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	stores, err := RenderScalarDDL(registry)
+	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 1 {
+		t.Fatalf("DDL = %+v, err = %v", stores, err)
+	}
+	ddl := stores[0].Statements[0]
+	script := `BEGIN;
+CREATE TEMP TABLE forge_temp_anchor ();
+SET LOCAL search_path = pg_temp;
+SET LOCAL standard_conforming_strings = off;
+` + ddl + `
+DO $assert$
+DECLARE
+  relation oid := '"Task""Queue"'::regclass;
+  columns text[];
+BEGIN
+  SELECT array_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':' || coalesce(c.collname, '-') ORDER BY a.attnum)
+    INTO columns
+    FROM pg_attribute AS a LEFT JOIN pg_collation AS c ON c.oid = a.attcollation
+    WHERE a.attrelid = relation AND a.attnum > 0;
+  IF columns IS DISTINCT FROM ARRAY[
+    'id:text:true:C', 'label:text:true:C', 'queued:boolean:false:-', 'priority:integer:false:-',
+    'ordinal:bigint:false:-', 'startedAt:timestamp with time zone:false:-', 'state:text:false:C',
+    'created:jsonb:false:-', 'updated:jsonb:false:-'
+  ] THEN
+    RAISE EXCEPTION 'unexpected column definitions: %', columns;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = relation AND contype = 'p' AND conkey = ARRAY[1]::smallint[]) THEN
+    RAISE EXCEPTION 'id primary key missing';
+  END IF;
+
+  INSERT INTO "Task""Queue" (id, label, queued, priority, ordinal, "startedAt", state, created)
+  VALUES ('0123456789abcdef01234567', 'first', false, -2147483648, 9223372036854775807,
+          '2026-12-08T10:11:12.123Z', E'owner''s\\queue', '{}'::jsonb);
+  IF NOT EXISTS (SELECT 1 FROM "Task""Queue" WHERE state = E'owner''s\\queue' AND "startedAt" = '2026-12-08T10:11:12.123Z') THEN
+    RAISE EXCEPTION 'enum or millisecond timestamp changed';
+  END IF;
+  INSERT INTO "Task""Queue" (id, label) VALUES ('0123456789abcdef01234568', 'optional nulls');
+
+  BEGIN
+    INSERT INTO "Task""Queue" (id, label) VALUES ('0123456789ABCDEF01234569', 'bad id');
+    RAISE EXCEPTION 'uppercase id accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO "Task""Queue" (id, label) VALUES ('0123456789abcdef01234567', 'duplicate');
+    RAISE EXCEPTION 'duplicate id accepted';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO "Task""Queue" (id) VALUES ('0123456789abcdef01234569');
+    RAISE EXCEPTION 'missing label accepted';
+  EXCEPTION WHEN not_null_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE "Task""Queue" SET state = 'Active';
+    RAISE EXCEPTION 'unknown enum value accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE "Task""Queue" SET "startedAt" = '2026-12-08T10:11:12.123456Z';
+    RAISE EXCEPTION 'sub-millisecond timestamp accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE "Task""Queue" SET "startedAt" = 'infinity';
+    RAISE EXCEPTION 'infinite timestamp accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE "Task""Queue" SET updated = 'null'::jsonb;
+    RAISE EXCEPTION 'non-object actor trace accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    EXECUTE ` + quoteText(ddl) + `;
+    RAISE EXCEPTION 'existing table accepted as verified';
+  EXCEPTION WHEN duplicate_table THEN NULL;
+  END;
+END
+$assert$;
+ROLLBACK;
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn := fmt.Sprintf("host=127.0.0.1 hostaddr=127.0.0.1 port=%s user=forge_test dbname=forge_test connect_timeout=5 sslmode=disable", port)
+	cmd := exec.CommandContext(ctx, "psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "--dbname="+conn)
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "PG") {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
+	cmd.Env = append(cmd.Env, "PGPASSWORD=forge_test", "PGPASSFILE=/dev/null")
+	cmd.Stdin = strings.NewReader(script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("executing scalar schema fixture: %v\n%s\n%s", err, output, ddl)
+	}
+}

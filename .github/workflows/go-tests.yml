@@ -140,6 +140,9 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Ensure host PostgreSQL client
         run: |
           if ! command -v psql >/dev/null; then
@@ -147,7 +150,7 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
           psql --version
-      - name: PostgreSQL infrastructure smoke test
+      - name: PostgreSQL infrastructure and rendered scalar schema tests
         run: bash scripts/test-postgres.sh
       - name: Remove disposable test database
         if: always()
@@ -175,6 +178,6 @@ jobs:
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: process.env.PR_HEAD_SHA,
               state: ok ? 'success' : 'failure', context: 'Go Tests (on demand)',
-              description: ok ? 'Generator, example and PostgreSQL smoke passed' : 'Go tests failed or did not complete',
+              description: ok ? 'Generator, example and PostgreSQL tests passed' : 'Go tests failed or did not complete',
               target_url: runUrl
             });

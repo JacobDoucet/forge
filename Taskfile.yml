@@ -130,7 +130,7 @@ tasks:
       - bash scripts/test-mongo.sh
 
   test:postgres:
-    desc: Run the PostgreSQL infrastructure smoke test (not adapter conformance)
+    desc: Run PostgreSQL infrastructure and rendered scalar schema tests
     cmds:
       - bash scripts/test-postgres.sh
 

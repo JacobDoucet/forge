@@ -26,11 +26,11 @@ The setup script downloads declared Go dependencies without rewriting module man
 | `task example:build` | Clean and regenerate Go, TypeScript and Kotlin examples using the current checkout, bypassing only the example's release pin in a temporary config |
 | `task example:verify` | Generated Go compilation and compatibility tests (database-dependent cases need a test endpoint) |
 | `task test:mongo` | Regenerate and run example backend tests with a real local MongoDB |
-| `task test:postgres` | Real PostgreSQL infrastructure smoke: host connectivity, password rejection, rollback and partial uniqueness |
-| `task verify` | Sequential generator, MongoDB and PostgreSQL smoke tests |
+| `task test:postgres` | Real PostgreSQL infrastructure smoke and rendered scalar schema catalog and constraint tests |
+| `task verify` | Sequential generator, MongoDB and PostgreSQL tests |
 | `task persistence:down` | Delete disposable fixture containers and their volumes |
 
-The PostgreSQL smoke test is **not Forge PostgreSQL adapter conformance**. Replace/extend coverage with generated-client integration tests as #23 progresses; do not claim adapter parity from a successful SQL smoke. The current Mongo fixture is standalone, matching existing CI. Transaction conformance will need a separate replica-set fixture under #19/#23.
+The PostgreSQL job checks infrastructure and applies rendered scalar DDL to temporary tables. Generated-client integration and adapter conformance belong to later phases of #23. The current Mongo fixture is standalone, matching existing CI. Transaction conformance will need a separate replica-set fixture under #19/#23.
 
 The test-only Compose project defaults to `forge-persistence-<checkout path checksum>`, separate from the example application and other worktrees. MongoDB 7 binds loopback port 27018 and PostgreSQL 16 binds loopback port 55432 by default; PostgreSQL user, database and password are all `forge_test`. These credentials are intentionally disposable, not production credentials. The scripts resolve the actual loopback endpoint from their own Compose project, never accept external DSNs, and ignore implicit Compose .env files.
 
@@ -46,7 +46,7 @@ task persistence:down
 
 Separate default project names prevent accidental sharing/teardown; the default ports are still fixed, so concurrent fixtures need distinct port overrides or isolated runners. Use the same overrides for cleanup; never reuse another worktree's project. Shut down with `task persistence:down`, which deliberately removes the selected fixture's volumes. Do not use the fixture for real data. The PostgreSQL smoke uses host `psql` with explicit loopback address and test credentials, verifies rejection of a wrong password, and repeats the valid connection.
 
-For manual commands without Task, inspect Taskfile.yml. Existing Go Tests CI runs the generator and real Mongo example suite; its PostgreSQL job runs the same smoke script and cleans up. Example Model Verification separately checks generated Go, TypeScript and Kotlin. For local language-specific verification follow that workflow. Drafts do not automatically execute these test jobs. Repository writers can use existing /go-test and /build-example comments against eligible same-repo feature PRs. Comment-triggered workflows are loaded from the default branch: a workflow change in a draft is not proven by the old default-branch workflow; use ready-for-review CI or an authorized branch dispatch to exercise it. Never report skipped tests as passed.
+For manual commands without Task, inspect Taskfile.yml. Go Tests CI runs the generator and real Mongo example suite. Its PostgreSQL job runs the same infrastructure and schema tests and cleans up. Example Model Verification separately checks generated Go, TypeScript and Kotlin. For local language-specific verification follow that workflow. Drafts do not automatically execute these test jobs. Repository writers can use existing /go-test and /build-example comments against eligible same-repo feature PRs. Comment-triggered workflows are loaded from the default branch: a workflow change in a draft is not proven by the old default-branch workflow; use ready-for-review CI or an authorized branch dispatch to exercise it. Never report skipped tests as passed.
 
 ## PostgreSQL initiative
 
