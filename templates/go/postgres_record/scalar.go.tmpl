@@ -13,41 +13,71 @@ import (
 const Table = {{ quote .Table }}
 const Columns = {{ quote .Columns }}
 
-// Row is the native scalar and array portion of a database row. A nil field
-// denotes SQL NULL. A non-nil empty slice is an empty PostgreSQL array.
+// Row is the supported portion of a database row. A nil field denotes SQL
+// NULL. Empty collections are present values.
 type Row struct {
     Id string
     {{- range .Fields }}
-    {{ .GoName }} {{ if .Array }}[]{{ else }}*{{ end }}{{ .Type }}
+    {{ .GoName }} {{ if .Array }}[]{{ else if .Map }}map[string]*{{ else }}*{{ end }}{{ .Type }}
     {{- end }}
 }
 
-// Args validates the native columns and returns arguments in Columns order.
+// Args validates the record and returns arguments in Columns order.
 func Args(row Row) ([]any, error) {
     row, err := normalize(row)
     if err != nil {
         return nil, err
     }
-    return []any{row.Id{{ range .Fields }}, {{ if .Array }}slices.Clone{{ else }}scalar{{ end }}(row.{{ .GoName }}){{ end }}}, nil
+    {{- range .Fields }}
+    {{- if .Map }}
+    json{{ .GoName }}, err := postgres_json_map.Encode(row.{{ .GoName }}, {{ template "mapNormalizer" . }})
+    if err != nil {
+        return nil, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
+    }
+    {{- end }}
+    {{- end }}
+    return []any{
+        row.Id,
+        {{- range .Fields }}
+        {{- if .Map }}
+        json{{ .GoName }},
+        {{- else if .Array }}
+        slices.Clone(row.{{ .GoName }}),
+        {{- else }}
+        scalar(row.{{ .GoName }}),
+        {{- end }}
+        {{- end }}
+    }, nil
 }
 
-// Scan reads the native columns from a pgx row or rows in Columns order.
+// Scan reads a pgx row or rows in Columns order.
 func Scan(source interface{ Scan(...any) error }) (Row, error) {
     var row Row
     {{- range .Fields }}
     {{- if .Array }}
     var array{{ .GoName }} postgres_array.Value[{{ .Type }}]
+    {{- else if .Map }}
+    var json{{ .GoName }} []byte
     {{- end }}
     {{- end }}
-    if err := source.Scan(&row.Id{{ range .Fields }}, &{{ if .Array }}array{{ else }}row.{{ end }}{{ .GoName }}{{ end }}); err != nil {
+    if err := source.Scan(
+        &row.Id,
+        {{- range .Fields }}
+        &{{ if .Array }}array{{ else if .Map }}json{{ else }}row.{{ end }}{{ .GoName }},
+        {{- end }}
+    ); err != nil {
         return Row{}, err
     }
-    {{- if .HasArrays }}
+    {{- if or .HasArrays .HasMaps }}
     var err error
     {{- end }}
     {{- range .Fields }}
     {{- if .Array }}
     row.{{ .GoName }}, err = array{{ .GoName }}.Values()
+    {{- else if .Map }}
+    row.{{ .GoName }}, err = postgres_json_map.Decode[{{ .Type }}](json{{ .GoName }}, {{ template "mapNormalizer" . }})
+    {{- end }}
+    {{- if or .Array .Map }}
     if err != nil {
         return Row{}, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
     }
@@ -68,7 +98,7 @@ func normalize(row Row) (Row, error) {
         return Row{}, fmt.Errorf("field %q is required", {{ quote .Name }})
     }
     {{- end }}
-    {{- if .Codec }}
+    {{- if and .Codec (not .Map) }}
     {{- if .Array }}
     for index := range row.{{ .GoName }} {
         if _, err := postgres_value.{{ .Codec }}(&row.{{ .GoName }}[index]); err != nil {
@@ -82,7 +112,7 @@ func normalize(row Row) (Row, error) {
     }
     {{- end }}
     {{- end }}
-    {{- if .EnumPackage }}
+    {{- if and .EnumPackage (not .Map) }}
     if row.{{ .GoName }} != nil {
         if err := {{ .EnumPackage }}.Validate(*row.{{ .GoName }}); err != nil {
             return Row{}, fmt.Errorf("field %q: %w", {{ quote .Name }}, err)
@@ -101,3 +131,10 @@ func scalar[T any](value *T) any {
     return *value
 }
 {{ end -}}
+
+{{- define "mapNormalizer" -}}
+{{- if .Codec -}}postgres_value.{{ .Codec }}
+{{- else if .EnumPackage -}}postgres_json_map.Enum({{ .EnumPackage }}.Validate)
+{{- else -}}nil
+{{- end -}}
+{{- end -}}

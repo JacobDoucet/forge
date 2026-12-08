@@ -25,13 +25,14 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const recordPath = "generated/internal/postgres_record/"
 	const tracePath = "generated/internal/postgres_trace/trace.go"
 	const arrayPath = "generated/internal/postgres_array/array.go"
+	const mapPath = "generated/internal/postgres_json_map/map.go"
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == arrayPath || strings.HasPrefix(file.Path, recordPath) ||
+		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == arrayPath || file.Path == mapPath || strings.HasPrefix(file.Path, recordPath) ||
 			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") {
 			generated[file.Path] = file.Data
 		}
@@ -49,7 +50,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	if len(generated[arrayPath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL array codec")
 	}
-	for _, model := range []string{"array_record", "event", "note"} {
+	if len(generated[mapPath]) == 0 {
+		t.Fatal("Go generator did not emit the PostgreSQL JSONB map codec")
+	}
+	for _, model := range []string{"array_record", "event", "map_record", "note"} {
 		if len(generated[recordPath+model+"/scalar.go"]) == 0 {
 			t.Errorf("missing PostgreSQL scalar record for %s", model)
 		}
@@ -73,7 +77,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -137,7 +141,19 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "array_records", Store: "work"}},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord})
+	mapRecord := types.Object{
+		Name: "MapRecord",
+		Fields: []types.Field{
+			{Name: "flags", Type: "KeyVal<bool>", Required: true},
+			{Name: "large", Type: "KeyVal<int64>"},
+			{Name: "ranks", Type: "KeyVal<int32>"},
+			{Name: "states", Type: "KeyVal<State>"},
+			{Name: "texts", Type: "KeyVal<string>"},
+			{Name: "times", Type: "KeyVal<timestamp>"},
+		},
+		Collection: []types.Collection{{Name: "map_records", Store: "work"}},
+	}
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +173,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -165,7 +181,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		}
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
-	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, worker, arrayRecord, actorRole, types.Object{Name: "PostgresSchema"}) {
+	for _, obj := range append(registry.GetEventObjects(&eventPermissions), note, worker, arrayRecord, mapRecord, actorRole, types.Object{Name: "PostgresSchema"}) {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
 		}

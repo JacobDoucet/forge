@@ -13,6 +13,7 @@ import (
 
 	"github.com/JacobDoucet/forge/internal/postgres"
 	"github.com/JacobDoucet/forge/templates"
+	"github.com/JacobDoucet/forge/types"
 	"github.com/JacobDoucet/forge/utils"
 )
 
@@ -25,8 +26,11 @@ var postgresArraySource string
 //go:embed postgres_trace/trace.go.tmpl
 var postgresTraceTemplate string
 
-func renderPostgresActorTrace(pkgRoot string) ([]byte, error) {
-	tmpl, err := template.New("postgres_trace").Funcs(template.FuncMap{"quote": strconv.Quote}).Parse(postgresTraceTemplate)
+//go:embed postgres_json_map/map.go.tmpl
+var postgresJSONMapTemplate string
+
+func renderPostgresCodec(name, source, pkgRoot string) ([]byte, error) {
+	tmpl, err := template.New(name).Funcs(template.FuncMap{"quote": strconv.Quote}).Parse(source)
 	if err != nil {
 		return nil, err
 	}
@@ -37,16 +41,16 @@ func renderPostgresActorTrace(pkgRoot string) ([]byte, error) {
 	return format.Source(out.Bytes())
 }
 
-type postgresScalarField struct {
+type postgresRecordField struct {
 	Name, GoName, Type, Codec, EnumPackage string
-	Required, Array                        bool
+	Required, Array, Map                   bool
 }
 
-type postgresScalarRecord struct {
+type postgresRecordPlan struct {
 	Package, ValuesImport, Table, Columns string
 	Imports                               []string
-	Fields                                []postgresScalarField
-	HasArrays, HasScalars                 bool
+	Fields                                []postgresRecordField
+	HasArrays, HasScalars, HasMaps        bool
 }
 
 func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
@@ -59,9 +63,9 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	var files []templates.OutFile
-	var hasArrays bool
+	var hasArrays, hasMaps bool
 	for _, table := range tables {
-		record, err := planPostgresScalarRecord(params, table)
+		record, err := planPostgresRecord(params, table)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", table.Model, err)
 		}
@@ -76,6 +80,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		path := params.OutDir + "internal/postgres_record/" + record.Package + "/scalar.go"
 		files = append(files, templates.OutFile{Path: path, Data: source})
 		hasArrays = hasArrays || record.HasArrays
+		hasMaps = hasMaps || record.HasMaps
 	}
 	if hasArrays {
 		source, err := format.Source([]byte(postgresArraySource))
@@ -84,15 +89,22 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_array/array.go", Data: source})
 	}
+	if hasMaps {
+		source, err := renderPostgresCodec("postgres_json_map", postgresJSONMapTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("format JSONB map codec: %w", err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_json_map/map.go", Data: source})
+	}
 	return files, nil
 }
 
-func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresScalarRecord, error) {
+func planPostgresRecord(params GenParams, table postgres.Table) (postgresRecordPlan, error) {
 	obj, ok := params.Registry.Get(table.Model)
 	if !ok {
-		return postgresScalarRecord{}, fmt.Errorf("missing model in registry")
+		return postgresRecordPlan{}, fmt.Errorf("missing model in registry")
 	}
-	record := postgresScalarRecord{
+	record := postgresRecordPlan{
 		Package:      templates.GetGoPackageDirname(obj),
 		ValuesImport: params.PkgRoot + "persistence/postgres_value",
 		Table:        table.Name.SQL(),
@@ -105,7 +117,7 @@ func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresS
 	var columns []string
 	for _, column := range table.Columns {
 		name := column.Name.String()
-		field := postgresScalarField{Name: name, GoName: utils.UCC(name), Required: column.Required, Array: column.Array}
+		field := postgresRecordField{Name: name, GoName: utils.UCC(name), Required: column.Required, Array: column.Array}
 		switch column.Kind {
 		case postgres.CanonicalID:
 			columns = append(columns, column.Name.SQL())
@@ -120,25 +132,36 @@ func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresS
 			field.Type = "int64"
 		case postgres.Timestamp:
 			field.Type, field.Codec = "time.Time", "Timestamp"
-			imports["time"] = true
 		case postgres.TextEnum:
 			enum, ok := params.Registry.GetEnum(fieldTypes[name])
 			if !ok {
-				return postgresScalarRecord{}, fmt.Errorf("column %q has no registered enum", name)
+				return postgresRecordPlan{}, fmt.Errorf("column %q has no registered enum", name)
 			}
-			field.EnumPackage = templates.GetGoEnumPackageDirname(enum)
-			field.Type = field.EnumPackage + ".Value"
-			imports[params.PkgRoot+field.EnumPackage] = true
-		case postgres.ReferenceID, postgres.JSONObject, postgres.JSONObjectList:
+			field.setEnum(enum)
+		case postgres.JSONObject:
+			if !field.setScalarMap(params.Registry, fieldTypes[name]) {
+				continue
+			}
+		case postgres.ReferenceID, postgres.JSONObjectList:
 			continue
 		default:
-			return postgresScalarRecord{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
+			return postgresRecordPlan{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
 		}
-		if field.Array {
+		if field.EnumPackage != "" {
+			imports[params.PkgRoot+field.EnumPackage] = true
+		}
+		if field.Type == "time.Time" {
+			imports["time"] = true
+		}
+		switch {
+		case field.Array:
 			record.HasArrays = true
 			imports["slices"] = true
 			imports[params.PkgRoot+"internal/postgres_array"] = true
-		} else {
+		case field.Map:
+			record.HasMaps = true
+			imports[params.PkgRoot+"internal/postgres_json_map"] = true
+		default:
 			record.HasScalars = true
 		}
 		record.Fields = append(record.Fields, field)
@@ -147,4 +170,36 @@ func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresS
 	record.Columns = strings.Join(columns, ", ")
 	record.Imports = slices.Sorted(maps.Keys(imports))
 	return record, nil
+}
+
+func (field *postgresRecordField) setEnum(enum types.Enum) {
+	field.EnumPackage = templates.GetGoEnumPackageDirname(enum)
+	field.Type = field.EnumPackage + ".Value"
+}
+
+func (field *postgresRecordField) setScalarMap(registry types.Registry, fieldType string) bool {
+	value, isMap := (types.Field{Type: fieldType}).ParseKeyVal()
+	if !isMap {
+		return false
+	}
+	switch types.FieldType(value) {
+	case types.FieldTypeString:
+		field.Type, field.Codec = "string", "Text"
+	case types.FieldTypeTimestamp:
+		field.Type, field.Codec = "time.Time", "Timestamp"
+	case types.FieldTypeBool:
+		field.Type = "bool"
+	case types.FieldTypeInt32:
+		field.Type = "int32"
+	case types.FieldTypeInt, types.FieldTypeInt64:
+		field.Type = "int64"
+	default:
+		enum, ok := registry.GetEnum(value)
+		if !ok {
+			return false
+		}
+		field.setEnum(enum)
+	}
+	field.Map = true
+	return true
 }
