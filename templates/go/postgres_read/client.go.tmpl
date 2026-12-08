@@ -317,7 +317,8 @@ func postgresReadFields(projection Projection) []string {
     }
     {{- end}}
     {{- range .PageMembers}}
-    if projection.{{.Root}} && projection.{{.Root}}Fields.{{.Accessor}} {
+    {{- $projection := printf "projection.%sFields" .Root}}
+    if projection.{{.Root}}{{range .Parents}} && {{$projection}}.{{.Accessor}}{{ $projection = printf "%s.%sFields" $projection .Accessor }}{{end}} && {{$projection}}.{{.Accessor}} {
         fields = append(fields, {{quote .Name}})
     }
     {{- end}}
@@ -394,20 +395,33 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
     {{- range .PageMembers}}
     if slices.Contains(selected, {{quote .Name}}) {
         visible.{{.Root}} = true
-        visible.{{.Root}}Fields.{{.Accessor}} = true
-        if row.{{.Root}} != nil {
-            member, _ := row.{{.Root}}.{{.Accessor}}.Value()
+        {{- $projection := printf "visible.%sFields" .Root}}
+        {{- $value := printf "value.%s" .Root}}
+        {{- range .Parents}}
+        {{$projection}}.{{.Accessor}} = true
+        {{- $projection = printf "%s.%sFields" $projection .Accessor}}
+        {{- $value = printf "%s.%s" $value .Accessor}}
+        {{- end}}
+        {{$projection}}.{{.Accessor}} = true
+        if parent0 := row.{{.Root}}; parent0 != nil {
+            {{- range .Parents}}
+            if parent{{.Reached}}, _ := parent{{.Previous}}.{{.Accessor}}.Value(); parent{{.Reached}} != nil {
+            {{- end}}
+            member, _ := parent{{.Depth}}.{{.Accessor}}.Value()
             if member != nil {
                 {{- if .PublicInt}}
                 converted := int(*member)
                 if int64(converted) != *member {
                     return Model{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search returned an integer document member outside the supported range")
                 }
-                value.{{.Root}}.{{.Accessor}} = converted
+                {{$value}}.{{.Accessor}} = converted
                 {{- else}}
-                value.{{.Root}}.{{.Accessor}} = *member
+                {{$value}}.{{.Accessor}} = *member
                 {{- end}}
             }
+            {{- range .Parents}}
+            }
+            {{- end}}
         }
     }
     {{- end}}

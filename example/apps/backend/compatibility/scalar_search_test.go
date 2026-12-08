@@ -665,3 +665,34 @@ func TestLegacyMongoDirectDocumentSearchProjection(t *testing.T) {
 		t.Fatalf("projected document values changed: %+v", byID)
 	}
 }
+
+func TestLegacyMongoNestedDocumentSearchProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const missing = "000000000000000000000001"
+	const nullParent = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, missing)},
+		bson.M{"_id": searchObjectID(t, nullParent), "reservation": bson.M{"detail": nil}},
+		bson.M{"_id": searchObjectID(t, present), "reservation": bson.M{"attemptId": "unselected", "detail": bson.M{"text": "visible"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projection := task_api.NewProjection(false)
+	projection.Id, projection.Reservation, projection.ReservationFields.Detail = true, true, true
+	projection.ReservationFields.DetailFields.Text = true
+	client := task_api.NewMongoBackedClient(db)
+	result, visible, err := client.Search(ctx, permissions.NewSuperActor(), task.WhereClause{}, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 3 || len(result.Data) != 3 || visible != projection {
+		t.Fatalf("nested MongoDB Search returned %+v, %+v, %v", result, visible, err)
+	}
+	want := map[string]string{missing: "", nullParent: "", present: "visible"}
+	for _, row := range result.Data {
+		if text, ok := want[row.Id]; !ok || row.Reservation.Detail.Text != text || row.Reservation.AttemptId != "" {
+			t.Fatalf("nested MongoDB Search returned wrong projected values: %+v", row)
+		}
+		delete(want, row.Id)
+	}
+}
