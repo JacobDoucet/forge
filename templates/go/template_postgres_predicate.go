@@ -38,7 +38,7 @@ type postgresPredicatePlan struct {
 	SearchDocumentLists     []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
 	SearchArrayText         bool
-	SearchDocumentText      bool
+	SearchDocumentNormalize bool
 	SearchDocumentImports   []string
 }
 

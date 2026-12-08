@@ -253,6 +253,9 @@ func jsonbPathExpression(column, path, operandType, domain string, depth int, pr
     case "pg_catalog.bool":
         guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'boolean'")
         return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN (" + text + ")::pg_catalog.bool END)", nil
+    case "pg_catalog.timestamptz":
+        guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")
+        return jsonbTimestampExpression(text, guards), nil
     case "pg_catalog.int4", "pg_catalog.int8":
         // JSONB numeric comparisons are exact and safe even on malformed types.
         // Guard the integral form and target range before the concrete cast.
@@ -270,4 +273,36 @@ func jsonbPathExpression(column, path, operandType, domain string, depth int, pr
     default:
         return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB operand type %q", mutation.ErrUnsupported, operandType)
     }
+}
+
+func jsonbTimestampExpression(text string, guards []string) string {
+    // Match bounded RFC3339 components before converting them to numbers.
+    // Construct from the first day of the month so bad leap days and month
+    // lengths can be checked without any throwing date cast. PostgreSQL
+    // represents wire year 0000 as 1 BC.
+    const pattern = "^([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])(?:[.,]([0-9]{1,9}))?(?:Z|([+-])([01][0-9]|2[0-3]):([0-5][0-9]))$"
+    return fmt.Sprintf(`(SELECT CASE
+        WHEN pg_catalog.date_part('month', wall_time) = parts[2]::pg_catalog.int4
+            AND utc_time >= pg_catalog.make_timestamptz(-1, 1, 1, 0, 0, 0, 'UTC')
+            AND utc_time < pg_catalog.make_timestamptz(10000, 1, 1, 0, 0, 0, 'UTC')
+        THEN utc_time
+    END
+    FROM (SELECT pg_catalog.regexp_match(
+        ((CASE WHEN %s THEN %s END) COLLATE pg_catalog."C"), '%s'
+    ) AS parts) AS matched
+    CROSS JOIN LATERAL (
+        SELECT pg_catalog.make_timestamp(
+            CASE parts[1] WHEN '0000' THEN -1 ELSE parts[1]::pg_catalog.int4 END,
+            parts[2]::pg_catalog.int4, 1, parts[4]::pg_catalog.int4, parts[5]::pg_catalog.int4, parts[6]::pg_catalog.int4
+        ) + (parts[3]::pg_catalog.int4 - 1) * INTERVAL '1 day'
+          + COALESCE(pg_catalog.rpad(parts[7], 3, '0')::pg_catalog.int4, 0) * INTERVAL '1 millisecond' AS wall_time
+    ) AS local_stamp
+    CROSS JOIN LATERAL (
+        SELECT (wall_time AT TIME ZONE 'UTC') -
+            CASE parts[8]
+                WHEN '+' THEN (parts[9]::pg_catalog.int4 * 60 + parts[10]::pg_catalog.int4) * INTERVAL '1 minute'
+                WHEN '-' THEN -(parts[9]::pg_catalog.int4 * 60 + parts[10]::pg_catalog.int4) * INTERVAL '1 minute'
+                ELSE INTERVAL '0'
+            END AS utc_time
+    ) AS normalized)`, strings.Join(guards, " AND "), text, pattern)
 }

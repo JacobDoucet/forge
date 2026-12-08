@@ -164,8 +164,8 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		predicatePlan.AuditFields = plannedAudit.Fields
 		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded, params.Registry)
-		predicatePlan.SearchDocumentText = slices.ContainsFunc(predicatePlan.SearchDocuments, func(field postgresSearchDocumentField) bool {
-			return field.Type == "pg_catalog.text"
+		predicatePlan.SearchDocumentNormalize = slices.ContainsFunc(predicatePlan.SearchDocuments, func(field postgresSearchDocumentField) bool {
+			return field.Type == "pg_catalog.text" || field.Type == "pg_catalog.timestamptz"
 		})
 		documentImports := make(map[string]bool)
 		for _, field := range predicatePlan.SearchDocuments {

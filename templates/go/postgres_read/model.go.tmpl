@@ -20,7 +20,7 @@ import (
     {{- range .SearchDocumentImports}}
     {{quote .}}
     {{- end}}
-    {{- if or .SearchDocumentText .SearchArrayText}}
+    {{- if or .SearchDocumentNormalize .SearchArrayText}}
     {{quote (print .PkgRoot "persistence/postgres_value")}}
     {{- end}}
 )

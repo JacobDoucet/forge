@@ -129,7 +129,7 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 		{"hidden leaf exists", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(true)}), core.ErrUnauthorized},
 		{"hidden leaf missing", nestedWhere(document.WhereClause{PrivateTextExists: nestedValue(false)}), core.ErrUnauthorized},
 		{"hidden leaf with empty membership", nestedWhere(document.WhereClause{PrivateTextIn: nestedValue([]string{})}), core.ErrUnauthorized},
-		{"unsupported sibling", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{}), ObservedAtEq: nestedValue(time.Unix(0, 0))}), core.ErrUnsupported},
+		{"unsupported sibling", nestedWhere(document.WhereClause{NullableTextIn: nestedValue([]string{}), EmptyTextLike: nestedValue("other")}), core.ErrUnsupported},
 		{"hidden inequality", nestedWhere(document.WhereClause{PrivateTextNe: nestedValue("hidden")}), core.ErrUnauthorized},
 		{"hidden empty negative membership", nestedWhere(document.WhereClause{PrivateTextNin: nestedValue([]string{})}), core.ErrUnauthorized},
 		{"hidden ordered comparison", nestedWhere(document.WhereClause{PrivateTextLte: nestedValue(literal)}), core.ErrUnauthorized},
@@ -401,5 +401,103 @@ func TestGeneratedLegacyNestedEnumFilters(t *testing.T) {
 	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, nestedWhere(document.WhereClause{StateExists: nestedValue(true)}), 65534)
 	if err != nil || len(args) != 1 || !strings.Contains(filter, "$65535::pg_catalog.text[]") {
 		t.Fatalf("enum presence must bind only its path: %q, %v, %v", filter, args, err)
+	}
+}
+
+func TestGeneratedLegacyNestedTimestampFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_timestamp")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const missing = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const before = "000000000000000000000004"
+	const epoch = "000000000000000000000005"
+	const after = "000000000000000000000006"
+	const wrongType = "000000000000000000000007"
+	const leap = "000000000000000000000008"
+	beforeTime := time.Unix(-1, 999999999).In(time.FixedZone("west", -5*3600))
+	epochTime := time.UnixMilli(0).UTC()
+	afterTime := time.UnixMilli(1).UTC()
+	leapTime := time.Date(2000, 2, 29, 0, 0, 0, 0, time.UTC)
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),
+        ($2,'{"empty":{},"attached":{"document":{"count":0}}}'),
+        ($3,'{"empty":{},"attached":{"document":{"count":0,"observedAt":null}}}'),
+        ($4,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"1969-12-31T18:59:59.999999999-05:00"}}}'),
+        ($5,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"1970-01-01T00:00:00Z"}},"omitted":{"count":0,"observedAt":"1970-01-01T00:00:00Z"}}'),
+        ($6,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"1970-01-01T00:00:00.001Z"}}}'),
+        ($7,'{"empty":{},"attached":{"document":{"count":0,"observedAt":0}}}'),
+        ($8,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"2000-02-29T00:00:00Z"}}}')`,
+		absent, missing, explicitNull, before, epoch, after, wrongType, leap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, where nested_record.WhereClause, want []string) {
+		t.Helper()
+		predicate, err := postgresSearchPredicate(where)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 20})
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.Id)
+		}
+		if err != nil || !slices.Equal(ids, want) || total != int64(len(want)) || len(fields) != 0 {
+			t.Fatalf("matched %v, want %v, total %d, fields %v, err %v", ids, want, total, fields, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		leaf document.WhereClause
+		want []string
+	}{
+		{"offset and truncation before epoch", document.WhereClause{ObservedAtEq: nestedValue(beforeTime)}, []string{before}},
+		{"numeric value does not match epoch", document.WhereClause{ObservedAtEq: nestedValue(epochTime)}, []string{epoch}},
+		{"leap date", document.WhereClause{ObservedAtEq: nestedValue(leapTime)}, []string{leap}},
+		{"exclusive upper limit", document.WhereClause{ObservedAtLt: nestedValue(epochTime)}, []string{before}},
+		{"conjunctive bounds", document.WhereClause{ObservedAtGte: nestedValue(epochTime), ObservedAtLt: nestedValue(afterTime)}, []string{epoch}},
+		{"membership", document.WhereClause{ObservedAtIn: nestedValue([]time.Time{beforeTime, afterTime})}, []string{before, after}},
+		{"negative membership", document.WhereClause{ObservedAtNin: nestedValue([]time.Time{beforeTime, afterTime})}, []string{absent, missing, explicitNull, epoch, wrongType, leap}},
+		{"raw presence", document.WhereClause{ObservedAtExists: nestedValue(true)}, []string{explicitNull, before, epoch, after, wrongType, leap}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { check(t, nestedWhere(tc.leaf), tc.want) })
+	}
+
+	const firstYear = "00000000000000000000000a"
+	const lastYear = "00000000000000000000000b"
+	const badLeap = "00000000000000000000000c"
+	const badClock = "00000000000000000000000d"
+	const beyondYear = "00000000000000000000000e"
+	const badDay = "00000000000000000000000f"
+	const badSyntax = "000000000000000000000010"
+	_, err = store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"0000-02-29T01:02:03.004Z"}}}'),
+        ($2,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"9999-12-31T23:59:59.999999999Z"}}}'),
+        ($3,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"1900-02-29T00:00:00Z"}}}'),
+        ($4,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"2026-01-01T24:00:00Z"}}}'),
+        ($5,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"9999-12-31T23:59:59.999-01:00"}}}'),
+        ($6,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"2026-04-31T00:00:00Z"}}}'),
+        ($7,'{"empty":{},"attached":{"document":{"count":0,"observedAt":"infinity"}}}')`,
+		firstYear, lastYear, badLeap, badClock, beyondYear, badDay, badSyntax)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, nestedWhere(document.WhereClause{ObservedAtEq: nestedValue(time.Date(0, 2, 29, 1, 2, 3, 4_000_000, time.UTC))}), []string{firstYear})
+	check(t, nestedWhere(document.WhereClause{ObservedAtEq: nestedValue(time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC))}), []string{lastYear})
+	badIDs := []string{badLeap, badClock, beyondYear, badDay, badSyntax}
+	where := nestedWhere(document.WhereClause{ObservedAtGte: nestedValue(time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC))})
+	where.IdIn = nestedValue(badIDs)
+	check(t, where, nil)
+	where = nestedWhere(document.WhereClause{ObservedAtNe: nestedValue(epochTime)})
+	where.IdIn = nestedValue(badIDs)
+	check(t, where, badIDs)
+
+	protected := nested_record.WhereClause{Body: &envelope.WhereClause{Omitted: &document.WhereClause{ObservedAtNin: nestedValue([]time.Time{})}}}
+	if filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 2); filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+		t.Fatalf("protected timestamp ancestor returned %q, %v, %v", filter, args, err)
 	}
 }
