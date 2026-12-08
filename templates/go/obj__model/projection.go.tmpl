@@ -11,11 +11,3 @@ return Projection{
 {{- end }}
 }
 }
-
-func (p Projection) ToBson() bson.M {
-    projection := bson.M{}
-{{- range ListFields .Object }}
-    {{ ProjectionToBSON . }}
-{{- end }}
-    return projection
-}
