@@ -122,14 +122,44 @@ func (authority ReadAuthority) read(ctx context.Context, id string, selection []
     return row, fields, err
 }
 
+type SearchAuthority struct {
+    scope postgres_read.SearchAuthority
+}
+
+type PreparedSearch struct {
+    page postgres_read.PagePlan
+}
+
+func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (SearchAuthority, error) {
+    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, readAuditColumns, postgresAccessPolicy, actor)
+    return SearchAuthority{scope: scope}, err
+}
+
+func (authority SearchAuthority) SameActor(actor permissions.Actor) bool {
+    return authority.scope.SameActor(actor)
+}
+
+func (authority SearchAuthority) Prepare(ctx context.Context, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, bounds postgres_read.PageBounds) (PreparedSearch, error) {
+    page, err := authority.scope.Prepare(ctx, predicate, selection, sort, bounds)
+    return PreparedSearch{page: page}, err
+}
+
 func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, bounds postgres_read.PageBounds) ([]FullRow, []string, int64, error) {
-    page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, predicateColumns, searchColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, sort, bounds)
+    authority, err := AuthorizeSearch(ctx, store, actor)
     if err != nil {
         return nil, nil, 0, err
     }
-    fields := page.Fields()
+    page, err := authority.Prepare(ctx, predicate, selection, sort, bounds)
+    if err != nil {
+        return nil, nil, 0, err
+    }
+    return page.Read(ctx)
+}
+
+func (prepared PreparedSearch) Read(ctx context.Context) ([]FullRow, []string, int64, error) {
+    fields := prepared.page.Fields()
     values := make([]FullRow, 0)
-    total, err := page.Scan(ctx, func(scan func(...any) (string, error)) error {
+    total, err := prepared.page.Scan(ctx, func(scan func(...any) (string, error)) error {
         row, err := scanReadProjection(fields, scan)
         if err != nil {
             return err

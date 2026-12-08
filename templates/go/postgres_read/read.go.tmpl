@@ -239,25 +239,46 @@ func (page PagePlan) Fields() []string {
     return page.plan.Fields()
 }
 
-// PreparePage retains the store and scope in the same plan as the projection.
-// The limit and offset reserve parameters before compiling the scope.
-func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []SortTerm, bounds PageBounds) (PagePlan, error) {
+// SearchAuthority binds page preparation to one store and resolved read scope.
+type SearchAuthority struct {
+    authority Authority
+    scope mutation.Predicate
+    searchColumns map[string]postgres_predicate.Column
+}
+
+func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
+    authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
+    if err != nil {
+        return SearchAuthority{}, err
+    }
+    authority.target = store.Table(tableName)
+    authority.auditColumns = auditColumns
+    return SearchAuthority{authority: authority, scope: scope, searchColumns: searchColumns}, nil
+}
+
+func (search SearchAuthority) SameActor(actor permissions.Actor) bool {
+    return search.authority.target != "" && search.authority.SameActor(actor)
+}
+
+func (search SearchAuthority) Prepare(ctx context.Context, predicate *mutation.Predicate, selection []string, sort []SortTerm, bounds PageBounds) (PagePlan, error) {
+    authority := search.authority
+    if ctx == nil || authority.target == "" {
+        return PagePlan{}, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return PagePlan{}, err
+    }
     if bounds.Limit < 1 || bounds.Limit > maxPageSize {
         return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page size must be between 1 and %d", mutation.ErrInvalid, maxPageSize)
     }
     if bounds.Offset < 0 {
         return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page offset must be nonnegative", mutation.ErrInvalid)
     }
-    authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
-    if err != nil {
-        return PagePlan{}, err
-    }
-    authority.auditColumns = auditColumns
     inner, outer, visible, err := authority.projection(selection, true)
     if err != nil {
         return PagePlan{}, err
     }
-    filter, values, err := authority.compileSearchFilter(scope, predicate, searchColumns, 2)
+    filter, values, err := authority.compileSearchFilter(search.scope, predicate, search.searchColumns, 2)
     if err != nil {
         return PagePlan{}, err
     }
@@ -267,15 +288,14 @@ func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, t
     }
     // The count and page reuse the exact same predicates and parameters
     // within one primary statement snapshot.
-    target := store.Table(tableName)
-    matched := scopedSelect([]string{"pg_catalog.count(*) AS total"}, target, filter)
-    candidate := scopedSelect(inner, target, filter) +
+    matched := scopedSelect([]string{"pg_catalog.count(*) AS total"}, authority.target, filter)
+    candidate := scopedSelect(inner, authority.target, filter) +
         " ORDER BY " + innerOrder + " LIMIT $1::pg_catalog.int4 OFFSET $2::pg_catalog.int8"
     query := observation + " SELECT " + strings.Join(append(outer, "matched.total"), ", ") + " FROM observation" +
         " CROSS JOIN LATERAL (" + matched + ") AS matched" +
         " LEFT JOIN LATERAL (" + candidate + ") AS candidate ON TRUE" +
         " ORDER BY " + outerOrder
-    return PagePlan{plan: Plan{store: store, query: query, args: append([]any{bounds.Limit, int64(bounds.Offset)}, values...), fields: visible}}, nil
+    return PagePlan{plan: Plan{store: authority.store, query: query, args: append([]any{bounds.Limit, int64(bounds.Offset)}, values...), fields: visible}}, nil
 }
 
 func (authority Authority) pageOrder(inner []string, sort []SortTerm) ([]string, string, string, error) {
@@ -316,6 +336,9 @@ func (page PagePlan) Scan(ctx context.Context, decode func(func(...any) (string,
     plan := page.plan
     if ctx == nil || plan.query == "" {
         return 0, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return 0, err
     }
     rows, err := plan.store.Executor().Query(ctx, plan.query, plan.args...)
     if err != nil {
