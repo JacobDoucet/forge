@@ -243,7 +243,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}}
 	nested := types.Object{
 		Name:       "NestedRecord",
-		Fields:     []types.Field{{Name: "body", Type: "Envelope"}},
+		Fields:     []types.Field{{Name: "body", Type: "Envelope"}, {Name: "details", Type: "EmptyDetails"}},
 		Collection: []types.Collection{{Name: "nested_records", Store: "work"}},
 	}
 	collections := types.Object{Name: "CollectionMembers", Fields: []types.Field{

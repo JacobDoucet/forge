@@ -36,7 +36,7 @@ type postgresPredicatePlan struct {
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
-	SearchScalarMaps        []postgresPredicateField
+	PageJSONFields          []postgresPredicateField
 	SearchArrayText         bool
 }
 
@@ -119,8 +119,10 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			continue
 		case postgres.JSONObject:
 			storedField := stored[name]
-			if storedField.Map && storedField.DocumentPackage == "" {
-				plan.SearchScalarMaps = append(plan.SearchScalarMaps, field)
+			scalarMap := storedField.Map && storedField.DocumentPackage == ""
+			document := !storedField.Map && storedField.DocumentPackage != ""
+			if scalarMap || document {
+				plan.PageJSONFields = append(plan.PageJSONFields, field)
 			}
 			continue
 		case postgres.ReferenceID:

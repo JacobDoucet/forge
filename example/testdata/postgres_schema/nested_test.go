@@ -2,7 +2,9 @@ package bootstrap_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +14,11 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/document_link"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/empty_details"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_embedded/envelope"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/nested_record"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
 )
@@ -41,7 +47,7 @@ func TestGeneratedRecursiveDocumentsOnPostgres(t *testing.T) {
 		Empty:        postgres_document.Present(&postgres_embedded_empty_details.Record{}),
 		ExplicitNull: postgres_document.Present[postgres_embedded_document.Record](nil),
 	}
-	const insert = `INSERT INTO ` + nested_record.Table + ` (` + nested_record.Columns + `) VALUES ($1,$2)`
+	const insert = `INSERT INTO ` + nested_record.Table + ` (` + nested_record.Columns + `) VALUES ($1,$2,$3)`
 	const selectRow = `SELECT ` + nested_record.Columns + ` FROM ` + nested_record.Table + ` WHERE id = $1`
 	for _, row := range []nested_record.Row{{Id: absentID}, {Id: presentID, Body: &outer}} {
 		args, err := nested_record.Args(row)
@@ -73,7 +79,7 @@ func TestGeneratedRecursiveDocumentsOnPostgres(t *testing.T) {
 		{`{"empty":{},"attached":{"document":{"count":"invalid"}}}`, `field "body": field "attached": field "document": field "count"`},
 		{`{"empty":{},"attached":{"document":{"count":0,"NullableText":null}}}`, `unexpected JSONB object keys`},
 	} {
-		got, err := nested_record.Scan(work.Pool.QueryRow(ctx, `SELECT $1::text, $2::jsonb`, presentID, tc.value))
+		got, err := nested_record.Scan(work.Pool.QueryRow(ctx, `SELECT $1::text, $2::jsonb, NULL::jsonb`, presentID, tc.value))
 		if !reflect.DeepEqual(got, nested_record.Row{}) || err == nil || !strings.Contains(err.Error(), tc.wantError) {
 			t.Errorf("malformed embedded document %s produced row=%+v err=%v", tc.value, got, err)
 		}
@@ -83,5 +89,68 @@ func TestGeneratedRecursiveDocumentsOnPostgres(t *testing.T) {
 	if args, err := nested_record.Args(nested_record.Row{Id: presentID, Body: &invalid}); args != nil || err == nil ||
 		!strings.Contains(err.Error(), `field "body": field "attached": field "document"`) {
 		t.Errorf("invalid nested value produced args=%v err=%v", args, err)
+	}
+}
+
+func TestGeneratedWholeDocumentSearchProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_projection", trace)[nested_record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	super := permissions.NewSuperActor()
+	const first = "000000000000000000000001"
+	const second = "000000000000000000000002"
+	const value = "visible text"
+	const hidden = "restricted text"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(nested_record.TableName)+`
+        (id,body,details)
+        VALUES ($1,NULL,NULL),
+               ($2,'{"empty":{},"explicitNull":null,"attached":{"document":{"count":0,"emptyText":"visible text","nullableText":null,"privateText":"restricted text"}}}','{}')`, first, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bounds := postgres_read.PageBounds{Limit: 2}
+	selection := []string{"body", "details"}
+	rows, fields, count, err := nested_record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	if err != nil || count != 2 || len(rows) != 2 || !slices.Equal(fields, []string{"details"}) ||
+		rows[0].Id != first || rows[0].Details != nil || rows[1].Id != second || rows[1].Details == nil ||
+		rows[0].Body != nil || rows[1].Body != nil || strings.Contains(trace.Statement, `"body"`) {
+		t.Fatalf("wrong projected presence or permission for worker: %+v, %v, %d, %v, SQL %q", rows, fields, count, err, trace.Statement)
+	}
+	predicate := core.Where(core.NewField[string](core.FieldSpec{Model: "NestedRecord", Name: "body.attached.document.emptyText"}).Eq(value))
+	rows, fields, count, err = nested_record.ReadSearchPage(ctx, store, worker, predicate, selection, nil, bounds)
+	if err != nil || count != 1 || len(rows) != 1 || rows[0].Id != second || rows[0].Body != nil ||
+		!slices.Equal(fields, []string{"details"}) || strings.Contains(trace.Statement, `candidate."body"`) {
+		t.Fatalf("readable nested predicate widened parent projection: %+v, %v, %d, %v, SQL %q", rows, fields, count, err, trace.Statement)
+	}
+	rows, fields, count, err = nested_record.ReadSearchPage(ctx, store, super, nil, selection, nil, bounds)
+	want := postgres_embedded_envelope.Record{
+		Empty:        postgres_document.Present(&postgres_embedded_empty_details.Record{}),
+		ExplicitNull: postgres_document.Present[postgres_embedded_document.Record](nil),
+		Attached: postgres_document.Present(&postgres_embedded_document_link.Record{
+			Document: postgres_document.Present(&postgres_embedded_document.Record{
+				Count:        postgres_document.Present(pointer(int64(0))),
+				EmptyText:    postgres_document.Present(pointer(value)),
+				NullableText: postgres_document.Present[string](nil),
+				PrivateText:  postgres_document.Present(pointer(hidden)),
+			}),
+		}),
+	}
+	if err != nil || count != 2 || len(rows) != 2 || rows[0].Body != nil || !slices.Equal(fields, selection) ||
+		!reflect.DeepEqual(rows[1].Body, &want) {
+		t.Fatalf("privileged document projection returned %+v, %v, %d, %v", rows, fields, count, err)
+	}
+	if _, _, err := nested_record.ReadScalarByID(ctx, store, super, second, []string{"body"}); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("scalar ID lookup accepted a document projection: %v", err)
+	}
+
+	if _, err := store.Executor().Exec(ctx, "UPDATE "+store.Table(nested_record.TableName)+" SET details = $1::pg_catalog.jsonb WHERE id = $2", `{"summary":false}`, second); err != nil {
+		t.Fatal(err)
+	}
+	rows, fields, count, err = nested_record.ReadSearchPage(ctx, store, worker, nil, selection, nil, bounds)
+	if err == nil || !strings.Contains(err.Error(), `field "details": field "summary"`) || rows != nil || fields != nil || count != 0 {
+		t.Fatalf("malformed second document exposed a partial page: %+v, %v, %d, %v", rows, fields, count, err)
 	}
 }
