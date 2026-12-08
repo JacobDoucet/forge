@@ -340,3 +340,82 @@ func TestGeneratedNestedIntegerListFilters(t *testing.T) {
 		t.Fatalf("integer list exceeded binding budget: %q, %v, %v", filter, args, err)
 	}
 }
+
+func TestGeneratedNestedBooleanAndTimestampListFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_bool_time_lists")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const first = "000000000000000000000004"
+	const second = "000000000000000000000005"
+	const wide = "000000000000000000000006"
+	const malformed = "000000000000000000000007"
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),($2,'{"flags":null,"observedAt":null}'),($3,'{"flags":[],"observedAt":[]}'),
+        ($4,'{"flags":[false,false],"observedAt":["2026-12-08T19:00:00.123999999+02:00","2026-12-08T17:00:00.123Z"]}'),
+        ($5,'{"flags":[true],"observedAt":["2026-12-08T17:00:00.124000000Z"]}'),
+        ($6,'{"flags":[false,true],"observedAt":["2026-12-08T16:59:59.999999999Z","2026-12-08T17:00:00.124Z"]}'),
+        ($7,'{"flags":["false",0,null],"observedAt":["2026-02-30T17:00:00Z","2026-12-08T17:00:00-24:00",false,null]}')`,
+		absent, null, empty, first, second, wide, malformed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	middle := time.Date(2026, time.December, 8, 17, 0, 0, 123000000, time.UTC)
+	later := middle.Add(time.Millisecond)
+	offsetOperand := middle.Add(700 * time.Microsecond).In(time.FixedZone("offset fixture", 2*60*60))
+	flags := []string{"flags"}
+	observed := []string{"observedAt"}
+	for _, tc := range []struct {
+		name string
+		body collection_members.WhereClause
+		args []any
+		want []string
+	}{
+		{"false is a value", collection_members.WhereClause{FlagsEq: nestedListValue(false)}, []any{flags, false}, []string{first, wide}},
+		{"true is a value", collection_members.WhereClause{FlagsEq: nestedListValue(true)}, []any{flags, true}, []string{second, wide}},
+		{"boolean inequality", collection_members.WhereClause{FlagsNe: nestedListValue(true)}, []any{flags, true}, []string{absent, null, empty, first, malformed}},
+		{"boolean membership", collection_members.WhereClause{FlagsIn: nestedListValue([]bool{true, false})}, []any{flags, true, false}, []string{first, second, wide}},
+		{"boolean negative membership", collection_members.WhereClause{FlagsNin: nestedListValue([]bool{false})}, []any{flags, false}, []string{absent, null, empty, second, malformed}},
+		{"boolean separate bounds", collection_members.WhereClause{FlagsGt: nestedListValue(false), FlagsLt: nestedListValue(true)}, []any{flags, false, flags, true}, []string{wide}},
+		{"timestamp millisecond equality", collection_members.WhereClause{ObservedAtEq: &offsetOperand}, []any{observed, middle}, []string{first}},
+		{"timestamp inequality", collection_members.WhereClause{ObservedAtNe: &middle}, []any{observed, middle}, []string{absent, null, empty, second, wide, malformed}},
+		{"timestamp membership", collection_members.WhereClause{ObservedAtIn: nestedListValue([]time.Time{offsetOperand, later})}, []any{observed, middle, later}, []string{first, second, wide}},
+		{"timestamp negative membership", collection_members.WhereClause{ObservedAtNin: nestedListValue([]time.Time{later})}, []any{observed, later}, []string{absent, null, empty, first, malformed}},
+		{"timestamp separate bounds", collection_members.WhereClause{ObservedAtGt: &middle, ObservedAtLt: &middle}, []any{observed, middle, observed, middle}, []string{wide}},
+		{"timestamp inclusive bounds", collection_members.WhereClause{ObservedAtGte: &middle, ObservedAtLte: &middle}, []any{observed, middle, observed, middle}, []string{first, wide}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := nested_collection_record.WhereClause{Body: &tc.body}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, "observedAt") || strings.Contains(filter, "flags") {
+				t.Fatalf("unexpected bound path or operand: %q, %v, %v", filter, args, err)
+			}
+			rows, err := store.Executor().Query(ctx, "SELECT id FROM "+table+" WHERE $1::pg_catalog.bool AND "+filter+" ORDER BY id", append([]any{true}, args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v, err=%v", got, tc.want, err)
+			}
+			predicate, err := postgresSearchPredicate(where)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+			if err != nil || total != int64(len(got)) || len(page) != min(len(got), 2) || len(selected) != 0 {
+				t.Fatalf("page and filter disagreed: %+v, %v, %d, %v", page, selected, total, err)
+			}
+		})
+	}
+
+	protected := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{PrivateTimesEq: &middle}}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 0)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+		t.Fatalf("protected timestamp list released a predicate: %q, %v, %v", filter, args, err)
+	}
+}

@@ -111,11 +111,17 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 					collection.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
 				}
 				if collection.JSONList {
-					if member.Type == "string" && member.Codec == "Text" {
-						collection.Type = "pg_catalog.text"
-						collection.Encode = "postgres_predicate.Normalize(postgres_value.Text)"
-					} else if sqlType, encode := postgresIntegerSearchOperand(element); sqlType != "" {
-						collection.Type, collection.Encode = sqlType, encode
+					switch {
+					case member.Type == "string" && member.Codec == "Text":
+						collection.Type, collection.Encode = "pg_catalog.text", "postgres_predicate.Normalize(postgres_value.Text)"
+					case member.Type == "bool":
+						collection.Type, collection.Encode = "pg_catalog.bool", "mutation.EncodeScalar[bool]"
+					case member.Codec == "Timestamp":
+						collection.Type, collection.Encode = "pg_catalog.timestamptz", "postgres_predicate.Normalize(postgres_value.Timestamp)"
+					default:
+						if sqlType, encode := postgresIntegerSearchOperand(element); sqlType != "" {
+							collection.Type, collection.Encode = sqlType, encode
+						}
 					}
 				}
 			}

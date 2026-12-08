@@ -928,3 +928,54 @@ func TestLegacyMongoNestedIntegerListFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedBooleanAndTimestampListFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const first = "000000000000000000000004"
+	const second = "000000000000000000000005"
+	const wide = "000000000000000000000006"
+	middle := time.Date(2026, time.December, 8, 17, 0, 0, 123000000, time.UTC)
+	earlier := middle.Add(-time.Millisecond)
+	later := middle.Add(time.Millisecond)
+	offsetOperand := middle.Add(700 * time.Microsecond).In(time.FixedZone("offset fixture", 2*60*60))
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, null), "reservation": bson.M{"checks": nil, "reviewedTimes": nil}},
+		bson.M{"_id": searchObjectID(t, empty), "reservation": bson.M{"checks": bson.A{}, "reviewedTimes": bson.A{}}},
+		bson.M{"_id": searchObjectID(t, first), "reservation": bson.M{"checks": bson.A{false, false}, "reviewedTimes": bson.A{offsetOperand, middle}}},
+		bson.M{"_id": searchObjectID(t, second), "reservation": bson.M{"checks": bson.A{true}, "reviewedTimes": bson.A{later}}},
+		bson.M{"_id": searchObjectID(t, wide), "reservation": bson.M{"checks": bson.A{false, true}, "reviewedTimes": bson.A{earlier, later}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		where task_reservation.WhereClause
+		want  []string
+	}{
+		{"false is a value", task_reservation.WhereClause{ChecksEq: scalarSearchValue(false)}, []string{first, wide}},
+		{"true is a value", task_reservation.WhereClause{ChecksEq: scalarSearchValue(true)}, []string{second, wide}},
+		{"boolean inequality", task_reservation.WhereClause{ChecksNe: scalarSearchValue(true)}, []string{absent, null, empty, first}},
+		{"boolean membership", task_reservation.WhereClause{ChecksIn: scalarSearchValue([]bool{true, false})}, []string{first, second, wide}},
+		{"boolean negative membership", task_reservation.WhereClause{ChecksNin: scalarSearchValue([]bool{false})}, []string{absent, null, empty, second}},
+		{"boolean separate bounds", task_reservation.WhereClause{ChecksGt: scalarSearchValue(false), ChecksLt: scalarSearchValue(true)}, []string{wide}},
+		{"timestamp millisecond equality", task_reservation.WhereClause{ReviewedTimesEq: &offsetOperand}, []string{first}},
+		{"timestamp inequality", task_reservation.WhereClause{ReviewedTimesNe: &middle}, []string{absent, null, empty, second, wide}},
+		{"timestamp membership", task_reservation.WhereClause{ReviewedTimesIn: scalarSearchValue([]time.Time{offsetOperand, later})}, []string{first, second, wide}},
+		{"timestamp negative membership", task_reservation.WhereClause{ReviewedTimesNin: scalarSearchValue([]time.Time{later})}, []string{absent, null, empty, first}},
+		{"timestamp separate bounds", task_reservation.WhereClause{ReviewedTimesGt: &middle, ReviewedTimesLt: &middle}, []string{wide}},
+		{"timestamp inclusive bounds", task_reservation.WhereClause{ReviewedTimesGte: &middle, ReviewedTimesLte: &middle}, []string{first, wide}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
