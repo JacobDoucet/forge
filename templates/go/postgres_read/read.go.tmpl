@@ -211,6 +211,10 @@ type SortTerm struct {
     Descending bool
 }
 
+type PageBounds struct {
+    Limit, Offset int
+}
+
 type PagePlan struct {
     plan Plan
 }
@@ -220,10 +224,13 @@ func (page PagePlan) Fields() []string {
 }
 
 // PreparePage retains the store and scope in the same plan as the projection.
-// One parameter is reserved for the internal page bound before compiling scope.
-func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []SortTerm, limit int) (PagePlan, error) {
-    if limit < 1 || limit > maxPageSize {
+// The limit and offset reserve parameters before compiling the scope.
+func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns map[string]postgres_predicate.Column, auditColumns map[string]string, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []SortTerm, bounds PageBounds) (PagePlan, error) {
+    if bounds.Limit < 1 || bounds.Limit > maxPageSize {
         return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page size must be between 1 and %d", mutation.ErrInvalid, maxPageSize)
+    }
+    if bounds.Offset < 0 {
+        return PagePlan{}, fmt.Errorf("%w: PostgreSQL search page offset must be nonnegative", mutation.ErrInvalid)
     }
     authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
     if err != nil {
@@ -234,7 +241,7 @@ func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, t
     if err != nil {
         return PagePlan{}, err
     }
-    filter, values, err := authority.compileSearchFilter(scope, predicate, 1)
+    filter, values, err := authority.compileSearchFilter(scope, predicate, 2)
     if err != nil {
         return PagePlan{}, err
     }
@@ -242,9 +249,9 @@ func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, t
     if err != nil {
         return PagePlan{}, err
     }
-    query := observationQuery(inner, outer, store.Table(tableName), filter, " ORDER BY " + innerOrder + " LIMIT $1::pg_catalog.int4") +
+    query := observationQuery(inner, outer, store.Table(tableName), filter, " ORDER BY " + innerOrder + " LIMIT $1::pg_catalog.int4 OFFSET $2::pg_catalog.int8") +
         " ORDER BY " + outerOrder
-    return PagePlan{plan: Plan{store: store, query: query, args: append([]any{limit}, values...), fields: visible}}, nil
+    return PagePlan{plan: Plan{store: store, query: query, args: append([]any{bounds.Limit, int64(bounds.Offset)}, values...), fields: visible}}, nil
 }
 
 func (authority Authority) pageOrder(inner []string, sort []SortTerm) ([]string, string, string, error) {
