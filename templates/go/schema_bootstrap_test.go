@@ -171,7 +171,7 @@ func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
 	registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{"work": types.StorePostgres})
 	for _, object := range []types.Object{
 		{Name: "ActorTrace"},
-		{Name: "Settings", Fields: []types.Field{{Name: "labels", Type: "KeyVal<string>"}}},
+		{Name: "Settings", Fields: []types.Field{{Name: "labels", Type: "KeyVal<string>"}, {Name: "enabled", Type: "bool"}}},
 		{
 			Name:       "Preferences",
 			Fields:     []types.Field{{Name: "settings", Type: "Settings"}},
@@ -186,12 +186,20 @@ func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mapCodec bool
+	var read []byte
 	for _, file := range files {
-		if file.Path == "internal/postgres_json_map/map.go" {
-			return
+		mapCodec = mapCodec || file.Path == "internal/postgres_json_map/map.go"
+		if file.Path == "internal/postgres_record/preferences/read.go" {
+			read = file.Data
 		}
 	}
-	t.Fatal("omitted the JSONB map codec required by an embedded map")
+	if !mapCodec {
+		t.Fatal("omitted the JSONB map codec required by an embedded map")
+	}
+	if !bytes.Contains(read, []byte("mutation.EncodeScalar[bool]")) || bytes.Contains(read, []byte("persistence/postgres_value")) {
+		t.Fatal("boolean-only embedded search emitted incorrect operand code or imports")
+	}
 }
 
 func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {

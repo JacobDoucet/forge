@@ -38,6 +38,7 @@ type postgresPredicatePlan struct {
 	SearchDocumentLists     []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
 	SearchArrayText         bool
+	SearchDocumentText      bool
 }
 
 func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan) (postgresPredicatePlan, error) {

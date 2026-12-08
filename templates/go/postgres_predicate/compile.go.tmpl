@@ -149,7 +149,11 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     if len(column.JSONPath) != 0 {
         c.args = append(c.args, slices.Clone(column.JSONPath))
         path := "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
-        column.SQL = jsonbPathExpression(column.SQL, path, len(column.JSONPath), presence)
+        expression, err := jsonbPathExpression(column.SQL, path, column.Type, len(column.JSONPath), presence)
+        if err != nil {
+            return "", err
+        }
+        column.SQL = expression
     }
     switch kind {
     case mutation.Exists:
@@ -217,7 +221,7 @@ func jsonListPredicate(column string, predicate mutation.Predicate) (string, err
     return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB list predicate %q", mutation.ErrUnsupported, predicate.Kind())
 }
 
-func jsonbPathExpression(column, path string, depth int, presence bool) string {
+func jsonbPathExpression(column, path, operandType string, depth int, presence bool) (string, error) {
     guards := []string{"pg_catalog.jsonb_typeof(" + column + ") OPERATOR(pg_catalog.=) 'object'"}
     for prefix := 1; prefix < depth; prefix++ {
         ancestor := column + " OPERATOR(pg_catalog.#>) (" + path + ")[1:" + strconv.Itoa(prefix) + "]"
@@ -226,9 +230,17 @@ func jsonbPathExpression(column, path string, depth int, presence bool) string {
     leaf := column + " OPERATOR(pg_catalog.#>) " + path
     if presence {
         // JSON null is a value here, distinct from an absent path's SQL NULL.
-        return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + leaf + " END)"
+        return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + leaf + " END)", nil
     }
-    guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")
     text := column + " OPERATOR(pg_catalog.#>>) " + path
-    return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + text + ` END COLLATE pg_catalog."C")`
+    switch operandType {
+    case "pg_catalog.text":
+        guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'string'")
+        return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN " + text + ` END COLLATE pg_catalog."C")`, nil
+    case "pg_catalog.bool":
+        guards = append(guards, "pg_catalog.jsonb_typeof(" + leaf + ") OPERATOR(pg_catalog.=) 'boolean'")
+        return "(CASE WHEN " + strings.Join(guards, " AND ") + " THEN (" + text + ")::pg_catalog.bool END)", nil
+    default:
+        return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB operand type %q", mutation.ErrUnsupported, operandType)
+    }
 }

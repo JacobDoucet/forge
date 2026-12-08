@@ -9,6 +9,8 @@ objects:
         required: true
       - name: createdAt
         type: timestamp
+      - name: reviewed
+        type: bool
 
   - name: TaskReservation
     fields:

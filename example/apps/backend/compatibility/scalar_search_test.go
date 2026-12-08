@@ -386,3 +386,56 @@ func TestLegacyMongoEmbeddedListEmptiness(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedBooleanFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const missing = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const falseValue = "000000000000000000000004"
+	const trueValue = "000000000000000000000005"
+	const wrongType = "000000000000000000000006"
+	const nullAncestor = "000000000000000000000007"
+	embedded := func(value any) bson.M {
+		return bson.M{"detail": bson.M{"reviewed": value}}
+	}
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, missing), "reservation": bson.M{"detail": bson.M{}}},
+		bson.M{"_id": searchObjectID(t, explicitNull), "reservation": embedded(nil)},
+		bson.M{"_id": searchObjectID(t, falseValue), "reservation": embedded(false)},
+		bson.M{"_id": searchObjectID(t, trueValue), "reservation": embedded(true)},
+		bson.M{"_id": searchObjectID(t, wrongType), "reservation": embedded("true")},
+		bson.M{"_id": searchObjectID(t, nullAncestor), "reservation": bson.M{"detail": nil}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		leaf task_comment.WhereClause
+		want []string
+	}{
+		{"equal false", task_comment.WhereClause{ReviewedEq: scalarSearchValue(false)}, []string{falseValue}},
+		{"equal true", task_comment.WhereClause{ReviewedEq: scalarSearchValue(true)}, []string{trueValue}},
+		{"not equal true", task_comment.WhereClause{ReviewedNe: scalarSearchValue(true)}, []string{absent, missing, explicitNull, falseValue, wrongType, nullAncestor}},
+		{"membership", task_comment.WhereClause{ReviewedIn: scalarSearchValue([]bool{false, true})}, []string{falseValue, trueValue}},
+		{"negative membership", task_comment.WhereClause{ReviewedNin: scalarSearchValue([]bool{false, true})}, []string{absent, missing, explicitNull, wrongType, nullAncestor}},
+		{"empty membership", task_comment.WhereClause{ReviewedIn: scalarSearchValue([]bool{})}, nil},
+		{"empty negative membership", task_comment.WhereClause{ReviewedNin: scalarSearchValue([]bool{})}, []string{absent, missing, explicitNull, falseValue, trueValue, wrongType, nullAncestor}},
+		{"greater", task_comment.WhereClause{ReviewedGt: scalarSearchValue(false)}, []string{trueValue}},
+		{"less", task_comment.WhereClause{ReviewedLt: scalarSearchValue(true)}, []string{falseValue}},
+		{"combined inclusive bounds", task_comment.WhereClause{ReviewedGte: scalarSearchValue(false), ReviewedLte: scalarSearchValue(false)}, []string{falseValue}},
+		{"presence includes null and wrong type", task_comment.WhereClause{ReviewedExists: scalarSearchValue(true)}, []string{explicitNull, falseValue, trueValue, wrongType}},
+		{"missing excludes null and wrong type", task_comment.WhereClause{ReviewedExists: scalarSearchValue(false)}, []string{absent, missing, nullAncestor}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Reservation: &task_reservation.WhereClause{Detail: &tc.leaf}}
+			got := searchMongoFixtureIDs(t, ctx, col, where)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

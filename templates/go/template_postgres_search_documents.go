@@ -8,8 +8,8 @@ import (
 )
 
 type postgresSearchDocumentField struct {
-	Name, SQL string
-	Path      []string
+	Name, SQL, Type, Encode string
+	Path                    []string
 }
 
 // planPostgresSearchDocuments follows only scalar documents already accepted
@@ -31,7 +31,7 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 		if field.DocumentPackage == "" || field.DocumentList || field.Map {
 			continue
 		}
-		leaves := searchDocumentTextLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil)
+		leaves := searchDocumentLeaves(byPackage[field.DocumentPackage], byPackage, field.Name, columns[field.Name], nil)
 		if len(leaves) != 0 {
 			fields = append(fields, postgresSearchDocumentField{Name: field.Name})
 			fields = append(fields, leaves...)
@@ -40,7 +40,7 @@ func planPostgresSearchDocuments(table postgres.Table, record postgresRecordPlan
 	return fields
 }
 
-func searchDocumentTextLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string) []postgresSearchDocumentField {
+func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]postgresDocumentPlan, parent, column string, path []string) []postgresSearchDocumentField {
 	var fields []postgresSearchDocumentField
 	for _, member := range document.Fields {
 		if member.Map || member.DocumentList || member.Array || strings.ContainsAny(member.Name, ".$") {
@@ -49,13 +49,24 @@ func searchDocumentTextLeaves(document postgresDocumentPlan, documents map[strin
 		name := parent + "." + member.Name
 		current := slices.Concat(path, []string{member.Name})
 		if member.DocumentPackage != "" {
-			leaves := searchDocumentTextLeaves(documents[member.DocumentPackage], documents, name, column, current)
+			leaves := searchDocumentLeaves(documents[member.DocumentPackage], documents, name, column, current)
 			if len(leaves) != 0 {
 				fields = append(fields, postgresSearchDocumentField{Name: name})
 				fields = append(fields, leaves...)
 			}
-		} else if member.Codec == "Text" && member.Type == "string" {
-			fields = append(fields, postgresSearchDocumentField{Name: name, SQL: column, Path: current})
+			continue
+		}
+		switch {
+		case member.Codec == "Text" && member.Type == "string":
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Path: current, Type: "pg_catalog.text",
+				Encode: "postgres_predicate.Normalize(postgres_value.Text)",
+			})
+		case member.Type == "bool":
+			fields = append(fields, postgresSearchDocumentField{
+				Name: name, SQL: column, Path: current, Type: "pg_catalog.bool",
+				Encode: "mutation.EncodeScalar[bool]",
+			})
 		}
 	}
 	return fields
