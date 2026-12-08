@@ -12,6 +12,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/document"
 	"example.com/forge-bootstrap-fixture/generated/document_list_search_record"
+	"example.com/forge-bootstrap-fixture/generated/enum_state"
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/document_list_search_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
@@ -571,6 +572,122 @@ func TestGeneratedDocumentListTimestampMemberFilters(t *testing.T) {
 		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
 			visible != (Projection{}) || trace.Statement != "" {
 			t.Fatalf("protected timestamp filter reached PostgreSQL: %+v, %+v, %v", result, visible, err)
+		}
+	}
+}
+
+func TestGeneratedDocumentListEnumMemberFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_enum_filter", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const draftOnly = "000000000000000000000004"
+	const readyOnly = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	const invalid = "000000000000000000000007"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,label,profiles) VALUES
+        ($1,'absent',NULL),($2,'empty','[]'),
+        ($3,'null or omitted','[{"count":1,"state":null},{"count":2}]'),
+        ($4,'draft','[{"count":1,"state":"draft","privateState":"draft"},{"count":2,"state":"draft"}]'),
+        ($5,'ready','[{"count":1,"state":"ready"}]'),
+        ($6,'mixed','[{"count":1,"state":"draft"},{"count":2,"state":"ready"}]'),
+        ($7,'invalid','[{"count":1,"state":"zz"},{"count":2,"state":""},{"count":3,"state":false}]')`,
+		absent, empty, nullOrOmitted, draftOnly, readyOnly, mixed, invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := NewProjection(false)
+	projection.Id = true
+	path, domain := []string{"state"}, []string{"draft", "ready"}
+	draft, ready := enum_state.Draft, enum_state.Ready
+	both, onlyReady := []enum_state.Value{draft, ready}, []enum_state.Value{ready}
+	var noOperands []enum_state.Value
+	for _, tc := range []struct {
+		name  string
+		where document.WhereClause
+		args  []any
+		want  []string
+	}{
+		{"draft equality", document.WhereClause{StateEq: &draft}, []any{path, domain, draft}, []string{draftOnly, mixed}},
+		{"ready equality", document.WhereClause{StateEq: &ready}, []any{path, domain, ready}, []string{readyOnly, mixed}},
+		{"membership", document.WhereClause{StateIn: &both}, []any{path, domain, draft, ready}, []string{draftOnly, readyOnly, mixed}},
+		{"inequality", document.WhereClause{StateNe: &draft}, []any{path, domain, draft}, []string{absent, empty, nullOrOmitted, readyOnly, invalid}},
+		{"negative membership", document.WhereClause{StateNin: &onlyReady}, []any{path, domain, ready}, []string{absent, empty, nullOrOmitted, draftOnly, invalid}},
+		{"lower bound", document.WhereClause{StateGt: &draft}, []any{path, domain, draft}, []string{readyOnly, mixed}},
+		{"upper bound", document.WhereClause{StateLt: &ready}, []any{path, domain, ready}, []string{draftOnly, mixed}},
+		{"separate elements satisfy bounds", document.WhereClause{StateGt: &draft, StateLt: &ready}, []any{path, domain, draft, path, domain, ready}, []string{mixed}},
+		{"empty membership", document.WhereClause{StateIn: &noOperands}, nil, nil},
+		{"empty negative membership", document.WhereClause{StateNin: &noOperands}, nil, []string{absent, empty, nullOrOmitted, draftOnly, readyOnly, mixed, invalid}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := document_list_search_record.WhereClause{Profiles: &tc.where}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, "draft") || strings.Contains(filter, "ready") {
+				t.Fatalf("unexpected enum predicate %q, %v, %v", filter, args, err)
+			}
+			result, visible, err := client.Search(ctx, worker, where, QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible != projection {
+				t.Fatalf("enum member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("enum member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	unlisted := enum_state.Value("unlisted")
+	for _, where := range []document_list_search_record.WhereClause{
+		{Profiles: &document.WhereClause{StateEq: &unlisted}},
+		{Profiles: &document.WhereClause{StateIn: &[]enum_state.Value{draft, unlisted}}},
+	} {
+		filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 0)
+		if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("unlisted enum reached PostgreSQL: %q, %v, %v", filter, args, err)
+		}
+	}
+
+	where := document_list_search_record.WhereClause{Profiles: &document.WhereClause{StateEq: &draft}}
+	_, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 65532)
+	if err != nil || !reflect.DeepEqual(args, []any{path, domain, draft}) {
+		t.Fatalf("expected the last three parameters to bind path, domain and value: %v, %v", args, err)
+	}
+	args[1].([]string)[0] = "corrupt"
+	_, args, err = preparePostgresSearchFilter(ctx, store, worker, where, 0)
+	if err != nil || !reflect.DeepEqual(args, []any{path, domain, draft}) {
+		t.Fatalf("domain mutation reached a subsequent query: %v, %v", args, err)
+	}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, worker, where, 65533)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("enum member predicate exceeded the parameter limit: %q, %v, %v", filter, args, err)
+	}
+
+	protected := document_list_search_record.WhereClause{Profiles: &document.WhereClause{PrivateStateEq: &draft}}
+	result, _, err := client.Search(ctx, permissions.NewSuperActor(), protected, QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != draftOnly {
+		t.Fatalf("readable protected enum filter returned %+v, %v", result, err)
+	}
+	for _, protectedWhere := range []document_list_search_record.WhereClause{
+		protected,
+		{Profiles: &document.WhereClause{PrivateStateNin: &noOperands}},
+		{PrivateProfiles: &document.WhereClause{StateGt: &draft}},
+	} {
+		trace.Statement = ""
+		result, visible, err := client.Search(ctx, worker, protectedWhere, QueryOptions{Projection: &projection})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil ||
+			visible != (Projection{}) || trace.Statement != "" {
+			t.Fatalf("protected enum filter reached PostgreSQL: %+v, %+v, %v", result, visible, err)
 		}
 	}
 }

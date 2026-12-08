@@ -32,6 +32,11 @@ objects:
         type: int32
       - name: reviewPriority
         type: TaskPriority
+      - name: privatePriority
+        type: TaskPriority
+        permissions:
+          read:
+            - rbac: Admin
       - name: privateText
         type: string
         permissions:

@@ -1389,3 +1389,74 @@ func TestLegacyMongoDocumentListTimestampFilters(t *testing.T) {
 		t.Fatalf("denied timestamp filter returned %+v, %v", result, err)
 	}
 }
+
+func TestLegacyMongoDocumentListEnumFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const nullOrOmitted = "000000000000000000000003"
+	const lower = "000000000000000000000004"
+	const upper = "000000000000000000000005"
+	const mixed = "000000000000000000000006"
+	// Binary order places "high" before "low" despite the declaration order.
+	high, low := enum_task_priority.High, enum_task_priority.Low
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, empty), "comments": bson.A{}},
+		bson.M{"_id": searchObjectID(t, nullOrOmitted), "comments": bson.A{bson.M{"reviewPriority": nil}, bson.M{}}},
+		bson.M{"_id": searchObjectID(t, lower), "comments": bson.A{bson.M{"reviewPriority": high, "privatePriority": high}, bson.M{"reviewPriority": high}}},
+		bson.M{"_id": searchObjectID(t, upper), "comments": bson.A{bson.M{"reviewPriority": low}}},
+		bson.M{"_id": searchObjectID(t, mixed), "comments": bson.A{bson.M{"reviewPriority": high}, bson.M{"reviewPriority": low}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := task_api.NewMongoBackedClient(db)
+	guest := &user.Model{Id: "0000000000000000000000fa", ActorRoles: []actor_role.Model{{Role: enum_role.Guest}}}
+	projection := task_api.Projection{Projection: task.Projection{Id: true}}
+	both, onlyLow := []enum_task_priority.Value{high, low}, []enum_task_priority.Value{low}
+	var noOperands []enum_task_priority.Value
+	for _, tc := range []struct {
+		name  string
+		where task_comment.WhereClause
+		want  []string
+	}{
+		{"equality", task_comment.WhereClause{ReviewPriorityEq: &high}, []string{lower, mixed}},
+		{"membership", task_comment.WhereClause{ReviewPriorityIn: &both}, []string{lower, upper, mixed}},
+		{"inequality", task_comment.WhereClause{ReviewPriorityNe: &high}, []string{absent, empty, nullOrOmitted, upper}},
+		{"negative membership", task_comment.WhereClause{ReviewPriorityNin: &onlyLow}, []string{absent, empty, nullOrOmitted, lower}},
+		{"lower bound", task_comment.WhereClause{ReviewPriorityGt: &high}, []string{upper, mixed}},
+		{"upper bound", task_comment.WhereClause{ReviewPriorityLt: &low}, []string{lower, mixed}},
+		{"separate elements satisfy bounds", task_comment.WhereClause{ReviewPriorityGt: &high, ReviewPriorityLt: &low}, []string{mixed}},
+		{"empty membership", task_comment.WhereClause{ReviewPriorityIn: &noOperands}, nil},
+		{"empty negative membership", task_comment.WhereClause{ReviewPriorityNin: &noOperands}, []string{absent, empty, nullOrOmitted, lower, upper, mixed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := task.WhereClause{Comments: &tc.where}
+			result, visible, err := client.Search(ctx, guest, where, task_api.QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
+			if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection {
+				t.Fatalf("enum member filter returned %+v, %+v, %v", result, visible, err)
+			}
+			var ids []string
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			slices.Sort(ids)
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("enum member filter returned %v, want %v", ids, tc.want)
+			}
+		})
+	}
+
+	protected := task.WhereClause{Comments: &task_comment.WhereClause{PrivatePriorityEq: &high}}
+	admin := &user.Model{Id: guest.Id, ActorRoles: []actor_role.Model{{Role: enum_role.Admin}}}
+	result, _, err := client.Search(ctx, admin, protected, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != lower {
+		t.Fatalf("readable protected enum returned %+v, %v", result, err)
+	}
+	result, _, err = client.Search(ctx, guest, protected, task_api.QueryOptions{Projection: &projection})
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil {
+		t.Fatalf("denied enum filter returned %+v, %v", result, err)
+	}
+}

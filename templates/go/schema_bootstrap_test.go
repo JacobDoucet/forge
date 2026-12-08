@@ -361,6 +361,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "observedAt", Type: "timestamp"},
 		{Name: "privateObservedAt", Type: "timestamp", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "state", Type: "State"},
+		{Name: "privateState", Type: "State", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 	}}
 	unreferencedLeaf := types.Object{Name: "UnreferencedLeaf", Fields: []types.Field{{Name: "note", Type: "string"}}}
 	settings := types.Object{Name: "NestedSettings", Fields: []types.Field{
