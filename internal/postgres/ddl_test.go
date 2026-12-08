@@ -225,13 +225,6 @@ $assert$;
 
 func runSchemaFixture(t *testing.T, ddl, assertions string) {
 	t.Helper()
-	port := os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT")
-	if port == "" {
-		t.Skip("run task test:postgres with the disposable database")
-	}
-	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
-		t.Fatalf("invalid PostgreSQL fixture port %q", port)
-	}
 	script := `BEGIN;
 CREATE TEMP TABLE forge_temp_anchor ();
 SET LOCAL search_path = pg_temp;
@@ -239,16 +232,30 @@ SET LOCAL standard_conforming_strings = off;
 ` + ddl + "\n" + assertions + "\nROLLBACK;\n"
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	cmd := schemaPSQL(t, ctx)
+	cmd.Stdin = strings.NewReader(script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("executing PostgreSQL schema fixture: %v\n%s\n%s", err, output, ddl)
+	}
+}
+
+func schemaPSQL(t *testing.T, ctx context.Context, options ...string) *exec.Cmd {
+	t.Helper()
+	port := os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT")
+	if port == "" {
+		t.Skip("run task test:postgres with the disposable database")
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		t.Fatalf("invalid PostgreSQL fixture port %q", port)
+	}
 	conn := fmt.Sprintf("host=127.0.0.1 hostaddr=127.0.0.1 port=%s user=forge_test dbname=forge_test connect_timeout=5 sslmode=disable", port)
-	cmd := exec.CommandContext(ctx, "psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "--dbname="+conn)
+	args := append([]string{"-X", "-w", "-v", "ON_ERROR_STOP=1", "--dbname=" + conn}, options...)
+	cmd := exec.CommandContext(ctx, "psql", args...)
 	for _, env := range os.Environ() {
 		if !strings.HasPrefix(env, "PG") {
 			cmd.Env = append(cmd.Env, env)
 		}
 	}
 	cmd.Env = append(cmd.Env, "PGPASSWORD=forge_test", "PGPASSFILE=/dev/null")
-	cmd.Stdin = strings.NewReader(script)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("executing PostgreSQL schema fixture: %v\n%s\n%s", err, output, ddl)
-	}
+	return cmd
 }
