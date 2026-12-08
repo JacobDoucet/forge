@@ -3,6 +3,7 @@ package nested_collection_record_api
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -119,7 +120,8 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		{"protected descendants nonempty", profiles(false), worker, core.ErrUnauthorized},
 		{"protected ancestor", &collection_members.WhereClause{PrivateBranch: &collection_branch.WhereClause{LabelsEmpty: nestedListValue(true)}}, worker, core.ErrUnauthorized},
 		{"document traversal", &collection_members.WhereClause{Profiles: &document.WhereClause{CountEq: nestedListValue(int64(0))}}, super, core.ErrUnsupported},
-		{"scalar element filter", &collection_members.WhereClause{LabelsEq: nestedListValue("value")}, super, core.ErrUnsupported},
+		{"text list range", &collection_members.WhereClause{LabelsGt: nestedListValue("value")}, super, core.ErrUnsupported},
+		{"non-text element filter", &collection_members.WhereClause{Deep: &collection_branch.WhereClause{NumbersEq: nestedListValue(1)}}, super, core.ErrUnsupported},
 		{"map presence", &collection_members.WhereClause{NumbersExists: nestedListValue(true)}, super, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,5 +136,99 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		if rows != nil || selected != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("filter metadata granted projection of %s: %+v, %v, %d, %v", field, rows, selected, total, err)
 		}
+	}
+}
+
+func TestGeneratedNestedTextListMembership(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_text_list")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const zero = "000000000000000000000004"
+	const present = "000000000000000000000005"
+	const differentCase = "000000000000000000000006"
+	const malformed = "000000000000000000000007"
+	const malformedParent = "000000000000000000000008"
+	const literal = "O'Reilly $3"
+	table := store.Table(record.TableName)
+	list := `{"deep":{"labels":["O'Reilly $3","O'Reilly $3"]}}`
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL), ($2,'{"deep":{"labels":null}}'), ($3,'{"deep":{"labels":[]}}'),
+        ($4,'{"deep":{"labels":["",null,8]}}'), ($5,$9::pg_catalog.jsonb),
+        ($6,'{"deep":{"labels":["o''reilly $3"]}}'), ($7,'{"deep":{"labels":{"0":""}}}'),
+        ($8,'{"deep":[{"labels":[""]}]}')`, absent, null, empty, zero, present, differentCase, malformed, malformedParent, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nested := func(branch collection_branch.WhereClause) nested_collection_record.WhereClause {
+		return nested_collection_record.WhereClause{Body: &collection_members.WhereClause{Deep: &branch}}
+	}
+	var nilList []string
+	all := []string{absent, null, empty, zero, present, differentCase, malformed, malformedParent}
+	for _, tc := range []struct {
+		name     string
+		branch   collection_branch.WhereClause
+		operands []string
+		want     []string
+	}{
+		{"equal duplicates", collection_branch.WhereClause{LabelsEq: nestedListValue(literal)}, []string{literal}, []string{present}},
+		{"equal empty text", collection_branch.WhereClause{LabelsEq: nestedListValue("")}, []string{""}, []string{zero}},
+		{"binary match", collection_branch.WhereClause{LabelsEq: nestedListValue(strings.ToLower(literal))}, []string{strings.ToLower(literal)}, []string{differentCase}},
+		{"reject numeric coercion", collection_branch.WhereClause{LabelsEq: nestedListValue("8")}, []string{"8"}, nil},
+		{"negative equality", collection_branch.WhereClause{LabelsNe: nestedListValue(literal)}, []string{literal}, []string{absent, null, empty, zero, differentCase, malformed, malformedParent}},
+		{"membership", collection_branch.WhereClause{LabelsIn: nestedListValue([]string{literal, ""})}, []string{literal, ""}, []string{zero, present}},
+		{"negative membership", collection_branch.WhereClause{LabelsNin: nestedListValue([]string{literal, ""})}, []string{literal, ""}, []string{absent, null, empty, differentCase, malformed, malformedParent}},
+		{"empty membership", collection_branch.WhereClause{LabelsIn: nestedListValue([]string{})}, nil, nil},
+		{"nil membership", collection_branch.WhereClause{LabelsIn: &nilList}, nil, nil},
+		{"empty negative membership", collection_branch.WhereClause{LabelsNin: nestedListValue([]string{})}, nil, all},
+		{"nil negative membership", collection_branch.WhereClause{LabelsNin: &nilList}, nil, all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := nested(tc.branch)
+			filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 1)
+			wantArgs := make([]any, 0, len(tc.operands)+1)
+			if len(tc.operands) > 0 {
+				wantArgs = append(wantArgs, []string{"deep", "labels"})
+				for _, operand := range tc.operands {
+					wantArgs = append(wantArgs, operand)
+				}
+			}
+			if err != nil || !slices.EqualFunc(args, wantArgs, reflect.DeepEqual) ||
+				strings.Contains(filter, literal) || strings.Contains(filter, "labels") {
+				t.Fatalf("filter bound the wrong operands: %q, %v, %v", filter, args, err)
+			}
+			rows, err := store.Executor().Query(ctx, "SELECT id FROM "+table+" WHERE $1::pg_catalog.bool AND "+filter+" ORDER BY id", append([]any{true}, args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v, err=%v", got, tc.want, err)
+			}
+			predicate, err := postgresSearchPredicate(where)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+			if err != nil || total != int64(len(got)) || len(page) != min(len(got), 2) || len(selected) != 0 {
+				t.Fatalf("page and standalone filter disagreed: %+v, %v, %d, %v", page, selected, total, err)
+			}
+		})
+	}
+
+	protected := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{
+		PrivateBranch: &collection_branch.WhereClause{LabelsIn: &nilList},
+	}}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 0)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+		t.Fatalf("empty membership bypassed path permission: %q, %v, %v", filter, args, err)
+	}
+	filter, args, err = preparePostgresSearchFilter(ctx, store, actor, nested(collection_branch.WhereClause{LabelsEq: nestedListValue(literal)}), 65534)
+	if filter != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("list operand exceeded the binding budget: %q, %v, %v", filter, args, err)
 	}
 }

@@ -111,6 +111,10 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 					collection.Normalize = "postgres_value.Enum(" + member.EnumPackage + ".Validate)"
 				}
 			}
+			if collection.JSONList && collection.StorageType == "string" && member.Codec == "Text" {
+				collection.Type = "pg_catalog.text"
+				collection.Encode = "postgres_predicate.Normalize(postgres_value.Text)"
+			}
 			fields = append(fields, collection)
 			continue
 		}

@@ -108,6 +108,17 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: PostgreSQL predicate requires a searchable field", mutation.ErrUnsupported)
     }
     kind := predicate.Kind()
+    values := predicate.Values()
+    if len(values) == 0 && (!column.JSONList || column.Type == "pg_catalog.text") {
+        // The validator permits empty membership only in search. Its field
+        // was already resolved and checked even though no SQL value is read.
+        if kind == mutation.In {
+            return "FALSE", nil
+        }
+        if kind == mutation.NotIn {
+            return "TRUE", nil
+        }
+    }
     if column.JSONList {
         source := column.SQL
         if depth := len(column.JSONPath); depth > 0 {
@@ -116,7 +127,11 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             }
             source = jsonbListPath(source, c.bindJSONPath(column.JSONPath), depth)
         }
-        return jsonListPredicate(source, len(column.JSONPath) > 0, predicate)
+        if column.Type != "pg_catalog.text" || (kind != mutation.Contains && kind != mutation.In && kind != mutation.NotIn) {
+            return jsonListPredicate(source, len(column.JSONPath) > 0, predicate)
+        }
+        column.SQL = jsonbTextArray(source)
+        column.JSONPath = nil
     }
     if column.Spec.Array && kind == mutation.IsArray {
         return "(" + column.SQL + " IS NOT NULL)", nil
@@ -134,17 +149,6 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         }
     default:
         return "", fmt.Errorf("%w: unsupported PostgreSQL predicate %q", mutation.ErrInvalid, kind)
-    }
-    values := predicate.Values()
-    if len(values) == 0 {
-        // The validator permits empty membership only in search. Its field
-        // was already resolved and checked even though no SQL value is read.
-        if kind == mutation.In {
-            return "FALSE", nil
-        }
-        if kind == mutation.NotIn {
-            return "TRUE", nil
-        }
     }
     count := len(values)
     pathPredicate := len(column.JSONPath) != 0
@@ -239,6 +243,14 @@ func jsonbListPath(source, path string, depth int) string {
     }
     return "(CASE WHEN " + strings.Join(guards, " OR ") + " THEN '{}'::pg_catalog.jsonb ELSE " +
         source + " OPERATOR(pg_catalog.#>) " + path + " END)"
+}
+
+// Convert only actual text elements to the existing native-array predicate shape.
+func jsonbTextArray(source string) string {
+    return "(ARRAY(SELECT item.element OPERATOR(pg_catalog.#>>) '{}'::pg_catalog.text[]" +
+        " FROM pg_catalog.jsonb_array_elements(CASE WHEN pg_catalog.jsonb_typeof(" + source + ")" +
+        " OPERATOR(pg_catalog.=) 'array' THEN " + source + " ELSE '[]'::pg_catalog.jsonb END) AS item(element)" +
+        " WHERE pg_catalog.jsonb_typeof(item.element) OPERATOR(pg_catalog.=) 'string') COLLATE pg_catalog.\"C\")"
 }
 
 func jsonListPredicate(column string, nested bool, predicate mutation.Predicate) (string, error) {
