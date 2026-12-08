@@ -189,6 +189,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if !found {
 			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
 		}
+		filter, err := renderPostgresSearchFilter(params, model, predicatePlan)
+		if err != nil {
+			return nil, fmt.Errorf("model %q search filter: %w", table.Model, err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/postgres_search_filter.go", Data: filter})
 		policy, err := genPostgresPatchPolicy(params, model)
 		if err != nil {
 			return nil, fmt.Errorf("model %q patch policy: %w", table.Model, err)
