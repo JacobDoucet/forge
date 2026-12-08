@@ -22,13 +22,9 @@ func TestPostgresConcurrentPartialIndexDDL(t *testing.T) {
 	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 2 {
 		t.Fatalf("DDL = %+v, err = %v", stores, err)
 	}
-	var token [8]byte
-	if _, err := rand.Read(token[:]); err != nil {
-		t.Fatal(err)
-	}
 	// Both connections must see the relation. Use a new schema which the
 	// disposable PostgreSQL service removes with the rest of the fixture.
-	schema := Identifier{name: fmt.Sprintf("forge_concurrent_%x", token)}
+	schema := newFixtureSchema(t, "concurrent")
 	selectSchema := "SET search_path = " + schema.SQL() + ", pg_catalog;\n"
 	runFixtureSQL(t, ctx, "CREATE SCHEMA "+schema.SQL()+";\n"+selectSchema+strings.Join(stores[0].Statements, "\n"))
 	index := constraintName("idx", Identifier{name: "tasks"}, Identifier{name: "active_work"})
@@ -99,6 +95,15 @@ $wait$;`, firstPID, secondPID))
 			}
 		})
 	}
+}
+
+func newFixtureSchema(t *testing.T, purpose string) Identifier {
+	t.Helper()
+	var token [8]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		t.Fatal(err)
+	}
+	return Identifier{name: fmt.Sprintf("forge_%s_%x", purpose, token)}
 }
 
 func runFixtureSQL(t *testing.T, ctx context.Context, script string) string {
