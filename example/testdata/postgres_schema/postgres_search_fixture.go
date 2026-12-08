@@ -35,6 +35,29 @@ func (trace *QueryTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data 
 
 func (*QueryTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// CreateSchema registers cleanup for the exact randomly named schema it creates.
+// Call it before registering the pools that use the schema.
+func CreateSchema(t *testing.T, ctx context.Context, admin *pgxpool.Pool, prefix string) string {
+	t.Helper()
+	var token [8]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := fmt.Sprintf("%s_%x", prefix, token)
+	qualified := pgx.Identifier{schema}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+qualified); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(cleanup, "DROP SCHEMA "+qualified+" CASCADE"); err != nil {
+			t.Errorf("drop PostgreSQL fixture schema %q: %v", schema, err)
+		}
+	})
+	return schema
+}
+
 func Stores(t *testing.T, ctx context.Context, purpose string, tracer ...pgx.QueryTracer) map[string]postgres_binding.Store {
 	t.Helper()
 	return stores(t, ctx, purpose, true, tracer)
@@ -60,22 +83,8 @@ func stores(t *testing.T, ctx context.Context, purpose string, initialize bool, 
 	schemas := make(postgres_schema.StoreBindings)
 	bindings := make(map[string]postgres_binding.Binding)
 	for _, name := range []string{"work", "audit"} {
-		var token [8]byte
-		if _, err := rand.Read(token[:]); err != nil {
-			t.Fatal(err)
-		}
-		schema := fmt.Sprintf("forge_%s_%s_%x", purpose, name, token)
+		schema := CreateSchema(t, ctx, admin, "forge_"+purpose+"_"+name)
 		qualified := pgx.Identifier{schema}.Sanitize()
-		if _, err := admin.Exec(ctx, "CREATE SCHEMA "+qualified); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if _, err := admin.Exec(cleanup, "DROP SCHEMA "+qualified+" CASCADE"); err != nil {
-				t.Errorf("drop search fixture: %v", err)
-			}
-		})
 		config, err := pgxpool.ParseConfig(dsn)
 		if err != nil {
 			t.Fatal(err)

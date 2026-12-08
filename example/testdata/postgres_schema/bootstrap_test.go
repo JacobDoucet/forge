@@ -2,7 +2,6 @@ package bootstrap_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -113,14 +113,7 @@ func newPool(t *testing.T, ctx context.Context, dsn, schema string) *pgxpool.Poo
 
 func createStore(t *testing.T, ctx context.Context, admin *pgxpool.Pool, dsn, purpose string) postgres_schema.StoreBinding {
 	t.Helper()
-	var token [8]byte
-	if _, err := rand.Read(token[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("forge_bootstrap_%s_%x", purpose, token)
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
+	schema := postgres_search_fixture.CreateSchema(t, ctx, admin, "forge_bootstrap_"+purpose)
 	return postgres_schema.StoreBinding{Pool: newPool(t, ctx, dsn, schema), Schema: schema}
 }
 
