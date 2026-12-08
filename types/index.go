@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/JacobDoucet/forge/utils"
 )
 
@@ -13,6 +15,7 @@ type Index struct {
 	Expiration  bool         `yaml:"expiration"`
 	Fields      []IndexField `yaml:"fields"`
 	IncludeNull bool         `yaml:"includeNull"`
+	Where       yaml.Node    `yaml:"where,omitempty"`
 }
 
 type IndexField struct {
@@ -63,6 +66,14 @@ func (f *IndexField) FormatSortParam() string {
 }
 
 func (i *Index) Validate(registry Registry, obj *Object) error {
+	if i.Where.Kind != 0 {
+		if len(obj.Collection) != 1 || !obj.HasCollectionType(CollectionType(StorePostgres)) {
+			return fmt.Errorf("index %q: where requires a PostgreSQL collection", i.Name)
+		}
+		if _, err := i.Predicates(); err != nil {
+			return fmt.Errorf("index %q: %w", i.Name, err)
+		}
+	}
 	if i.Name == "" {
 		return fmt.Errorf("index name is required")
 	}

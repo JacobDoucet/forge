@@ -16,6 +16,7 @@ type Index struct {
 	DeclaredName string
 	Unique       bool
 	Keys         []IndexKey
+	Predicates   []indexPredicate
 }
 
 type IndexKey struct {
@@ -49,9 +50,13 @@ func planIndexes(table Identifier, columns []Column, declared []types.Index) ([]
 		if err != nil {
 			return nil, fmt.Errorf("index %q: %w", spec.Name, err)
 		}
+		predicates, err := planIndexPredicates(byName, spec)
+		if err != nil {
+			return nil, fmt.Errorf("index %q: %w", spec.Name, err)
+		}
 		names[key] = spec.Name
 		indexes = append(indexes, Index{
-			Name: constraintName("idx", table, name), DeclaredName: spec.Name, Unique: spec.Unique, Keys: keys,
+			Name: constraintName("idx", table, name), DeclaredName: spec.Name, Unique: spec.Unique, Keys: keys, Predicates: predicates,
 		})
 	}
 	slices.SortFunc(indexes, func(a, b Index) int { return cmp.Compare(a.DeclaredName, b.DeclaredName) })
@@ -94,5 +99,5 @@ func renderIndex(table Identifier, index Index) string {
 	if index.Unique {
 		cmd, nulls = "CREATE UNIQUE INDEX ", " NULLS DISTINCT"
 	}
-	return cmd + index.Name.SQL() + " ON " + table.SQL() + " (" + strings.Join(keys, ", ") + ")" + nulls + ";"
+	return cmd + index.Name.SQL() + " ON " + table.SQL() + " (" + strings.Join(keys, ", ") + ")" + nulls + renderIndexWhere(index.Predicates) + ";"
 }
