@@ -38,7 +38,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
 			strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
-			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") {
+			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") ||
+			strings.HasPrefix(file.Path, "generated/actor_role/") || strings.HasPrefix(file.Path, "generated/permissions/") ||
+			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
+			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") {
 			generated[file.Path] = file.Data
 		}
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
@@ -63,6 +66,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[bindingPath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL store binding package")
+	}
+	if len(generated["generated/create_record_api/postgres_create.go"]) == 0 {
+		t.Fatal("Go generator did not emit the authorized scalar create backend")
 	}
 	for _, model := range []string{"actor_trace", "nested_settings", "unreferenced_leaf"} {
 		if len(generated[embeddedPath+model+"/scalar.go"]) != 0 {
@@ -100,6 +106,11 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			}
 			generated["generated/"+name] = data
 		}
+		createTest, err := os.ReadFile(filepath.Join(fixture, "authorized_create_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated["generated/create_record_api/authorized_create_test.go"] = createTest
 		for path, data := range generated {
 			out := filepath.Join(dir, filepath.FromSlash(path))
 			if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
@@ -216,6 +227,23 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "profiles", Type: "List<Ref<NestedCollectionRecord>>"}},
 		Collection: []types.Collection{{Name: "junction_owners", Store: "work"}},
 	}
+	createRecord := types.Object{
+		Name: "CreateRecord",
+		Fields: []types.Field{
+			{Name: "label", Type: "string", Required: true},
+			{Name: "tenantId", Type: "string", Required: true},
+			{Name: "occurredAt", Type: "timestamp"},
+			{Name: "guarded", Type: "string", Permissions: types.ObjectPermissions{Write: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+			{Name: "writeOnly", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+		},
+		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
+		Collection: []types.Collection{{Name: "create_records", Store: "work"}},
+		Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
+		Permissions: types.ObjectPermissions{
+			Read:  []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
+			Write: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}, {Rbac: "CreateOnly", Abac: []string{"TenantId"}}},
+		},
+	}
 	worker := types.Object{
 		Name:       "Worker",
 		Fields:     []types.Field{{Name: "identity", Type: "string", Required: true}},
@@ -253,7 +281,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "document_groups", Store: "work"}},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, createRecord})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,14 +294,17 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	actorRole := types.Object{Name: "ActorRole", Fields: []types.Field{{Name: "role", Type: "Role"}}}
-	if err := registry.RegisterPermissions(&actorRole, types.PermissionsDef{Rbac: []types.PermissionsRbacDef{{Name: "User"}}}); err != nil {
+	if err := registry.RegisterPermissions(&actorRole, types.PermissionsDef{
+		Abac: []types.PermissionsAbacDef{{Name: "TenantId", FieldType: "string"}},
+		Rbac: []types.PermissionsRbacDef{{Name: "User"}, {Name: "TenantUser", Abac: []string{"TenantId"}}, {Name: "CreateOnly", Abac: []string{"TenantId"}}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := registry.RegisterEvent("NoteCreated"); err != nil {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "Worker", "ArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -282,7 +313,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, worker, arrayRecord, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, createRecord, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
