@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_role"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_role"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_priority"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_reservation"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/user"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -1028,7 +1031,8 @@ func TestLegacyMongoNestedEnumListFilters(t *testing.T) {
 func TestLegacyMongoNestedCollectionPresence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	db := scalarSearchMongoFixture(t, ctx)
+	col := db.Collection("tasks")
 	const absent = "000000000000000000000001"
 	const nullParent = "000000000000000000000002"
 	const missingLeaf = "000000000000000000000003"
@@ -1047,6 +1051,12 @@ func TestLegacyMongoNestedCollectionPresence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	client := task_api.NewMongoBackedClient(db)
+	actor := &user.Model{
+		Id:         "0000000000000000000000fa",
+		ActorRoles: []actor_role.Model{{Role: enum_role.Guest}},
+	}
+	projection := task_api.Projection{Projection: task.Projection{Id: true}}
 	for _, tc := range []struct {
 		name  string
 		where task_reservation.WhereClause
@@ -1062,9 +1072,31 @@ func TestLegacyMongoNestedCollectionPresence(t *testing.T) {
 		{"enum list presence", task_reservation.WhereClause{PrioritiesExists: scalarSearchValue(true)}, []string{explicitNull, empty, populated}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
+			where := task.WhereClause{Reservation: &tc.where}
+			got := searchMongoFixtureIDs(t, ctx, col, where)
 			if !slices.Equal(got, tc.want) {
-				t.Fatalf("matched %v, want %v", got, tc.want)
+				t.Fatalf("generated BSON matched %v, want %v", got, tc.want)
+			}
+
+			options := task_api.QueryOptions{Projection: &projection, Limit: len(tc.want)}
+			result, visible, err := client.Search(ctx, actor, where, options)
+			if err != nil || result.Total != len(tc.want) || visible.Projection != projection.Projection {
+				t.Fatalf("authorized Search returned %+v, %+v, %v", result, visible, err)
+			}
+			ids := make([]string, 0, len(result.Data))
+			for _, row := range result.Data {
+				ids = append(ids, row.Id)
+			}
+			slices.Sort(ids)
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("authorized Search matched %v, want %v", ids, tc.want)
+			}
+			if len(tc.want) > 1 {
+				options.Limit = 1
+				page, _, err := client.Search(ctx, actor, where, options)
+				if err != nil || page.Total != len(tc.want) || len(page.Data) != 1 || !slices.Contains(tc.want, page.Data[0].Id) {
+					t.Fatalf("authorized limited Search returned %+v, %v", page, err)
+				}
 			}
 		})
 	}
