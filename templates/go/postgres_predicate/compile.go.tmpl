@@ -164,7 +164,12 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     case mutation.Contains:
         comparison = placeholders[0] + " OPERATOR(pg_catalog.=) ANY (" + column.SQL + ")"
     case mutation.In, mutation.NotIn:
-        comparison = column.SQL + " OPERATOR(pg_catalog.=) ANY (ARRAY[" + strings.Join(placeholders, ", ") + "])"
+        operands := "ARRAY[" + strings.Join(placeholders, ", ") + "]"
+        if column.Spec.Array {
+            comparison = column.SQL + " OPERATOR(pg_catalog.&&) " + operands
+        } else {
+            comparison = column.SQL + " OPERATOR(pg_catalog.=) ANY (" + operands + ")"
+        }
     default:
         operator := map[mutation.Kind]string{
             mutation.Eq: "=", mutation.Ne: "=", mutation.Gt: ">",

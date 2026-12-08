@@ -289,6 +289,7 @@ func TestLegacyMongoNativeArrayFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var nilList []string
 	for _, tc := range []struct {
 		name  string
 		where task.WhereClause
@@ -307,6 +308,18 @@ func TestLegacyMongoNativeArrayFilters(t *testing.T) {
 		{"negative includes absent and empty", task.WhereClause{TagsNe: scalarSearchValue("same")}, []string{missing, explicitNull, empty, zero, nonempty}},
 		{"same field equality and inequality", task.WhereClause{TagsEq: scalarSearchValue(literal), TagsNe: scalarSearchValue("same")}, []string{nonempty}},
 		{"same field contradiction", task.WhereClause{TagsEq: scalarSearchValue("same"), TagsNe: scalarSearchValue("same")}, nil},
+
+		{"array overlap", task.WhereClause{TagsIn: scalarSearchValue([]string{"same", literal})}, []string{repeated, nonempty}},
+		{"negative array overlap", task.WhereClause{TagsNin: scalarSearchValue([]string{"same", literal})}, []string{missing, explicitNull, empty, zero}},
+		{"duplicate membership operands", task.WhereClause{TagsIn: scalarSearchValue([]string{"same", "same"})}, []string{repeated}},
+		{"empty string membership", task.WhereClause{TagsIn: scalarSearchValue([]string{""})}, []string{zero}},
+		{"membership remains case-sensitive", task.WhereClause{TagsIn: scalarSearchValue([]string{strings.ToLower(literal)})}, nil},
+		{"empty membership", task.WhereClause{TagsIn: scalarSearchValue([]string{})}, nil},
+		{"nil membership", task.WhereClause{TagsIn: &nilList}, nil},
+		{"empty negative membership", task.WhereClause{TagsNin: scalarSearchValue([]string{})}, []string{missing, explicitNull, empty, zero, repeated, nonempty}},
+		{"nil negative membership", task.WhereClause{TagsNin: &nilList}, []string{missing, explicitNull, empty, zero, repeated, nonempty}},
+		{"negative membership with emptiness", task.WhereClause{TagsEmpty: scalarSearchValue(true), TagsNin: scalarSearchValue([]string{"same"})}, []string{missing, explicitNull, empty}},
+		{"contradictory membership", task.WhereClause{TagsIn: scalarSearchValue([]string{"same"}), TagsNin: scalarSearchValue([]string{"same"})}, nil},
 		{"ID outside list filter", task.WhereClause{IdEq: scalarSearchValue(zero), TagsEmpty: scalarSearchValue(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

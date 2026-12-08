@@ -63,7 +63,8 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 				} else if arrays[name] {
 					next.ArrayEmpty = op == SearchOperatorIsEmpty
 					next.ArrayElement = op == SearchOperatorEqual || op == SearchOperatorNotEqual
-					next.Negated = op == SearchOperatorNotEqual
+					next.Membership = op == SearchOperatorIn || op == SearchOperatorNotIn
+					next.Negated = op == SearchOperatorNotEqual || op == SearchOperatorNotIn
 				} else if documentPath && leaf {
 					if op == SearchOperatorEqual {
 						next.Comparison = comparisons[op]
