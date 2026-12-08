@@ -54,7 +54,12 @@ var readPageColumns = map[string]string{
 {{- if .PageMembers }}
 var readPageMembers = map[string]postgres_read.PageMember{
     {{- range .PageMembers }}
-    {{quote .Name}}: {SQL: {{quote .SQL}}, Kind: {{quote .Kind}}, Path: []string{ {{- range .Path}} {{quote .}}, {{- end}} }},
+    {{quote .Name}}: {
+        SQL: {{quote .SQL}}, Kind: {{quote .Kind}}, Path: []string{ {{- range .Path}} {{quote .}}, {{- end}} },
+        {{- if .ListElements}}
+        ListElements: true, Read: {{.ReadRules}},
+        {{- end}}
+    },
     {{- end}}
 }
 {{- end }}
@@ -288,6 +293,21 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- end}}
     {{- range $index, $field := .PageMembers}}
     if selected[{{quote $field.Name}}] {
+        {{- if $field.ListElements}}
+        members, err := postgres_document.DecodeProjectedListMember(member{{$index}}, {{$field.Required}},
+            postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}}))
+        if err != nil {
+            return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
+        }
+        if members != nil {
+            if err := ensurePageList(&row.{{$field.Root}}, len(members)); err != nil {
+                return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
+            }
+            for i, member := range members {
+                row.{{$field.Root}}[i].{{$field.Accessor}} = member
+            }
+        }
+        {{- else}}
         member, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}},
             []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
             {{- if $field.Map}}
@@ -318,6 +338,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
             }
             {{- end}}
         }
+        {{- end}}
     }
     {{- end}}
     row, err = normalizeSelected(row, selected)
@@ -331,7 +352,19 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     return FullRow{Row: row, Audit: audit}, nil
 }
 
-{{- if .PageMembers}}
+{{- if .HasListPageMembers}}
+func ensurePageList[T any](destination *[]T, count int) error {
+    if *destination == nil {
+        *destination = make([]T, count)
+    }
+    if len(*destination) != count {
+        return fmt.Errorf("inconsistent projected JSONB list lengths")
+    }
+    return nil
+}
+{{- end}}
+
+{{- if .HasObjectPageMembers}}
 func ensurePageDocument[T any](document **T) *T {
     if *document == nil {
         *document = new(T)
