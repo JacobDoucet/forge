@@ -24,6 +24,10 @@ type GenParams struct {
 }
 
 func Gen(params GenParams) ([]templates.OutFile, error) {
+	objects := params.Registry.ListObjects()
+	hasMongo := slices.ContainsFunc(objects, func(obj types.Object) bool {
+		return obj.HasCollectionType(types.CollectionTypeMongo)
+	})
 	for _, collection := range params.Registry.ListCollections() {
 		if collection.Type == string(types.CollectionTypeMongo) &&
 			(collection.Store != "" || len(params.MongoStores) != 0) &&
@@ -61,8 +65,7 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		})
 	}
 
-	hasMongo := false
-	for _, o := range params.Registry.ListObjects() {
+	for _, o := range objects {
 		objCtx := templates.GoTemplateContext{
 			Name:    o.Name,
 			Object:  o,
@@ -70,8 +73,11 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		}
 		genFile(templates.GetGoPackageDirname(o)+"/model.go", NewObjModelGoGenerator, objCtx)
 		genFile(templates.GetGoPackageDirname(o)+"/projection.go", NewObjModelProjectionGoGenerator, objCtx)
-		genFile(templates.GetGoPackageDirname(o)+"/projection_mongo.go", NewObjModelMongoProjectionGoGenerator, objCtx)
-		genFile(templates.GetGoPackageDirname(o)+"/mongo.go", NewObjModelMongoGoGenerator, objCtx)
+		// Mongo codecs also cover embedded and custom objects used by Mongo models.
+		if hasMongo {
+			genFile(templates.GetGoPackageDirname(o)+"/projection_mongo.go", NewObjModelMongoProjectionGoGenerator, objCtx)
+			genFile(templates.GetGoPackageDirname(o)+"/mongo.go", NewObjModelMongoGoGenerator, objCtx)
+		}
 		genFile(templates.GetGoPackageDirname(o)+"/http.go", NewObjModelHTTPGoGenerator, objCtx)
 
 		if o.HasCollection() {
@@ -85,7 +91,6 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			}
 		}
 		if o.HasCollectionType(types.CollectionTypeMongo) {
-			hasMongo = true
 			fields, fieldErr := genMutationFields(o, params.Registry)
 			if fieldErr != nil {
 				err = errors.Join(err, fmt.Errorf("mutation fields for %s: %w", o.Name, fieldErr))
@@ -143,13 +148,15 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 
 	genFile("http_server/routes.go", NewHTTPServerRoutesGoGenerator, templates.GoTemplateContext{})
 	genFile("api/model.go", NewApiModelGoGenerator, templates.GoTemplateContext{})
-	if len(params.MongoStores) == 0 {
-		genFile("api/mongo.go", NewApiMongoGoGenerator, templates.GoTemplateContext{})
-	} else {
-		genFile("api/mongo.go", newNamedMongoApiGenerator(params.MongoStores), templates.GoTemplateContext{})
+	if hasMongo {
+		if len(params.MongoStores) == 0 {
+			genFile("api/mongo.go", NewApiMongoGoGenerator, templates.GoTemplateContext{})
+		} else {
+			genFile("api/mongo.go", newNamedMongoApiGenerator(params.MongoStores), templates.GoTemplateContext{})
+		}
 	}
 
-	for _, o := range params.Registry.ListObjects() {
+	for _, o := range objects {
 		if o.HasMCPMethods() {
 			genFile("mcp_register/register.go", NewMCPRegisterGoGenerator, templates.GoTemplateContext{
 				Object: types.Object{Name: "mcp_register"},
