@@ -217,20 +217,7 @@ func TestGeneratedScalarPatchRechecksLockedRow(t *testing.T) {
 				res, err := note.ApplyPatch(ctx, stores["work"], request, label.Eq("tenant"), trace)
 				results <- outcome{res, err}
 			}()
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				var blocked bool
-				if err := observer.Pool.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", blocker, waiter).Scan(&blocked); err != nil {
-					t.Fatal(err)
-				}
-				if blocked {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("patch did not wait for the competing row update")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+			awaitFixtureLock(t, ctx, observer.Pool, blocker, waiter)
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -263,4 +250,23 @@ func patchFixture(t *testing.T, ctx context.Context, purpose string) (postgres_s
 		t.Fatal(err)
 	}
 	return work, audit, stores
+}
+
+func awaitFixtureLock(t *testing.T, ctx context.Context, observer postgres_binding.Executor, blocker, waiter int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var blocked bool
+		err := observer.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", blocker, waiter).Scan(&blocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("operation did not wait for the competing row update")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

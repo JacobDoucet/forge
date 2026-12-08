@@ -99,6 +99,10 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL record lookup: %w", err)
 		}
+		deleteExecutor, err := renderPostgresTemplate("postgres_delete", postgresDeleteTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL deletion: %w", err)
+		}
 		capabilities, err := renderPostgresTemplate("postgres_patch_fields", postgresPatchFieldsTemplate, nil)
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL mutation field capabilities: %w", err)
@@ -109,6 +113,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/identity.go", Data: identity},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/scope.go", Data: scope},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_read/read.go", Data: read},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_delete/delete.go", Data: deleteExecutor},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/patch.go", Data: patch},
 		)
@@ -176,6 +181,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q read by ID: %w", table.Model, err)
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/read.go", Data: read})
+		deleteByID, err := renderPostgresTemplate("postgres_delete_model", postgresDeleteModelTemplate, predicatePlan)
+		if err != nil {
+			return nil, fmt.Errorf("model %q delete by ID: %w", table.Model, err)
+		}
+		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/delete.go", Data: deleteByID})
 		model, found := params.Registry.Get(table.Model)
 		if !found {
 			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
