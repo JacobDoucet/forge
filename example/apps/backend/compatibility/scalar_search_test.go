@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/actor_role"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/coded_error"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_role"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_priority"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
@@ -1117,7 +1118,7 @@ func TestLegacyMongoDocumentListTextFilters(t *testing.T) {
 		bson.M{"_id": searchObjectID(t, "000000000000000000000003"), "comments": bson.A{}},
 		bson.M{"_id": searchObjectID(t, "000000000000000000000004"), "comments": bson.A{bson.M{"text": nil}, bson.M{}}},
 		bson.M{"_id": searchObjectID(t, emptyText), "comments": bson.A{bson.M{"text": ""}}},
-		bson.M{"_id": searchObjectID(t, repeated), "comments": bson.A{bson.M{"text": literal}, bson.M{"text": literal}}},
+		bson.M{"_id": searchObjectID(t, repeated), "comments": bson.A{bson.M{"text": literal, "privateText": "protected"}, bson.M{"text": literal}}},
 		bson.M{"_id": searchObjectID(t, oneMatch), "comments": bson.A{bson.M{"text": strings.ToLower(literal)}, bson.M{"text": literal}}},
 	}); err != nil {
 		t.Fatal(err)
@@ -1142,6 +1143,11 @@ func TestLegacyMongoDocumentListTextFilters(t *testing.T) {
 		{"negative membership", task_comment.WhereClause{TextNin: &operands}, withoutText},
 		{"empty positive membership", task_comment.WhereClause{TextIn: &noOperands}, nil},
 		{"empty negative membership", task_comment.WhereClause{TextNin: &noOperands}, slices.Concat(withoutText, []string{emptyText, repeated, oneMatch})},
+		{"exclusive lower bound", task_comment.WhereClause{TextGt: scalarSearchValue(literal)}, []string{oneMatch}},
+		{"inclusive lower bound", task_comment.WhereClause{TextGte: scalarSearchValue(literal)}, []string{repeated, oneMatch}},
+		{"exclusive upper bound", task_comment.WhereClause{TextLt: scalarSearchValue(literal)}, []string{emptyText}},
+		{"inclusive upper bound", task_comment.WhereClause{TextLte: scalarSearchValue(literal)}, []string{emptyText, repeated, oneMatch}},
+		{"different elements satisfy the bounds", task_comment.WhereClause{TextGt: scalarSearchValue("middle"), TextLt: scalarSearchValue("middle")}, []string{oneMatch}},
 	} {
 		where := task.WhereClause{Comments: &tc.where}
 		result, visible, err := client.Search(ctx, actor, where, task_api.QueryOptions{Projection: &projection, Limit: len(tc.want) + 1})
@@ -1156,5 +1162,16 @@ func TestLegacyMongoDocumentListTextFilters(t *testing.T) {
 		if !slices.Equal(ids, tc.want) {
 			t.Fatalf("document-list filter %q matched %v, want %v", tc.name, ids, tc.want)
 		}
+	}
+
+	protected := task.WhereClause{Comments: &task_comment.WhereClause{PrivateTextGt: scalarSearchValue("")}}
+	admin := &user.Model{Id: actor.Id, ActorRoles: []actor_role.Model{{Role: enum_role.Admin}}}
+	result, _, err := client.Search(ctx, admin, protected, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != repeated {
+		t.Fatalf("permitted protected member bound returned %+v, %v", result, err)
+	}
+	result, _, err = client.Search(ctx, actor, protected, task_api.QueryOptions{Projection: &projection})
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || result.Data != nil {
+		t.Fatalf("denied protected member bound returned %+v, %v", result, err)
 	}
 }
