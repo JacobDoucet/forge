@@ -115,7 +115,7 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: unsupported PostgreSQL JSONB predicate %q", mutation.ErrUnsupported, kind)
     }
     switch kind {
-    case mutation.Exists, mutation.IsMissing, mutation.Eq, mutation.Ne, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte, mutation.In, mutation.NotIn:
+    case mutation.Exists, mutation.IsMissing, mutation.Eq, mutation.Ne, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte, mutation.In, mutation.NotIn, mutation.Contains:
         // Supported leaf operators use the generated field.
     default:
         return "", fmt.Errorf("%w: unsupported PostgreSQL predicate %q", mutation.ErrInvalid, kind)
@@ -161,6 +161,8 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
 
     var comparison string
     switch kind {
+    case mutation.Contains:
+        comparison = placeholders[0] + " OPERATOR(pg_catalog.=) ANY (" + column.SQL + ")"
     case mutation.In, mutation.NotIn:
         comparison = column.SQL + " OPERATOR(pg_catalog.=) ANY (ARRAY[" + strings.Join(placeholders, ", ") + "])"
     default:

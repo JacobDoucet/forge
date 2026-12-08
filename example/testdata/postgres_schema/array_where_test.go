@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	record "example.com/forge-bootstrap-fixture/generated/internal/postgres_record/array_record"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	core "example.com/forge-bootstrap-fixture/generated/mutation/core"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -24,20 +26,24 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 	store := postgres_search_fixture.Stores(t, ctx, "array_where")[record.StoreName]
 	actor := &postgres_search_fixture.Worker{}
 	table := store.Table(record.TableName)
+	const literal = "O'Reilly $2"
+	const maxCounter = int64(1<<63 - 1)
 	for i, row := range []struct {
-		bits  []bool
-		texts []string
+		bits     []bool
+		texts    []string
+		counters []int64
+		ranks    []int32
 	}{
-		{[]bool{}, nil},
-		{[]bool{false}, nil},
-		{[]bool{false}, []string{}},
-		{[]bool{}, []string{""}},
-		{[]bool{false}, []string{"same", "same"}},
-		{[]bool{true}, []string{"value"}},
+		{[]bool{}, nil, nil, nil},
+		{[]bool{false}, nil, nil, nil},
+		{[]bool{false}, []string{}, []int64{}, []int32{}},
+		{[]bool{}, []string{""}, []int64{0}, []int32{0}},
+		{[]bool{false}, []string{"same", "same"}, []int64{maxCounter}, []int32{1}},
+		{[]bool{true}, []string{literal}, []int64{-1}, []int32{1}},
 	} {
 		if _, err := store.Executor().Exec(ctx, "INSERT INTO "+table+
-			" (id,bits,texts) VALUES ($1,$2::pg_catalog.bool[],$3::pg_catalog.text[])",
-			fmt.Sprintf("%024x", i+1), row.bits, row.texts); err != nil {
+			" (id,bits,texts,counters,ranks) VALUES ($1,$2::pg_catalog.bool[],$3::pg_catalog.text[],$4::pg_catalog.int8[],$5::pg_catalog.int4[])",
+			fmt.Sprintf("%024x", i+1), row.bits, row.texts, row.counters, row.ranks); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,6 +58,17 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		{"required empty", array_record.WhereClause{BitsEmpty: arrayFilterValue(true)}, []string{"000000000000000000000001", "000000000000000000000004"}},
 		{"required nonempty", array_record.WhereClause{BitsEmpty: arrayFilterValue(false)}, []string{"000000000000000000000002", "000000000000000000000003", "000000000000000000000005", "000000000000000000000006"}},
 		{"combined", array_record.WhereClause{BitsEmpty: arrayFilterValue(false), TextsEmpty: arrayFilterValue(true)}, []string{"000000000000000000000002", "000000000000000000000003"}},
+
+		{"literal text equality", array_record.WhereClause{TextsEq: arrayFilterValue(literal)}, []string{"000000000000000000000006"}},
+		{"case differs", array_record.WhereClause{TextsEq: arrayFilterValue(strings.ToLower(literal))}, nil},
+		{"empty string is an element", array_record.WhereClause{TextsEq: arrayFilterValue("")}, []string{"000000000000000000000004"}},
+		{"duplicates still match once", array_record.WhereClause{TextsEq: arrayFilterValue("same")}, []string{"000000000000000000000005"}},
+		{"negative includes absent and empty", array_record.WhereClause{TextsNe: arrayFilterValue("same")}, []string{"000000000000000000000001", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004", "000000000000000000000006"}},
+		{"same field equality and inequality", array_record.WhereClause{TextsEq: arrayFilterValue(literal), TextsNe: arrayFilterValue("same")}, []string{"000000000000000000000006"}},
+		{"same field contradiction", array_record.WhereClause{TextsEq: arrayFilterValue("same"), TextsNe: arrayFilterValue("same")}, nil},
+		{"boolean false element", array_record.WhereClause{BitsEq: arrayFilterValue(false)}, []string{"000000000000000000000002", "000000000000000000000003", "000000000000000000000005"}},
+		{"int64 maximum element", array_record.WhereClause{CountersEq: arrayFilterValue(maxCounter)}, []string{"000000000000000000000005"}},
+		{"int64 zero element", array_record.WhereClause{CountersEq: arrayFilterValue(int64(0))}, []string{"000000000000000000000004"}},
 		{"ID outside list filter", array_record.WhereClause{IdEq: arrayFilterValue("000000000000000000000004"), TextsEmpty: arrayFilterValue(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,6 +76,10 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if strings.Contains(where, literal) {
+				t.Fatalf("caller operand leaked into SQL: %q", where)
+			}
+
 			rows, err := store.Executor().Query(ctx, "SELECT id FROM "+table+" WHERE $1::pg_catalog.bool AND "+where+" ORDER BY id", append([]any{true}, args...)...)
 			if err != nil {
 				t.Fatal(err)
@@ -82,6 +103,9 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		where array_record.WhereClause
 		want  error
 	}{
+
+		{array_record.WhereClause{RanksEq: arrayFilterValue(int32(0))}, core.ErrUnauthorized},
+		{array_record.WhereClause{RanksNe: arrayFilterValue(int32(0))}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksEmpty: arrayFilterValue(true)}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksEmpty: arrayFilterValue(false)}, core.ErrUnauthorized},
 		{array_record.WhereClause{TextsEmpty: arrayFilterValue(true), TextsIn: arrayFilterValue([]string{"same"})}, core.ErrUnsupported},
@@ -93,9 +117,33 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		}
 	}
 
+	privilegedWhere := array_record.WhereClause{RanksEq: arrayFilterValue(int32(0))}
+	predicate, err := postgresSearchPredicate(privilegedWhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privileged, _, count, err := record.ReadSearchPage(ctx, store, permissions.NewSuperActor(), predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+	if err != nil || count != 1 || len(privileged) != 1 || privileged[0].Id != "000000000000000000000004" {
+		t.Fatalf("typed privileged int32 element filter returned %+v, %v, %v", privileged, count, err)
+	}
+
 	texts := core.NewArrayField[string](core.FieldSpec{Model: "ArrayRecord", Name: "texts"})
-	sql, args, err := record.CompilePredicate(texts.LengthEq(0), 0)
-	if sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
-		t.Fatalf("array search widened mutation predicate support: %q, %v, %v", sql, args, err)
+	for _, guard := range []core.Predicate{texts.LengthEq(0), texts.Contains("")} {
+		sql, args, err := record.CompilePredicate(guard, 0)
+		if sql != "" || args != nil || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("array search widened mutation predicate support: %q, %v, %v", sql, args, err)
+		}
+	}
+	for _, tc := range []struct {
+		selection []string
+		sort      []postgres_read.SortTerm
+	}{
+		{selection: []string{"texts"}},
+		{sort: []postgres_read.SortTerm{{Field: "texts"}}},
+	} {
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, tc.selection, tc.sort, postgres_read.PageBounds{Limit: 2})
+		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("array predicate metadata widened projection or sort: %+v, %v, %d, %v", rows, fields, total, err)
+		}
 	}
 }
