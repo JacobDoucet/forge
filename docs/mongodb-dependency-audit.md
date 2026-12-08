@@ -64,3 +64,9 @@ rg '^go.mongodb.org/' "$probe/api-deps"
 ```
 
 The generator dependency search returns no matches. The original and custom-declared examples compile and both list the BSON and MongoDB driver packages. With custom declarations, `task_mongo` and `task_api/mongo.go` are absent, while `task/model.go`, `task/mongo.go`, `task/projection.go`, `api/mongo.go`, the generated Event persistence packages, and the mutation compiler retain direct driver imports. The temporary application still has the internally generated MongoDB Event store.
+
+## Regression baseline
+
+The root `task test` suite pins generated lookup operands for an aliased `ParentRef` in both directions and the legacy root constructor's behavior for mixed Mongo/custom collections. `task example:verify` compiles representative Mongo signatures and checks custom-client fallback, stable HTTP record fields, selected empty arrays, and nested BSON projection paths.
+
+The Go Tests example job regenerates these contracts and runs the same compatibility package with a real MongoDB endpoint. It exercises a projected read through the authorized generated client after verifying the full record contains the field to be omitted. Existing fixtures cover nested unique indexes, tenant permissions, mutation typing, conditional writes, acknowledgment and concurrency. The lookup operands are code-generation assertions. Joined-result semantics and target authorization still require real reference conformance fixtures under [#27](https://github.com/JacobDoucet/forge/issues/27). The PostgreSQL smoke is infrastructure coverage.
