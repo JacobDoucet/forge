@@ -55,6 +55,11 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("generate PostgreSQL scalar records: %w", err)
 		}
 		outFiles = append(outFiles, records...)
+		actorTrace, err := renderPostgresActorTrace(params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("generate PostgreSQL actor trace codec: %w", err)
+		}
+		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "internal/postgres_trace/trace.go", Data: actorTrace})
 	}
 
 	genFile := func(relPath string, newGen func(registry types.Registry) (templates.GoGeneratorFunc, error), modelCtx templates.GoTemplateContext) {

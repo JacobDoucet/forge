@@ -19,6 +19,21 @@ import (
 //go:embed postgres_record/scalar.go.tmpl
 var postgresScalarTemplate string
 
+//go:embed postgres_trace/trace.go.tmpl
+var postgresTraceTemplate string
+
+func renderPostgresActorTrace(pkgRoot string) ([]byte, error) {
+	tmpl, err := template.New("postgres_trace").Funcs(template.FuncMap{"quote": strconv.Quote}).Parse(postgresTraceTemplate)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := tmpl.Execute(&out, pkgRoot); err != nil {
+		return nil, err
+	}
+	return format.Source(out.Bytes())
+}
+
 type postgresScalarField struct {
 	Name, GoName, Type, Codec, EnumPackage string
 	Required                               bool
