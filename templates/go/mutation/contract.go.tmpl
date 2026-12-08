@@ -216,10 +216,10 @@ func (s Schema) resolve(model,name string) (FieldSpec,error) {
 	return f,nil
 }
 func (s Schema) Resolve(model,name string) (FieldSpec,error) {return s.resolve(model,name)}
-// ValidatePredicate validates a standalone predicate using the same limits as a mutation.
 // MaxPredicateOperands bounds the number of values in a membership condition.
 const MaxPredicateOperands = 256
 
+// ValidatePredicate validates a standalone predicate using the same limits as a mutation.
 func (s Schema) ValidatePredicate(p Predicate) error {
 	budget:=512
 	return s.validatePredicate(p,0,&budget)

@@ -2,18 +2,27 @@
 package {{.Package}}_api
 
 import (
+    "context"
     "fmt"
 
+    {{quote (print .PkgRoot "internal/postgres_binding")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
     model {{quote (print .PkgRoot .Package)}}
     mutation {{quote (print .PkgRoot "mutation/core")}}
+    {{quote (print .PkgRoot "permissions")}}
 )
 
-// compilePostgresSearchFilter lowers the supported caller filters. The eventual
-// search executor must authorize the referenced fields and add its record scope.
-func compilePostgresSearchFilter(where model.WhereClause, offset int) (string, []any, error) {
+// preparePostgresSearchFilter prepares a filter under the actor's read scope.
+func preparePostgresSearchFilter(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, offset int) (string, []any, error) {
+    predicate, err := postgresSearchPredicate(where)
+    if err != nil {
+        return "", nil, err
+    }
+    return record.AuthorizeSearchFilter(ctx, store, actor, predicate, offset)
+}
+
+func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, error) {
     var terms []mutation.Predicate
-    matchNone := false
     {{- range .Options }}
     if where.{{.Property}} != nil {
         {{- if .Equal }}
@@ -21,31 +30,24 @@ func compilePostgresSearchFilter(where model.WhereClause, offset int) (string, [
         {{- else if .In }}
         values := *where.{{.Property}}
         if len(values) > mutation.MaxPredicateOperands {
-            return "", nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Property}})
+            return nil, fmt.Errorf("%w: invalid operand count for %s", mutation.ErrInvalid, {{quote .Property}})
         }
         if len(values) == 0 {
-            matchNone = true
+            // Keep a reference to the field for the read-permission check.
+            field := mutation.NewField[any](mutation.FieldSpec{Model: {{quote $.Model}}, Name: {{quote .Field}}})
+            terms = append(terms, mutation.And(field.Exists(), field.IsMissing()))
         } else {
             terms = append(terms, postgresSearchIn({{quote .Field}}, values))
         }
         {{- else }}
-        return "", nil, fmt.Errorf("%w: PostgreSQL search option %s", mutation.ErrUnsupported, {{quote .Property}})
+        return nil, fmt.Errorf("%w: PostgreSQL search option %s", mutation.ErrUnsupported, {{quote .Property}})
         {{- end }}
     }
     {{- end }}
-    filter := "TRUE"
-    var args []any
-    if len(terms) != 0 {
-        var err error
-        filter, args, err = record.CompilePredicate(mutation.And(terms...), offset)
-        if err != nil {
-            return "", nil, err
-        }
+    if len(terms) == 0 {
+        return nil, nil
     }
-    if matchNone {
-        return "FALSE", nil, nil
-    }
-    return filter, args, nil
+    return mutation.Where(mutation.And(terms...)), nil
 }
 
 func postgresSearchEqual[T any](name string, value T) mutation.Predicate {

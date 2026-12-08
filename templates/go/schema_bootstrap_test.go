@@ -263,7 +263,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Name: "ScopedPatch",
 		Fields: []types.Field{
 			{Name: "tenantId", Type: "string", Required: true},
-			{Name: "regionId", Type: "string", Required: true},
+			{Name: "regionId", Type: "string", Required: true, Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "value", Type: "int32"},
 		},
 		Abac: []types.AbacImpl{
@@ -272,7 +272,10 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "scoped_patches", Store: "work"}},
 		Permissions: types.ObjectPermissions{
-			Read:  []types.ObjectPermissionsDef{{Rbac: "RegionReader", Abac: []string{"RegionId"}}},
+			Read: []types.ObjectPermissionsDef{
+				{Rbac: "RegionReader", Abac: []string{"RegionId"}},
+				{Rbac: "ScopedReader", Abac: []string{"TenantId", "RegionId"}},
+			},
 			Write: []types.ObjectPermissionsDef{{Rbac: "ScopedWriter", Abac: []string{"TenantId", "RegionId"}}},
 		},
 	}
@@ -330,7 +333,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Abac: []types.PermissionsAbacDef{{Name: "TenantId", FieldType: "string"}, {Name: "RegionId", FieldType: "string"}},
 		Rbac: []types.PermissionsRbacDef{
 			{Name: "User"}, {Name: "TenantUser", Abac: []string{"TenantId"}}, {Name: "CreateOnly", Abac: []string{"TenantId"}},
-			{Name: "RegionReader", Abac: []string{"RegionId"}}, {Name: "ScopedWriter", Abac: []string{"TenantId", "RegionId"}},
+			{Name: "RegionReader", Abac: []string{"RegionId"}}, {Name: "ScopedReader", Abac: []string{"TenantId", "RegionId"}}, {Name: "ScopedWriter", Abac: []string{"TenantId", "RegionId"}},
 		},
 	}); err != nil {
 		t.Fatal(err)
