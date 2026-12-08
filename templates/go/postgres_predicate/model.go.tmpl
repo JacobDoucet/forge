@@ -2,6 +2,11 @@
 package {{.Package}}
 
 import (
+    "context"
+
+    {{quote (print .PkgRoot "actor_trace")}}
+    {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{quote (print .PkgRoot "internal/postgres_patch")}}
     {{- range .Imports}}
     {{quote .}}
     {{- end}}
@@ -20,6 +25,11 @@ var predicateColumns = map[string]postgres_predicate.Column{
             Name: {{quote .Name}},
             Path: {{quote .Name}},
             Ordered: {{.Ordered}},
+            Writable: {{.Writable}},
+            Required: {{.Required}},
+            {{- if .RequiredText}}
+            ValidateWrite: postgres_patch.RequireText,
+            {{- end}}
             Encode: {{.Encode}},
         },
     },
@@ -29,4 +39,21 @@ var predicateColumns = map[string]postgres_predicate.Column{
 // CompilePredicate compiles a typed scalar predicate for this model.
 func CompilePredicate(predicate mutation.Predicate, offset int) (string, []any, error) {
     return postgres_predicate.Compile(predicateColumns, predicate, offset)
+}
+
+var patchTable = postgres_patch.Table{
+    Name: TableName,
+    Store: StoreName,
+    Columns: predicateColumns,
+    Updated: {{quote .Updated}},
+    UpdatedBy: map[string]string{
+        {{- range $actor, $column := .UpdatedBy}}
+        {{quote $actor}}: {{quote $column}},
+        {{- end}}
+    },
+}
+
+// ApplyPatch executes a scalar write with a mandatory trusted scope.
+func ApplyPatch(ctx context.Context, store postgres_binding.Store, request mutation.Request, scope mutation.Predicate, trace actor_trace.Model) (mutation.Result, error) {
+    return postgres_patch.Apply(ctx, store, patchTable, request, scope, trace)
 }

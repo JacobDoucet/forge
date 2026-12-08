@@ -31,6 +31,7 @@ var ErrInsertCount = errors.New("PostgreSQL insert affected an unexpected number
 var ErrInvalidInsertRecord = errors.New("invalid PostgreSQL insert record")
 var ErrInsertBatchLimit = errors.New("PostgreSQL insert batch exceeds the protocol parameter limit")
 var ErrInsertCommitUnknown = errors.New("PostgreSQL insert batch commit was not acknowledged")
+var ErrCommitUnknown = errors.New("PostgreSQL write commit was not acknowledged")
 
 type Binding struct {
     Pool   *pgxpool.Pool
@@ -130,27 +131,49 @@ func (store Store) Table(table string) string {
 // ExecuteInsertBatch owns the transaction for one generated insert statement.
 // It rolls back an uncommitted batch whose affected-row count is unexpected.
 func (store Store) ExecuteInsertBatch(ctx context.Context, statement string, parameters []any, want int64) error {
-    tx, err := store.binding.Pool.Begin(ctx)
+    err := store.write(ctx, pgx.TxOptions{}, func(tx Executor) (bool, error) {
+        tag, err := tx.Exec(ctx, statement, parameters...)
+        if err != nil {
+            return false, fmt.Errorf("execute PostgreSQL insert batch: %w", err)
+        }
+        if affected := tag.RowsAffected(); affected != want {
+            return false, fmt.Errorf("%w: expected %d rows, got %d", ErrInsertCount, want, affected)
+        }
+        return true, nil
+    })
+    if errors.Is(err, ErrCommitUnknown) {
+        return fmt.Errorf("%w: %w", ErrInsertCommitUnknown, err)
+    }
+    return err
+}
+
+func IsNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
+
+// Write runs an internal generated operation in a private read-committed
+// transaction. The callback requests commit only after verifying its write.
+func (store Store) Write(ctx context.Context, work func(Executor) (bool, error)) error {
+    return store.write(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadWrite}, work)
+}
+
+func (store Store) write(ctx context.Context, options pgx.TxOptions, work func(Executor) (bool, error)) error {
+    tx, err := store.binding.Pool.BeginTx(ctx, options)
     if err != nil {
-        return fmt.Errorf("begin PostgreSQL insert batch: %w", err)
+        return fmt.Errorf("begin PostgreSQL write: %w", err)
     }
     defer func() {
         cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
         defer cancel()
         _ = tx.Rollback(cleanup)
     }()
-    tag, err := tx.Exec(ctx, statement, parameters...)
-    if err != nil {
-        return fmt.Errorf("execute PostgreSQL insert batch: %w", err)
-    }
-    if affected := tag.RowsAffected(); affected != want {
-        return fmt.Errorf("%w: expected %d rows, got %d", ErrInsertCount, want, affected)
+    commit, err := work(tx)
+    if err != nil || !commit {
+        return err
     }
     if err := tx.Commit(ctx); err != nil {
         if errors.Is(err, pgx.ErrTxCommitRollback) {
-            return fmt.Errorf("commit PostgreSQL insert batch: %w", err)
+            return fmt.Errorf("commit PostgreSQL write: %w", err)
         }
-        return fmt.Errorf("%w: %w", ErrInsertCommitUnknown, err)
+        return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
     }
     return nil
 }

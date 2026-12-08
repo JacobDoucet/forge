@@ -30,6 +30,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const documentPath = "generated/internal/postgres_document/document.go"
 	const embeddedPath = "generated/internal/postgres_embedded/"
 	const predicatePath = "generated/internal/postgres_predicate/compile.go"
+	const patchPath = "generated/internal/postgres_patch/patch.go"
 	const bindingPath = "generated/internal/postgres_binding/binding.go"
 	generated := make(map[string][]byte)
 	var modelFound bool
@@ -37,7 +38,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
+		if file.Path == patchPath || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
 			strings.HasPrefix(file.Path, "generated/mutation/core/") || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
 			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") ||
 			strings.HasPrefix(file.Path, "generated/actor_role/") || strings.HasPrefix(file.Path, "generated/permissions/") ||
@@ -64,6 +65,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[documentPath]) == 0 || len(generated[embeddedPath+"document/scalar.go"]) == 0 {
 		t.Fatal("Go generator did not emit the scalar embedded PostgreSQL document codec")
+	}
+	if len(generated[patchPath]) == 0 {
+		t.Fatal("Go generator did not emit the partial update executor")
 	}
 	if len(generated[predicatePath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL predicate compiler")
@@ -103,7 +107,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)

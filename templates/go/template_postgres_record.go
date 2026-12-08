@@ -79,7 +79,14 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL predicate compiler: %w", err)
 		}
-		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler})
+		patch, err := renderPostgresTemplate("postgres_patch", postgresPatchTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL patch executor: %w", err)
+		}
+		files = append(files,
+			templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/patch.go", Data: patch},
+		)
 	}
 	var hasArrays, hasMaps bool
 	embedded := make(map[string]postgresDocumentPlan)
