@@ -110,6 +110,107 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 	}
 }
 
+func TestGeneratedPostgresSearchAuthority(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	probe := &scalarReadProbe{}
+	stores, _ := createFixtureStores(t, ctx, probe)
+	store := stores[record.StoreName]
+	actor := &fixtureActor{role: enum_role.TenantUser, tenant: "alpha"}
+	const alpha = "000000000000000000000001"
+	const beta = "000000000000000000000002"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,label,"tenantId","writeOnly")
+        VALUES ($1,'first','alpha','private'), ($2,'second','beta','private')`, alpha, beta)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bounds := postgres_read.PageBounds{Limit: 2}
+	authority, err := record.AuthorizeSearch(ctx, store, actor)
+	if err != nil || !authority.SameActor(actor) || !authority.SameActor(&fixtureActor{role: enum_role.TenantUser, tenant: "alpha"}) {
+		t.Fatalf("initial actor was not captured: %v", err)
+	}
+	selection := []string{"label", "writeOnly"}
+	initial, err := authority.Prepare(ctx, nil, selection, nil, bounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection[0] = "tenantId"
+	actor.tenant = "beta"
+	if authority.SameActor(actor) {
+		t.Fatal("accepted a changed tenant claim")
+	}
+	rows, fields, total, err := initial.Read(ctx)
+	if err != nil || total != 1 || len(rows) != 1 || rows[0].Id != alpha ||
+		!slices.Equal(fields, []string{"label"}) || rows[0].Label == nil || *rows[0].Label != "first" || rows[0].WriteOnly != nil {
+		t.Fatalf("prepared page changed scope or projection: %+v, %v, %d, %v", rows, fields, total, err)
+	}
+
+	for _, id := range []string{alpha, beta} {
+		predicate, err := postgresSearchPredicate(create_record.WhereClause{IdEq: searchValue(id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := authority.Prepare(ctx, predicate, nil, nil, bounds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _, total, err := page.Read(ctx)
+		want := 0
+		if id == alpha {
+			want = 1
+		}
+		if err != nil || total != int64(want) || len(rows) != want || want == 1 && rows[0].Id != alpha {
+			t.Fatalf("rewritten page for %s returned %+v, %d, %v", id, rows, total, err)
+		}
+	}
+
+	lookup, fields, err := record.ReadScalarByID(ctx, store, actor, beta, []string{"label"})
+	if err != nil || lookup.Id != beta || !slices.Equal(fields, []string{"label"}) {
+		t.Fatalf("direct lookup for the current actor returned %+v, %v, %v", lookup, fields, err)
+	}
+	before := len(probe.Queries())
+	actor.role = enum_role.Super
+	if authority.SameActor(actor) {
+		t.Fatal("accepted changed role grants")
+	}
+	forbidden, err := postgresSearchPredicate(create_record.WhereClause{WriteOnlyEq: searchValue("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authority.Prepare(ctx, forbidden, nil, nil, bounds); !errors.Is(err, core.ErrUnauthorized) {
+		t.Fatalf("captured field read policy returned %v", err)
+	}
+	if _, err := record.AuthorizeSearch(ctx, stores["audit"], actor); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("wrong store returned %v", err)
+	}
+	var zero record.SearchAuthority
+	if zero.SameActor(actor) {
+		t.Fatal("zero authority accepted an actor")
+	}
+	if _, err := zero.Prepare(ctx, nil, nil, nil, bounds); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("zero authority returned %v", err)
+	}
+	if _, _, _, err := (record.PreparedSearch{}).Read(ctx); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("zero page returned %v", err)
+	}
+	canceled, cancelRead := context.WithCancel(ctx)
+	cancelRead()
+	if _, err := record.AuthorizeSearch(canceled, store, actor); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled authorization returned %v", err)
+	}
+	if _, err := authority.Prepare(canceled, nil, nil, nil, bounds); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled preparation returned %v", err)
+	}
+	if _, _, _, err := initial.Read(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled execution returned %v", err)
+	}
+	if len(probe.Queries()) != before {
+		t.Fatalf("rejected requests queried PostgreSQL: %v", probe.Queries()[before:])
+	}
+}
+
 func TestGeneratedPostgresSearchOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
