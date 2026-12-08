@@ -45,13 +45,13 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 	selection.CreatedFields.ActorId = true
 	where := create_record.WhereClause{IdIn: searchValue([]string{third, second, first, hidden})}
 	result, visible, err := readPostgresSearchPage(ctx, store, actor, where, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 2})
-	if err != nil || len(result) != 2 {
+	if err != nil || len(result.Data) != 2 || result.Total != 3 {
 		t.Fatalf("bounded search returned %+v, %v", result, err)
 	}
-	if result[0].Id != first || result[1].Id != second || result[0].Label != "first" || result[1].Label != "second" ||
-		result[0].Counter32 != 0 || result[0].WriteOnly != "" || result[0].Created.ActorId != actor.GetActorId() ||
-		result[0].Created.ActorName != "" || result[0].Created.ActorType != "" || !result[0].Created.At.IsZero() ||
-		result[1].Created.ActorId != "" || !visible.Label || !visible.Counter32 || visible.WriteOnly || visible.TenantId ||
+	if result.Data[0].Id != first || result.Data[1].Id != second || result.Data[0].Label != "first" || result.Data[1].Label != "second" ||
+		result.Data[0].Counter32 != 0 || result.Data[0].WriteOnly != "" || result.Data[0].Created.ActorId != actor.GetActorId() ||
+		result.Data[0].Created.ActorName != "" || result.Data[0].Created.ActorType != "" || !result.Data[0].Created.At.IsZero() ||
+		result.Data[1].Created.ActorId != "" || !visible.Label || !visible.Counter32 || visible.WriteOnly || visible.TenantId ||
 		!visible.Created || visible.CreatedFields != selection.CreatedFields {
 		t.Fatalf("unexpected projected page %+v with %+v", result, visible)
 	}
@@ -63,8 +63,8 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 		t.Fatalf("search fetched the wrong SQL projection: %v", reads)
 	}
 
-	rows, fields, err := record.ReadSearchPage(ctx, store, actor, nil, []string{"counter32", "id", "counter32", "writeOnly"}, nil, postgres_read.PageBounds{Limit: 3})
-	if err != nil || len(rows) != 3 || !slices.Equal(fields, []string{"counter32"}) ||
+	rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, []string{"counter32", "id", "counter32", "writeOnly"}, nil, postgres_read.PageBounds{Limit: 3})
+	if err != nil || len(rows) != 3 || total != 3 || !slices.Equal(fields, []string{"counter32"}) ||
 		rows[0].Id != first || rows[0].Counter32 == nil || *rows[0].Counter32 != 0 || rows[1].Counter32 != nil ||
 		rows[2].Counter32 == nil || *rows[2].Counter32 != 23 || rows[0].Label != nil || rows[0].WriteOnly != nil {
 		t.Fatalf("storage projection lost presence or authorizations: %+v, %v, %v", rows, fields, err)
@@ -72,7 +72,7 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 
 	for _, id := range []string{hidden, unknown} {
 		rows, projection, err := readPostgresSearchPage(ctx, store, actor, create_record.WhereClause{IdEq: &id}, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 1})
-		if err != nil || rows == nil || len(rows) != 0 || projection != visible {
+		if err != nil || rows.Data == nil || len(rows.Data) != 0 || rows.Total != 0 || projection != visible {
 			t.Fatalf("empty observation changed projection or returned rows: %+v, %+v, %v", rows, projection, err)
 		}
 	}
@@ -80,18 +80,18 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 	before := len(probe.Queries())
 	for _, limit := range []int{-1, 0, 1001} {
 		rows, projection, err := readPostgresSearchPage(ctx, store, actor, where, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: limit})
-		if rows != nil || projection != (Projection{}) || !errors.Is(err, core.ErrInvalid) {
+		if rows.Data != nil || rows.Total != 0 || rows.Skip != 0 || projection != (Projection{}) || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("invalid limit %d returned %+v, %+v, %v", limit, rows, projection, err)
 		}
 	}
-	bad, fields, err := record.ReadSearchPage(ctx, store, actor, nil, []string{"unknown"}, nil, postgres_read.PageBounds{Limit: 1})
-	if bad != nil || fields != nil || !errors.Is(err, core.ErrInvalid) || len(probe.Queries()) != before {
+	bad, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, []string{"unknown"}, nil, postgres_read.PageBounds{Limit: 1})
+	if bad != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) || len(probe.Queries()) != before {
 		t.Fatalf("invalid projection reached storage: %+v, %v, %v", bad, fields, err)
 	}
 
 	forbidden := create_record.WhereClause{WriteOnlyIn: searchValue([]string{})}
 	result, visible, err = readPostgresSearchPage(ctx, store, actor, forbidden, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 1})
-	if result != nil || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) || len(probe.Queries()) != before {
+	if result.Data != nil || result.Total != 0 || result.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) || len(probe.Queries()) != before {
 		t.Fatalf("hidden filter reached storage or exposed a projection: %+v, %+v, %v", result, visible, err)
 	}
 
@@ -99,7 +99,7 @@ func TestGeneratedPostgresSearchPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, visible, err = readPostgresSearchPage(ctx, store, actor, where, selection, create_record.SortParams{}, postgres_read.PageBounds{Limit: 2})
-	if result != nil || visible != (Projection{}) || err == nil || !strings.Contains(err.Error(), "actorType") {
+	if result.Data != nil || result.Total != 0 || result.Skip != 0 || visible != (Projection{}) || err == nil || !strings.Contains(err.Error(), "actorType") {
 		t.Fatalf("decoding the second row exposed a partial result: %+v, %+v, %v", result, visible, err)
 	}
 }
@@ -147,11 +147,11 @@ func TestGeneratedPostgresSearchOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, visible, err := readPostgresSearchPage(ctx, store, actor, where, projection, tc.order, postgres_read.PageBounds{Limit: tc.limit, Offset: tc.offset})
-			if err != nil || !visible.Label || visible.Counter32 || visible.Guarded || visible.WriteOnly {
+			if err != nil || rows.Total != 5 || rows.Skip != tc.offset || !visible.Label || visible.Counter32 || visible.Guarded || visible.WriteOnly {
 				t.Fatalf("sort leaked projection: %+v, %v", visible, err)
 			}
-			ids := make([]string, 0, len(rows))
-			for _, row := range rows {
+			ids := make([]string, 0, len(rows.Data))
+			for _, row := range rows.Data {
 				if row.Counter32 != 0 || row.Guarded != "" || row.WriteOnly != "" {
 					t.Fatalf("sort key leaked in row: %+v", row)
 				}
@@ -161,6 +161,14 @@ func TestGeneratedPostgresSearchOrder(t *testing.T) {
 				t.Fatalf("ordered row IDs %v, want %v", ids, tc.want)
 			}
 		})
+	}
+
+	filtered, _, err := readPostgresSearchOptions(ctx, store, actor, create_record.WhereClause{GuardedEq: searchValue("A")}, QueryOptions{
+		Projection: &projection, Sort: create_record.SortParams{Guarded: 2, Label: -3}, Limit: 1, Skip: 1,
+	})
+	if err != nil || filtered.Total != 2 || filtered.Skip != 1 ||
+		len(filtered.Data) != 1 || filtered.Data[0].Id != lowLabel {
+		t.Fatalf("filtered count disagreed with the page: %+v, %v", filtered, err)
 	}
 
 	queries := probe.Queries()
@@ -173,7 +181,7 @@ func TestGeneratedPostgresSearchOrder(t *testing.T) {
 	}
 	before := len(queries)
 	rows, visible, err := readPostgresSearchPage(ctx, store, actor, where, projection, create_record.SortParams{WriteOnly: 1}, postgres_read.PageBounds{Limit: 5})
-	if rows != nil || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) {
+	if rows.Data != nil || rows.Total != 0 || rows.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrUnauthorized) {
 		t.Fatalf("hidden ordering returned %+v, %+v, %v", rows, visible, err)
 	}
 	for _, order := range [][]postgres_read.SortTerm{
@@ -181,8 +189,8 @@ func TestGeneratedPostgresSearchOrder(t *testing.T) {
 		{{Field: "label; SELECT 1"}},
 		{{Field: "label"}, {Field: "label", Descending: true}},
 	} {
-		rows, fields, err := record.ReadSearchPage(ctx, store, actor, nil, nil, order, postgres_read.PageBounds{Limit: 5})
-		if rows != nil || fields != nil || !errors.Is(err, core.ErrInvalid) {
+		rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, nil, nil, order, postgres_read.PageBounds{Limit: 5})
+		if rows != nil || fields != nil || total != 0 || !errors.Is(err, core.ErrInvalid) {
 			t.Fatalf("invalid ordering returned %+v, %+v, %v", rows, fields, err)
 		}
 	}
@@ -226,30 +234,30 @@ func TestGeneratedPostgresSearchOffset(t *testing.T) {
 			rows, visible, err := readPostgresSearchOptions(ctx, store, actor, where, QueryOptions{
 				Projection: &projection, Sort: order, Limit: tc.limit, Skip: tc.skip,
 			})
-			if err != nil || rows == nil || len(rows) != tc.count || visible != projection {
-				t.Fatalf("page contained %d rows, projection=%+v, err=%v", len(rows), visible, err)
+			if err != nil || rows.Data == nil || len(rows.Data) != tc.count || rows.Total != 105 || rows.Skip != tc.skip || visible != projection {
+				t.Fatalf("page contained %d of %d rows, skip=%d, projection=%+v, err=%v", len(rows.Data), rows.Total, rows.Skip, visible, err)
 			}
-			if tc.count != 0 && (rows[0].Label != tc.first || rows[len(rows)-1].Label != tc.last) {
-				t.Fatalf("bounds selected %q..%q, want %q..%q", rows[0].Label, rows[len(rows)-1].Label, tc.first, tc.last)
+			if tc.count != 0 && (rows.Data[0].Label != tc.first || rows.Data[len(rows.Data)-1].Label != tc.last) {
+				t.Fatalf("bounds selected %q..%q, want %q..%q", rows.Data[0].Label, rows.Data[len(rows.Data)-1].Label, tc.first, tc.last)
 			}
 		})
 	}
 	actor.tenant = "no rows"
 	rows, visible, err := readPostgresSearchOptions(ctx, store, actor, where, QueryOptions{Projection: &projection, Sort: order, Limit: 4, Skip: 2})
-	if err != nil || rows == nil || len(rows) != 0 || visible != projection {
+	if err != nil || rows.Data == nil || len(rows.Data) != 0 || rows.Total != 0 || rows.Skip != 2 || visible != projection {
 		t.Fatalf("no in-scope data returned %+v, %+v, %v", rows, visible, err)
 	}
 	reads := probe.Queries()
 	if len(reads) != 7 || !strings.Contains(reads[0], "LIMIT $1::pg_catalog.int4 OFFSET $2::pg_catalog.int8") ||
-		!strings.Contains(reads[0], "$3::pg_catalog.text") || !strings.Contains(reads[0], "$4::pg_catalog.text") || strings.Contains(reads[0], marker) {
+		strings.Count(reads[0], "$3::pg_catalog.text") != 2 || strings.Count(reads[0], "$4::pg_catalog.text") != 2 || !strings.Contains(reads[0], "pg_catalog.count(*)") || strings.Contains(reads[0], marker) {
 		t.Fatalf("unexpected bound page SQL: %v", reads)
 	}
 	rows, visible, err = readPostgresSearchOptions(ctx, store, actor, where, QueryOptions{Projection: &projection, Limit: 1001, Skip: 2})
-	if rows != nil || visible != (Projection{}) || !errors.Is(err, core.ErrInvalid) {
+	if rows.Data != nil || rows.Total != 0 || rows.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrInvalid) {
 		t.Fatalf("invalid limit returned %+v, %+v, %v", rows, visible, err)
 	}
 	rows, visible, err = readPostgresSearchPage(ctx, store, actor, where, projection, order, postgres_read.PageBounds{Limit: 1, Offset: -1})
-	if rows != nil || visible != (Projection{}) || !errors.Is(err, core.ErrInvalid) || len(probe.Queries()) != len(reads) {
+	if rows.Data != nil || rows.Total != 0 || rows.Skip != 0 || visible != (Projection{}) || !errors.Is(err, core.ErrInvalid) || len(probe.Queries()) != len(reads) {
 		t.Fatalf("invalid offset reached storage: %+v, %+v, %v", rows, visible, err)
 	}
 }

@@ -99,41 +99,49 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
 
 const defaultPostgresSearchPageSize = 100
 
-func readPostgresSearchOptions(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, options QueryOptions) ([]Model, Projection, error) {
+func readPostgresSearchOptions(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
     limit := options.Limit
     if limit <= 0 {
         limit = defaultPostgresSearchPageSize
     }
     bounds := postgres_read.PageBounds{Limit: limit, Offset: max(options.Skip, 0)}
-    return readPostgresSearchPage(ctx, store, actor, where, options.GetProjection(), options.Sort, bounds)
+    result, projection, err := readPostgresSearchPage(ctx, store, actor, where, options.GetProjection(), options.Sort, bounds)
+    if err != nil {
+        return QueryResult{}, Projection{}, err
+    }
+    result.Skip = options.Skip
+    return result, projection, nil
 }
 
-func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, sort model.SortParams, bounds postgres_read.PageBounds) ([]Model, Projection, error) {
+func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, projection Projection, sort model.SortParams, bounds postgres_read.PageBounds) (QueryResult, Projection, error) {
     predicate, err := postgresSearchPredicate(where)
     if err != nil {
-        return nil, Projection{}, err
+        return QueryResult{}, Projection{}, err
     }
     order, err := postgresSearchOrder(sort)
     if err != nil {
-        return nil, Projection{}, err
+        return QueryResult{}, Projection{}, err
     }
-    rows, selected, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), order, bounds)
+    rows, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, postgresLookupFields(projection), order, bounds)
     if err != nil {
-        return nil, Projection{}, err
+        return QueryResult{}, Projection{}, err
+    }
+    if total < 0 || int64(int(total)) != total {
+        return QueryResult{}, Projection{}, coded_error.NewUnexpectedError("PostgreSQL search total exceeds the supported integer range")
     }
     _, visible, err := postgresLookupModel(record.FullRow{}, selected, projection)
     if err != nil {
-        return nil, Projection{}, err
+        return QueryResult{}, Projection{}, err
     }
     values := make([]Model, 0, len(rows))
     for _, row := range rows {
         value, _, err := postgresLookupModel(row, selected, projection)
         if err != nil {
-            return nil, Projection{}, err
+            return QueryResult{}, Projection{}, err
         }
         values = append(values, value)
     }
-    return values, visible, nil
+    return QueryResult{Data: values, Total: int(total), Skip: bounds.Offset}, visible, nil
 }
 
 func postgresIDSearchShape(where model.WhereClause, options QueryOptions) error {

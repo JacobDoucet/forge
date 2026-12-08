@@ -141,8 +141,10 @@ func (authority Authority) Prepare(id string, selection []string, includeAudit b
     if err != nil {
         return Plan{}, err
     }
-    query := observationQuery(inner, outer, authority.target,
-        idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type + " AND " + authority.filter, "")
+    candidate := scopedSelect(inner, authority.target,
+        idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type + " AND " + authority.filter)
+    query := observation + " SELECT " + strings.Join(outer, ", ") + " FROM observation" +
+        " LEFT JOIN LATERAL (" + candidate + ") AS candidate ON TRUE"
     return Plan{store: authority.store, query: query, args: append([]any{id}, authority.values...), fields: visible}, nil
 }
 
@@ -174,11 +176,11 @@ func (authority Authority) projection(selection []string, includeAudit bool) (in
     return inner, outer, visible, nil
 }
 
-func observationQuery(inner, outer []string, target, predicate, pageOrder string) string {
-    return "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)" +
-        " SELECT " + strings.Join(outer, ", ") + " FROM observation" +
-        " LEFT JOIN LATERAL (SELECT " + strings.Join(inner, ", ") + " FROM " + target +
-        " WHERE NOT observation.in_recovery AND " + predicate + pageOrder + ") AS candidate ON TRUE"
+const observation = "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)"
+
+func scopedSelect(columns []string, target, predicate string) string {
+    return "SELECT " + strings.Join(columns, ", ") + " FROM " + target +
+        " WHERE NOT observation.in_recovery AND " + predicate
 }
 
 func (plan Plan) Scan(ctx context.Context, destinations ...any) (string, error) {
@@ -249,7 +251,15 @@ func PreparePage(ctx context.Context, store postgres_binding.Store, storeName, t
     if err != nil {
         return PagePlan{}, err
     }
-    query := observationQuery(inner, outer, store.Table(tableName), filter, " ORDER BY " + innerOrder + " LIMIT $1::pg_catalog.int4 OFFSET $2::pg_catalog.int8") +
+    // The count and page reuse the exact same predicates and parameters
+    // within one primary statement snapshot.
+    target := store.Table(tableName)
+    matched := scopedSelect([]string{"pg_catalog.count(*) AS total"}, target, filter)
+    candidate := scopedSelect(inner, target, filter) +
+        " ORDER BY " + innerOrder + " LIMIT $1::pg_catalog.int4 OFFSET $2::pg_catalog.int8"
+    query := observation + " SELECT " + strings.Join(append(outer, "matched.total"), ", ") + " FROM observation" +
+        " CROSS JOIN LATERAL (" + matched + ") AS matched" +
+        " LEFT JOIN LATERAL (" + candidate + ") AS candidate ON TRUE" +
         " ORDER BY " + outerOrder
     return PagePlan{plan: Plan{store: store, query: query, args: append([]any{bounds.Limit, int64(bounds.Offset)}, values...), fields: visible}}, nil
 }
@@ -286,28 +296,38 @@ func (authority Authority) pageOrder(inner []string, sort []SortTerm) ([]string,
     return inner, strings.Join(innerOrder, ", "), strings.Join(outerOrder, ", "), nil
 }
 
-// Scan calls decode once for each row observation. The generated decoder scans
-// only the prepared columns and owns any temporary results.
-func (page PagePlan) Scan(ctx context.Context, decode func(func(...any) (string, error)) error) error {
+// Scan calls decode for each row observation and returns the count from the
+// same snapshot. An exhausted page still carries the total on its sentinel.
+func (page PagePlan) Scan(ctx context.Context, decode func(func(...any) (string, error)) error) (int64, error) {
     plan := page.plan
     if ctx == nil || plan.query == "" {
-        return mutation.ErrInvalid
+        return 0, mutation.ErrInvalid
     }
     rows, err := plan.store.Executor().Query(ctx, plan.query, plan.args...)
     if err != nil {
-        return fmt.Errorf("read PostgreSQL search page: %w", err)
+        return 0, fmt.Errorf("read PostgreSQL search page: %w", err)
     }
     defer rows.Close()
+    var total int64
+    observed := false
     for rows.Next() {
         err := decode(func(destinations ...any) (string, error) {
             if len(destinations) != len(plan.fields) {
                 return "", mutation.ErrInvalid
             }
-            return scanObservation(rows.Scan, "read PostgreSQL search page", destinations...)
+            id, err := scanObservation(rows.Scan, "read PostgreSQL search page", append(destinations, &total)...)
+            observed = err == nil || errors.Is(err, ErrNotFound)
+            return id, err
         })
         if err != nil && !errors.Is(err, ErrNotFound) {
-            return err
+            return 0, err
         }
     }
-    return rows.Err()
+    if err := rows.Err(); err != nil {
+        return 0, err
+    }
+    if !observed {
+        return 0, errors.New("PostgreSQL search did not return a count observation")
+    }
+    return total, nil
 }

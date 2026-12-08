@@ -69,14 +69,14 @@ func (authority ReadAuthority) read(ctx context.Context, id string, selection []
     return row, fields, err
 }
 
-func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, bounds postgres_read.PageBounds) ([]FullRow, []string, error) {
+func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, predicate *mutation.Predicate, selection []string, sort []postgres_read.SortTerm, bounds postgres_read.PageBounds) ([]FullRow, []string, int64, error) {
     page, err := postgres_read.PreparePage(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor, predicate, selection, sort, bounds)
     if err != nil {
-        return nil, nil, err
+        return nil, nil, 0, err
     }
     fields := page.Fields()
     values := make([]FullRow, 0)
-    err = page.Scan(ctx, func(scan func(...any) (string, error)) error {
+    total, err := page.Scan(ctx, func(scan func(...any) (string, error)) error {
         row, err := scanReadProjection(fields, scan)
         if err != nil {
             return err
@@ -85,9 +85,9 @@ func ReadSearchPage(ctx context.Context, store postgres_binding.Store, actor per
         return nil
     })
     if err != nil {
-        return nil, nil, err
+        return nil, nil, 0, err
     }
-    return values, fields, nil
+    return values, fields, total, nil
 }
 
 func scanReadProjection(fields []string, scan func(...any) (string, error)) (FullRow, error) {
