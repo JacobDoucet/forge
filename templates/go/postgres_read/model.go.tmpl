@@ -95,7 +95,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
     },
     {{- end}}
     {{- range .SearchDocuments }}
-    {{- if or (not .ProjectionOnly) .ListTextMember }}
+    {{- if or (not .ProjectionOnly) .ListScalarMember }}
     {{quote .Name}}: {
         {{- if .Path}}
         SQL: {{quote .SQL}},
@@ -104,8 +104,8 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
         {{- if .JSONList}}
         JSONList: true,
         {{- end}}
-        {{- if .ListTextMember}}
-        ListTextMember: true,
+        {{- if .ListScalarMember}}
+        ListScalarMember: true,
         {{- end}}
         {{- if .EnumValues}}
         EnumValues: []string{ {{- range .EnumValues}} {{quote .}}, {{- end}} },
@@ -115,7 +115,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             Model: {{quote $.Model}},
             Name: {{quote .Name}},
             Path: {{quote .Name}},
-            {{- if .ListTextMember}}
+            {{- if .ListScalarMember}}
             Ordered: true,
             Encode: {{.Encode}},
             {{- else if .JSONList}}

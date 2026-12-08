@@ -94,7 +94,7 @@ func (authority Authority) compileSearchFilter(scope mutation.Predicate, predica
     schema := postgres_predicate.SearchSchema(searchColumns)
     if err := schema.CheckPredicateAccess(caller, func(field mutation.FieldSpec) error {
         allowed := authority.canRead(field.Name)
-        if searchColumns[field.Name].ListTextMember {
+        if searchColumns[field.Name].ListScalarMember {
             member, ok := pageMembers[field.Name]
             allowed = ok && member.ListElements && authority.identity.Allows(member.Read)
         }

@@ -13,6 +13,11 @@ objects:
         type: bool
       - name: sequence
         type: int64
+      - name: privateSequence
+        type: int64
+        permissions:
+          read:
+            - rbac: Admin
       - name: signedRank
         type: int32
       - name: reviewPriority
