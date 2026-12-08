@@ -118,6 +118,12 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 						collection.Type, collection.Encode = "pg_catalog.bool", "mutation.EncodeScalar[bool]"
 					case member.Codec == "Timestamp":
 						collection.Type, collection.Encode = "pg_catalog.timestamptz", "postgres_predicate.Normalize(postgres_value.Timestamp)"
+					case member.EnumPackage != "":
+						if enum, ok := registry.GetEnum(element); ok && enum.Type == types.FieldTypeString {
+							collection.Type = "pg_catalog.text"
+							collection.Encode = "postgres_predicate.Normalize(" + collection.Normalize + ")"
+							collection.EnumValues = slices.Clone(enum.Values)
+						}
 					default:
 						if sqlType, encode := postgresIntegerSearchOperand(element); sqlType != "" {
 							collection.Type, collection.Encode = sqlType, encode

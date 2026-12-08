@@ -123,7 +123,7 @@ func TestGeneratedNestedListEmptiness(t *testing.T) {
 		{"protected ancestor", &collection_members.WhereClause{PrivateBranch: &collection_branch.WhereClause{LabelsEmpty: nestedListValue(true)}}, worker, core.ErrUnauthorized},
 		{"document traversal", &collection_members.WhereClause{Profiles: &document.WhereClause{CountEq: nestedListValue(int64(0))}}, super, core.ErrUnsupported},
 		{"text list regex", &collection_members.WhereClause{LabelsLike: nestedListValue("value")}, super, core.ErrUnsupported},
-		{"enum element filter", &collection_members.WhereClause{StatesEq: nestedListValue(enum_state.Ready)}, super, core.ErrUnsupported},
+		{"enum list presence", &collection_members.WhereClause{StatesExists: nestedListValue(true)}, super, core.ErrUnsupported},
 		{"map presence", &collection_members.WhereClause{NumbersExists: nestedListValue(true)}, super, core.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -417,5 +417,100 @@ func TestGeneratedNestedBooleanAndTimestampListFilters(t *testing.T) {
 	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, protected, 0)
 	if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
 		t.Fatalf("protected timestamp list released a predicate: %q, %v, %v", filter, args, err)
+	}
+}
+
+func TestGeneratedNestedEnumListFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_enum_list")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const lower = "000000000000000000000004"
+	const upper = "000000000000000000000005"
+	const both = "000000000000000000000006"
+	const malformed = "000000000000000000000007"
+	table := store.Table(record.TableName)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+table+` (id,body) VALUES
+        ($1,NULL),($2,'{"states":null}'),($3,'{"states":[]}'),
+        ($4,'{"states":["draft","draft"]}'),($5,'{"states":["ready"]}'),
+        ($6,'{"states":["draft","ready"]}'),($7,'{"states":["zzz","",5,null]}')`, absent, null, empty, lower, upper, both, malformed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, ready := enum_state.Draft, enum_state.Ready
+	path := []string{"states"}
+	domain := []string{"draft", "ready"}
+	all := []string{absent, null, empty, lower, upper, both, malformed}
+	var nilList []enum_state.Value
+	for _, tc := range []struct {
+		name string
+		body collection_members.WhereClause
+		args []any
+		want []string
+	}{
+		{"equality", collection_members.WhereClause{StatesEq: &draft}, []any{path, domain, draft}, []string{lower, both}},
+		{"inequality", collection_members.WhereClause{StatesNe: &draft}, []any{path, domain, draft}, []string{absent, null, empty, upper, malformed}},
+		{"membership", collection_members.WhereClause{StatesIn: nestedListValue([]enum_state.Value{ready, draft})}, []any{path, domain, ready, draft}, []string{lower, upper, both}},
+		{"negative membership", collection_members.WhereClause{StatesNin: nestedListValue([]enum_state.Value{ready})}, []any{path, domain, ready}, []string{absent, null, empty, lower, malformed}},
+		{"exclude out-of-domain high strings", collection_members.WhereClause{StatesGt: &ready}, []any{path, domain, ready}, nil},
+		{"exclude out-of-domain low strings", collection_members.WhereClause{StatesLt: &draft}, []any{path, domain, draft}, nil},
+		{"different elements satisfy separate bounds", collection_members.WhereClause{StatesGt: &draft, StatesLt: &ready}, []any{path, domain, draft, path, domain, ready}, []string{both}},
+		{"inclusive bounds", collection_members.WhereClause{StatesGte: &draft, StatesLte: &draft}, []any{path, domain, draft, path, domain, draft}, []string{lower, both}},
+		{"empty membership", collection_members.WhereClause{StatesIn: &nilList}, nil, nil},
+		{"empty negative membership", collection_members.WhereClause{StatesNin: &nilList}, nil, all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			where := nested_collection_record.WhereClause{Body: &tc.body}
+			filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 1)
+			if err != nil || !reflect.DeepEqual(args, tc.args) || strings.Contains(filter, "states") ||
+				strings.Contains(filter, "draft") || strings.Contains(filter, "ready") {
+				t.Fatalf("unexpected bound path, domain or operand: %q, %v, %v", filter, args, err)
+			}
+			rows, err := store.Executor().Query(ctx, "SELECT id FROM "+table+" WHERE $1::pg_catalog.bool AND "+filter+" ORDER BY id", append([]any{true}, args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v, err=%v", got, tc.want, err)
+			}
+			predicate, err := postgresSearchPredicate(where)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, selected, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 2})
+			if err != nil || total != int64(len(got)) || len(page) != min(len(got), 2) || len(selected) != 0 {
+				t.Fatalf("page and filter disagreed: %+v, %v, %d, %v", page, selected, total, err)
+			}
+		})
+	}
+
+	where := nested_collection_record.WhereClause{Body: &collection_members.WhereClause{StatesEq: &draft}}
+	filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 0)
+	if err != nil || len(args) != 3 {
+		t.Fatalf("failed to prepare enum list filter: %q, %v, %v", filter, args, err)
+	}
+	args[1].([]string)[0] = "zzz"
+	_, args, err = preparePostgresSearchFilter(ctx, store, actor, where, 0)
+	if err != nil || len(args) != 3 || !reflect.DeepEqual(args[1], domain) {
+		t.Fatalf("a caller changed the next enum domain: %v, %v", args, err)
+	}
+
+	for _, tc := range []struct {
+		body   collection_members.WhereClause
+		offset int
+		want   error
+	}{
+		{collection_members.WhereClause{StatesEq: nestedListValue(enum_state.Value("unknown"))}, 0, core.ErrInvalid},
+		{collection_members.WhereClause{StatesEq: &draft}, 65533, core.ErrInvalid},
+		{collection_members.WhereClause{PrivateStatesIn: &nilList}, 0, core.ErrUnauthorized},
+	} {
+		filter, args, err := preparePostgresSearchFilter(ctx, store, actor, nested_collection_record.WhereClause{Body: &tc.body}, tc.offset)
+		if filter != "" || args != nil || !errors.Is(err, tc.want) {
+			t.Fatalf("invalid enum list filter returned %q, %v, %v, want %v", filter, args, err, tc.want)
+		}
 	}
 }

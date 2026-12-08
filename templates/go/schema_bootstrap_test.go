@@ -404,6 +404,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "secretValues", Type: "KeyVal<string>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		{Name: "sizes", Type: "List<int64>"},
 		{Name: "states", Type: "List<State>", Required: true},
+		{Name: "privateStates", Type: "List<State>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 	}}
 	nestedCollections := types.Object{
 		Name:        "NestedCollectionRecord",

@@ -125,14 +125,21 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             if len(c.args) >= maxParameters-c.offset {
                 return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
             }
-            source = jsonbListPath(source, c.bindJSONPath(column.JSONPath), depth)
+            source = jsonbListPath(source, c.bindTextArray(column.JSONPath), depth)
         }
         if column.Spec.Encode == nil || !slices.Contains([]mutation.Kind{
             mutation.Contains, mutation.In, mutation.NotIn, mutation.Gt, mutation.Gte, mutation.Lt, mutation.Lte,
         }, kind) {
             return jsonListPredicate(source, len(column.JSONPath) > 0, predicate)
         }
-        array, err := jsonbScalarArray(source, column.Type)
+        var domain string
+        if len(column.EnumValues) != 0 {
+            if len(c.args) >= maxParameters-c.offset {
+                return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
+            }
+            domain = c.bindTextArray(column.EnumValues)
+        }
+        array, err := jsonbScalarArray(source, column.Type, domain)
         if err != nil {
             return "", err
         }
@@ -168,11 +175,10 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
         return "", fmt.Errorf("%w: PostgreSQL predicate parameter limit exceeded", mutation.ErrInvalid)
     }
     if pathPredicate {
-        path := c.bindJSONPath(column.JSONPath)
+        path := c.bindTextArray(column.JSONPath)
         var domain string
         if bindDomain {
-            c.args = append(c.args, slices.Clone(column.EnumValues))
-            domain = "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
+            domain = c.bindTextArray(column.EnumValues)
         }
         expression, err := jsonbPathExpression(column.SQL, path, column.Type, domain, len(column.JSONPath), presence)
         if err != nil {
@@ -230,8 +236,8 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
     return total, nil
 }
 
-func (c *compiler) bindJSONPath(path []string) string {
-    c.args = append(c.args, slices.Clone(path))
+func (c *compiler) bindTextArray(values []string) string {
+    c.args = append(c.args, slices.Clone(values))
     return "$" + strconv.Itoa(c.offset+len(c.args)) + "::pg_catalog.text[]"
 }
 
@@ -252,9 +258,9 @@ func jsonbListPath(source, path string, depth int) string {
 
 // Convert JSONB elements to the existing native-array comparison shape.
 // A malformed element is SQL NULL and cannot produce a typed match.
-func jsonbScalarArray(source, operandType string) (string, error) {
+func jsonbScalarArray(source, operandType, domain string) (string, error) {
     element := "item.element"
-    value, err := jsonbScalarExpression(element, element + " OPERATOR(pg_catalog.#>>) '{}'::pg_catalog.text[]", operandType, "", nil)
+    value, err := jsonbScalarExpression(element, element + " OPERATOR(pg_catalog.#>>) '{}'::pg_catalog.text[]", operandType, domain, nil)
     if err != nil {
         return "", err
     }
