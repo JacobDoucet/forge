@@ -37,3 +37,5 @@ objects:
         type: List<bool>
       - name: reviewedTimes
         type: List<timestamp>
+      - name: priorities
+        type: List<TaskPriority>

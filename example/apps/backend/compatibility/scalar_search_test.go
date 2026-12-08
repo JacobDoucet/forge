@@ -979,3 +979,48 @@ func TestLegacyMongoNestedBooleanAndTimestampListFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedEnumListFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	col := scalarSearchMongoFixture(t, ctx).Collection("tasks")
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const lower = "000000000000000000000004"
+	const upper = "000000000000000000000005"
+	const wide = "000000000000000000000006"
+	low, medium := enum_task_priority.Low, enum_task_priority.Medium
+	if _, err := col.InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, null), "reservation": bson.M{"priorities": nil}},
+		bson.M{"_id": searchObjectID(t, empty), "reservation": bson.M{"priorities": bson.A{}}},
+		bson.M{"_id": searchObjectID(t, lower), "reservation": bson.M{"priorities": bson.A{low, low}}},
+		bson.M{"_id": searchObjectID(t, upper), "reservation": bson.M{"priorities": bson.A{medium}}},
+		bson.M{"_id": searchObjectID(t, wide), "reservation": bson.M{"priorities": bson.A{enum_task_priority.High, enum_task_priority.Urgent}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var nilList []enum_task_priority.Value
+	for _, tc := range []struct {
+		name  string
+		where task_reservation.WhereClause
+		want  []string
+	}{
+		{"equality", task_reservation.WhereClause{PrioritiesEq: &low}, []string{lower}},
+		{"inequality", task_reservation.WhereClause{PrioritiesNe: &low}, []string{absent, null, empty, upper, wide}},
+		{"membership", task_reservation.WhereClause{PrioritiesIn: scalarSearchValue([]enum_task_priority.Value{low, medium})}, []string{lower, upper}},
+		{"negative membership", task_reservation.WhereClause{PrioritiesNin: scalarSearchValue([]enum_task_priority.Value{low, medium})}, []string{absent, null, empty, wide}},
+		{"separate bounds", task_reservation.WhereClause{PrioritiesGt: &low, PrioritiesLt: &low}, []string{wide}},
+		{"inclusive bounds", task_reservation.WhereClause{PrioritiesGte: &low, PrioritiesLte: &low}, []string{lower, wide}},
+		{"nil membership", task_reservation.WhereClause{PrioritiesIn: &nilList}, nil},
+		{"nil negative membership", task_reservation.WhereClause{PrioritiesNin: &nilList}, []string{absent, null, empty, lower, upper, wide}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchMongoFixtureIDs(t, ctx, col, task.WhereClause{Reservation: &tc.where})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
