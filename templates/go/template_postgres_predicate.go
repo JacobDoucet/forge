@@ -22,6 +22,7 @@ var postgresPredicateModelTemplate string
 
 type postgresPredicateField struct {
 	Name, SQL, Type, Encode, GoType, EnumPackage, Accessor string
+	ArrayStorageType                                       string
 	Ordered, Writable, Required, RequiredText              bool
 }
 
@@ -121,8 +122,12 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			return postgresPredicatePlan{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
 		}
 		if column.Array {
-			plan.SearchArrays = append(plan.SearchArrays, field)
+			field.ArrayStorageType = stored[name].Type
+			if field.ArrayStorageType == "" {
+				return postgresPredicatePlan{}, fmt.Errorf("missing native array storage type for %q", name)
+			}
 			plan.SearchArrayText = plan.SearchArrayText || column.Kind == postgres.Text
+			plan.SearchArrays = append(plan.SearchArrays, field)
 			continue
 		}
 		logical, found := obj.GetField(name)

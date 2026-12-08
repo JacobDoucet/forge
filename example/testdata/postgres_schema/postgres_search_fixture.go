@@ -24,7 +24,17 @@ func (*Worker) GetActorId() string                { return "worker:search-fixtur
 func (*Worker) GetActorRoles() []actor_role.Model { return nil }
 func (*Worker) GetRoleMap() permissions.RoleMap   { return permissions.BuildRoleMap(nil) }
 
-func Stores(t *testing.T, ctx context.Context, purpose string) map[string]postgres_binding.Store {
+func Stores(t *testing.T, ctx context.Context, purpose string, tracer ...pgx.QueryTracer) map[string]postgres_binding.Store {
+	t.Helper()
+	return stores(t, ctx, purpose, true, tracer)
+}
+
+func EmptyStores(t *testing.T, ctx context.Context, purpose string) map[string]postgres_binding.Store {
+	t.Helper()
+	return stores(t, ctx, purpose, false, nil)
+}
+
+func stores(t *testing.T, ctx context.Context, purpose string, initialize bool, tracer []pgx.QueryTracer) map[string]postgres_binding.Store {
 	t.Helper()
 	port, err := strconv.ParseUint(os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT"), 10, 16)
 	if err != nil || port == 0 {
@@ -60,6 +70,9 @@ func Stores(t *testing.T, ctx context.Context, purpose string) map[string]postgr
 			t.Fatal(err)
 		}
 		config.ConnConfig.RuntimeParams["search_path"] = qualified
+		if name == "work" && len(tracer) != 0 {
+			config.ConnConfig.Tracer = tracer[0]
+		}
 		pool, err := pgxpool.NewWithConfig(ctx, config)
 		if err != nil {
 			t.Fatal(err)
@@ -68,8 +81,10 @@ func Stores(t *testing.T, ctx context.Context, purpose string) map[string]postgr
 		schemas[name] = postgres_schema.StoreBinding{Pool: pool, Schema: schema}
 		bindings[name] = postgres_binding.Binding(schemas[name])
 	}
-	if err := postgres_schema.CreateStoreSchemas(ctx, schemas); err != nil {
-		t.Fatal(err)
+	if initialize {
+		if err := postgres_schema.CreateStoreSchemas(ctx, schemas); err != nil {
+			t.Fatal(err)
+		}
 	}
 	stores, err := postgres_binding.Resolve(ctx, bindings)
 	if err != nil {

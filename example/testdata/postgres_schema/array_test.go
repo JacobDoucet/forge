@@ -33,17 +33,18 @@ func TestGeneratedNativeArraysOnPostgres(t *testing.T) {
 		t.Fatalf("invalid text array produced args=%v err=%v", args, err)
 	}
 
-	const insert = `INSERT INTO ` + array_record.Table + ` (` + array_record.Columns + `) VALUES ($1,$2,$3,$4,$5)`
+	const insert = `INSERT INTO ` + array_record.Table + ` (` + array_record.Columns + `) VALUES ($1,$2,$3,$4,$5,$6)`
 	const query = `SELECT ` + array_record.Columns + ` FROM ` + array_record.Table + ` WHERE id = $1`
 	modes := []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol}
 	for _, input := range []array_record.Row{
 		{Id: id, Bits: []bool{}},
-		{Id: "000000000000000000000002", Bits: []bool{false}, Counters: []int64{}, Ranks: []int32{}, Texts: []string{}},
+		{Id: "000000000000000000000002", Bits: []bool{false}, Counters: []int64{}, Ranks: []int32{}, Sizes: []int64{}, Texts: []string{}},
 		{
 			Id:       "000000000000000000000003",
 			Bits:     []bool{false, false, true},
 			Counters: []int64{math.MinInt64, 0, math.MaxInt64},
 			Ranks:    []int32{math.MaxInt32, math.MinInt32},
+			Sizes:    []int64{-3, 0, 9},
 			Texts:    []string{"β", "", "β"},
 		},
 	} {
@@ -76,7 +77,7 @@ func TestGeneratedNativeArraysOnPostgres(t *testing.T) {
 		{`ARRAY[['x','y'],['y','x']]::text[]`, "one-dimensional PostgreSQL array"},
 		{`'[0:1]={x,y}'::text[]`, "lower bound 1"},
 	} {
-		const projection = `SELECT $1::text, ARRAY[true], NULL::bigint[], NULL::int4[], `
+		const projection = `SELECT $1::text, ARRAY[true], NULL::bigint[], NULL::bigint[], NULL::int4[], `
 		for _, mode := range modes {
 			got, err := array_record.Scan(work.Pool.QueryRow(ctx, projection+tc.expression, mode, id))
 			if !reflect.DeepEqual(got, array_record.Row{}) || err == nil || !strings.Contains(err.Error(), tc.wantError) {
