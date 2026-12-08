@@ -50,6 +50,8 @@ type postgresPredicatePlan struct {
 	SearchArrays            []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
+	SearchScalarMaps        []postgresPredicateField
+	HasDirectScalarMaps     bool
 	PageMembers             []postgresPageMember
 	HasPageParents          bool
 	SearchArrayText         bool
@@ -139,6 +141,15 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			storedField := stored[name]
 			if storedField.Map || storedField.DocumentPackage != "" {
 				plan.PageJSONFields = append(plan.PageJSONFields, field)
+			}
+			if storedField.Map && storedField.DocumentPackage == "" {
+				logical, _ := obj.GetField(name)
+				field.GoType, _ = logical.ParseKeyVal()
+				if field.GoType == "" {
+					return postgresPredicatePlan{}, fmt.Errorf("missing map value type for %q", name)
+				}
+				plan.SearchScalarMaps = append(plan.SearchScalarMaps, field)
+				plan.HasDirectScalarMaps = plan.HasDirectScalarMaps || field.GoType != string(types.FieldTypeInt)
 			}
 			continue
 		case postgres.ReferenceID:
