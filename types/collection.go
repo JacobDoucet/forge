@@ -8,8 +8,9 @@ import (
 type CollectionType string
 
 const (
-	CollectionTypeMongo  CollectionType = "mongo"
-	CollectionTypeCustom CollectionType = "custom"
+	CollectionTypeMongo    CollectionType = "mongo"
+	CollectionTypeCustom   CollectionType = "custom"
+	CollectionTypePostgres CollectionType = "postgres"
 )
 
 type Collection struct {
@@ -36,6 +37,11 @@ func (c *Collection) Validate(reg Registry) error {
 	case CollectionTypeMongo:
 		return nil
 	case CollectionTypeCustom:
+		return nil
+	case CollectionTypePostgres:
+		if c.Store == "" {
+			return fmt.Errorf("PostgreSQL collection %q requires a named store", c.Name)
+		}
 		return nil
 	default:
 		return fmt.Errorf("collection type '%s' is not valid", c.Type)

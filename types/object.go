@@ -67,8 +67,8 @@ func getActorRoleField() Field {
 
 func getDefaultIndexes() []Index {
 	return []Index{
-		{Name: "createdAt", Unique: false, Fields: []IndexField{{Name: "created.at", Order: -1}}},
-		{Name: "updatedAt", Unique: false, Fields: []IndexField{{Name: "updated.at", Order: -1}}},
+		{Name: "createdAt", mongoOnly: true, Unique: false, Fields: []IndexField{{Name: "created.at", Order: -1}}},
+		{Name: "updatedAt", mongoOnly: true, Unique: false, Fields: []IndexField{{Name: "updated.at", Order: -1}}},
 	}
 }
 

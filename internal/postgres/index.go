@@ -35,6 +35,9 @@ func planIndexes(table Identifier, columns []Column, declared []types.Index) ([]
 	names := make(map[string]string, len(declared))
 	indexes := make([]Index, 0, len(declared))
 	for _, spec := range declared {
+		if spec.IsMongoOnly() {
+			continue
+		}
 		name, err := parseIdentifier(spec.Name)
 		if err != nil {
 			return nil, fmt.Errorf("index %q: %w", spec.Name, err)

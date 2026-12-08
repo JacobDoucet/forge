@@ -80,13 +80,16 @@ func Plan(registry types.Registry) ([]Table, error) {
 	embedded := make(map[string]bool)
 	var tables []Table
 	for _, obj := range registry.ListObjects() {
-		if !obj.HasCollectionType(types.CollectionType(types.StorePostgres)) {
+		if !obj.HasCollectionType(types.CollectionTypePostgres) {
 			continue
 		}
 		if len(obj.Collection) != 1 || obj.Collection[0].Store == "" {
 			return nil, fmt.Errorf("model %q must have one named PostgreSQL collection", obj.Name)
 		}
 		collection := obj.Collection[0]
+		if err := collection.Validate(registry); err != nil {
+			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
+		}
 		name, err := parseIdentifier(collection.Name)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
