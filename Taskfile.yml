@@ -57,7 +57,7 @@ tasks:
     desc: Build and generate the example module (Go, TypeScript, Kotlin)
     dir: example
     cmds:
-      - ../{{.BINARY_NAME}} build
+      - bash ../scripts/generate-example.sh
     deps:
       - build
 
@@ -111,6 +111,39 @@ tasks:
       - rm -rf apps/backend/generated
       - rm -rf apps/frontend/src/generated
       - rm -rf apps/kotlin/generated
+
+  # Disposable persistence integration fixtures (not the example app stack)
+  persistence:up:
+    desc: Start local MongoDB and PostgreSQL test services
+    cmds:
+      - docker compose -p forge-persistence -f test/persistence/compose.yml up -d --wait
+
+  persistence:down:
+    desc: Remove disposable persistence test services and their test volumes
+    cmds:
+      - docker compose -p forge-persistence -f test/persistence/compose.yml down -v
+
+  test:mongo:
+    desc: Regenerate example models and run backend tests against local MongoDB
+    cmds:
+      - docker compose -p forge-persistence -f test/persistence/compose.yml up -d --wait mongo
+      - task: example:build
+      - cmd: go test -count=1 -timeout=10m ./...
+        dir: example/apps/backend
+        env:
+          FORGE_TEST_MONGO_URI: mongodb://127.0.0.1:27018
+
+  test:postgres:
+    desc: Run the PostgreSQL infrastructure smoke test (not adapter conformance)
+    cmds:
+      - bash scripts/test-postgres.sh
+
+  verify:
+    desc: Run generator and real-database local verification
+    cmds:
+      - task: test
+      - task: test:mongo
+      - task: test:postgres
 
   # Development workflow
   dev:
