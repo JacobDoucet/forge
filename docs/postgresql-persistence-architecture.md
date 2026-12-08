@@ -96,7 +96,9 @@ indexes:
     where: [{field: state, op: eq, value: active}]
 ```
 
-The rendered-schema fixture verifies the partial predicate in PostgreSQL's catalog and exercises release and reuse of the active key. It also observes concurrent inserts waiting on a competing transaction and verifies that a commit rejects the waiting insert while a rollback lets it succeed. Existing-schema mismatch checks follow in [#29](https://github.com/JacobDoucet/forge/issues/29).
+The rendered-schema fixture verifies the partial predicate in PostgreSQL's catalog and exercises release and reuse of the active key. It also observes concurrent inserts waiting on a competing transaction and verifies that a commit rejects the waiting insert while a rollback lets it succeed.
+
+The internal index verifier compares read-only catalog snapshots against a clean schema created from the rendered DDL. Snapshots use the same PostgreSQL version with `search_path` set to `pg_catalog` and standard-conforming strings enabled. The verifier reports missing, unusable, or differing managed definitions and leaves unmanaged indexes alone. Runtime schema verification and migrations follow in [#33](https://github.com/JacobDoucet/forge/issues/33).
 
 Generate deterministic per-store desired schema. Runtime checks compare normalized catalog definitions, including schema and table identity, columns, type/precision, collation, defaults, nullability, keys, index key order, expressions, access method and operator classes, uniqueness/null/predicate rules, FK actions and deferrability, and index/constraint validity. A matching name or `IF NOT EXISTS` alone is insufficient. Report drift with actionable diagnostics and reject use of a mandatory mismatched capability. Keep application runtime credentials separate from migration authority.
 
