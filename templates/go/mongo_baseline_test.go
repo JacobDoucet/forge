@@ -120,3 +120,39 @@ func TestMongoProjectionGenerationBoundary(t *testing.T) {
 		t.Fatalf("expected the existing MongoDB projection method, got:\n%s", mongo)
 	}
 }
+
+func TestMongoModelGenerationBoundary(t *testing.T) {
+	registry := types.NewRegistry("example.com/model/", "")
+	obj := types.Object{
+		Name:       "Note",
+		Fields:     []types.Field{{Name: "id", Type: "string"}, {Name: "text", Type: "string"}},
+		Collection: []types.Collection{{Type: "mongo", Name: "notes"}},
+	}
+	ctx := templates.GoTemplateContext{Object: obj}
+
+	generateModel, err := NewObjModelGoGenerator(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logical, err := generateModel(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generateMongo, err := NewObjModelMongoGoGenerator(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mongo, err := generateMongo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ToMongoRecord", "ToMongoWhereClause", "ToMongoSortParams"} {
+		if strings.Contains(string(logical), name) || !strings.Contains(string(mongo), name) {
+			t.Errorf("expected %s only in the Mongo model file", name)
+		}
+	}
+	if strings.Contains(string(logical), packageBsonPrimitive) ||
+		!strings.Contains(string(logical), "ToHTTPRecord") {
+		t.Errorf("expected logical model with HTTP conversion and no BSON import, got:\n%s", logical)
+	}
+}

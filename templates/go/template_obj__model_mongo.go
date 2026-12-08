@@ -43,7 +43,7 @@ func NewObjModelMongoGoGenerator(registry types.Registry) (templates.GoGenerator
 
 					imports = append(imports, packageBson)
 					if obj.HasCollection() {
-						imports = append(imports, packageBsonPrimitive)
+						imports = append(imports, packageBsonPrimitive, packageErrors)
 					}
 					objFields := obj.ListObjectFields(registry, true)
 					for _, ref := range objFields {
@@ -85,6 +85,97 @@ func NewObjModelMongoGoGenerator(registry types.Registry) (templates.GoGenerator
 				"FormatSortParam": func(field types.IndexField) string {
 					return field.FormatSortParam() + " int8"
 				},
+				"ModelToMongoRecordTransform": func(field types.Field, obj types.Object, receiverVarName, returnVarName string) string {
+					return modelFieldToProjectedFieldTransform(fieldTransformParams{
+						Field:             field,
+						Obj:               obj,
+						Registry:          registry,
+						RefStructName:     "MongoRecord",
+						IdTransformType:   IdTransformStringToMongo,
+						ReturnVarName:     returnVarName,
+						ReceiverVarName:   receiverVarName,
+						FieldName:         receiverVarName + "." + utils.UCC(field.Name),
+						TransformFuncArgs: "projection." + utils.UCC(field.Name) + "Fields",
+						ResolveFieldType: func(field types.Field) string {
+							return getGoMongoType(field, registry)
+						},
+						BuildIterVar: func(field types.Field, n int) string {
+							return receiverVarName + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						BuildKeyVar: func(field types.Field, n int) string {
+							return receiverVarName + "Key" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						BuildElemVar: func(field types.Field, n int) string {
+							return "elem" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						IsValueToPointer: true,
+					})
+				},
+				"FromSearchType": func() string {
+					return "WhereClause"
+				},
+				"ToSearchType": func() string {
+					return "MongoWhereClause"
+				},
+				"ToSelectType": func() string {
+					return "Mongo"
+				},
+				"TransformSelectByField": func(field types.Field, obj types.Object) string {
+					return valueFieldTransform(fieldTransformParams{
+						Field:           field,
+						Obj:             obj,
+						Registry:        registry,
+						RefStructName:   "MongoWhereClause",
+						IdTransformType: IdTransformStringToMongo,
+						ReturnVarName:   "to",
+						ReceiverVarName: "o",
+						FieldName:       "o" + "." + utils.UCC(field.Name),
+						ResolveFieldType: func(field types.Field) string {
+							return getGoMongoType(field, registry)
+						},
+						BuildIterVar: func(field types.Field, n int) string {
+							return "o" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						BuildKeyVar: func(field types.Field, n int) string {
+							return "oKey" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						BuildElemVar: func(field types.Field, n int) string {
+							return "elem" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+					})
+				},
+				"TransformSearchField": func(opt QueryOption, obj types.Object) string {
+					asField := opt.AsField(obj, registry)
+					return valueFieldTransform(fieldTransformParams{
+						Field:           asField,
+						Obj:             obj,
+						Registry:        registry,
+						RefStructName:   "MongoWhereClause",
+						IdTransformType: IdTransformStringToMongo,
+						ReturnVarName:   "to",
+						ReceiverVarName: "o",
+						FieldName:       "o" + "." + opt.FormatSearchOptionName(),
+						ResolveFieldType: func(field types.Field) string {
+							return getGoMongoType(field, registry)
+						},
+						BuildIterVar: func(field types.Field, n int) string {
+							return "o" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						BuildKeyVar: func(field types.Field, n int) string {
+							return "oKey" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						BuildElemVar: func(field types.Field, n int) string {
+							return "elem" + fmt.Sprintf("%s%d", utils.LCC(field.Name), n)
+						},
+						IsPointerToPointer: true,
+					})
+				},
+				"ToSortType": func() string {
+					return "Mongo"
+				},
+				"TransformSortParam": func(field types.IndexField) string {
+					return "to." + field.FormatSortParam() + " = s." + field.FormatSortParam()
+				},
 			}))
 	}
 
@@ -109,21 +200,40 @@ func NewObjModelMongoGoGenerator(registry types.Registry) (templates.GoGenerator
 		return nil, err
 	}
 
+	searchTransformTmpl, err := newTmpl().Funcs(template.FuncMap{
+		"SearchType": func() string { return "" },
+	}).Parse(objSearchTypesTransformTemplate)
+	if err != nil {
+		return nil, err
+	}
+	sortTransformTmpl, err := newTmpl().Funcs(template.FuncMap{
+		"SortType": func() string { return "" },
+	}).Parse(objSortTransformGoTemplate)
+	if err != nil {
+		return nil, err
+	}
+
 	return func(ctx templates.GoTemplateContext) ([]byte, error) {
 		var buf bytes.Buffer
-		if err = headerTmpl.Execute(&buf, ctx); err != nil {
+		if err := headerTmpl.Execute(&buf, ctx); err != nil {
 			return nil, err
 		}
-		if err = recordTmpl.Execute(&buf, ctx); err != nil {
+		if err := recordTmpl.Execute(&buf, ctx); err != nil {
 			return nil, err
 		}
-		if err = searchTypesTmpl.Execute(&buf, ctx); err != nil {
+		if err := searchTypesTmpl.Execute(&buf, ctx); err != nil {
 			return nil, err
 		}
-		if err = searchMongoTmpl.Execute(&buf, ctx); err != nil {
+		if err := searchMongoTmpl.Execute(&buf, ctx); err != nil {
 			return nil, err
 		}
-		if err = sortTmpl.Execute(&buf, ctx); err != nil {
+		if err := sortTmpl.Execute(&buf, ctx); err != nil {
+			return nil, err
+		}
+		if err := searchTransformTmpl.Execute(&buf, ctx); err != nil {
+			return nil, err
+		}
+		if err := sortTransformTmpl.Execute(&buf, ctx); err != nil {
 			return nil, err
 		}
 		return format.Source(buf.Bytes())

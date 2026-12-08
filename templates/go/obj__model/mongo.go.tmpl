@@ -23,3 +23,11 @@ func (r *MongoRecord) ToModel() (Model, error) {
     {{- end }}
     return m, nil
 }
+
+func (m *Model) ToMongoRecord(projection Projection) (MongoRecord, error) {
+    r := MongoRecord{}
+    {{- range ListFields $object }}
+    {{ ModelToMongoRecordTransform . $object "m" "r" }}
+    {{- end }}
+    return r, nil
+}
