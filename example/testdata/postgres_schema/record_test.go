@@ -95,4 +95,9 @@ func TestGeneratedScalarRecordRoundTripOnPostgres(t *testing.T) {
 	if got, err := note.Scan(missing); got != (note.Row{}) || !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("missing row produced %+v and %v", got, err)
 	}
+	const invalidProjection = `SELECT "id", "counter", "details", "enabled", NULL::text, "observedAt", "rank", "state" FROM ` + note.Table + ` WHERE id = $1`
+	got, err := note.Scan(work.Pool.QueryRow(ctx, invalidProjection, absent.Id))
+	if got != (note.Row{}) || err == nil || !strings.Contains(err.Error(), `field "label" is required`) {
+		t.Fatalf("invalid projection produced %+v and %v", got, err)
+	}
 }

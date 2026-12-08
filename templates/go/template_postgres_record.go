@@ -104,8 +104,10 @@ func planPostgresScalarRecord(params GenParams, table postgres.Table) (postgresS
 			field.EnumPackage = templates.GetGoEnumPackageDirname(enum)
 			field.Type = field.EnumPackage + ".Value"
 			imports[params.PkgRoot+field.EnumPackage] = true
-		default:
+		case postgres.ReferenceID, postgres.JSONObject, postgres.JSONObjectList:
 			continue
+		default:
+			return postgresScalarRecord{}, fmt.Errorf("column %q has unrecognized PostgreSQL storage kind %d", name, column.Kind)
 		}
 		record.Fields = append(record.Fields, field)
 		columns = append(columns, column.Name.SQL())
