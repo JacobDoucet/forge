@@ -30,7 +30,7 @@ The setup script downloads declared Go dependencies without rewriting module man
 | `task verify` | Sequential generator, MongoDB and PostgreSQL tests |
 | `task persistence:down` | Delete disposable fixture containers and their volumes |
 
-The PostgreSQL job checks infrastructure and applies rendered scalar and array DDL to temporary tables. Generated-client integration and adapter conformance belong to later phases of #23. The current Mongo fixture is standalone, matching existing CI. Transaction conformance will need a separate replica-set fixture under #19/#23.
+The PostgreSQL job checks infrastructure and applies rendered DDL for scalars, native arrays, and embedded JSONB to temporary tables. Generated-client integration and adapter conformance belong to later phases of #23. The current Mongo fixture is standalone, matching existing CI. Transaction conformance will need a separate replica-set fixture under #19/#23.
 
 The test-only Compose project defaults to `forge-persistence-<checkout path checksum>`, separate from the example application and other worktrees. MongoDB 7 binds loopback port 27018 and PostgreSQL 16 binds loopback port 55432 by default; PostgreSQL user, database and password are all `forge_test`. These credentials are intentionally disposable, not production credentials. The scripts resolve the actual loopback endpoint from their own Compose project, never accept external DSNs, and ignore implicit Compose .env files.
 

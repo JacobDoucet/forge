@@ -17,9 +17,9 @@ type StoreDDL struct {
 
 const maxTableColumns = 1600
 
-// RenderScalarDDL creates one set of statements per resolved PostgreSQL store.
+// RenderDDL creates one set of statements per resolved PostgreSQL store.
 // Applying the statements requires a clean target schema.
-func RenderScalarDDL(registry types.Registry) ([]StoreDDL, error) {
+func RenderDDL(registry types.Registry) ([]StoreDDL, error) {
 	tables, err := Plan(registry)
 	if err != nil {
 		return nil, err
@@ -121,8 +121,15 @@ func columnSQL(column Column) (sqlType, check string, err error) {
 			values = append(values, quoteText(value))
 		}
 		return comparableText, name + " OPERATOR(pg_catalog.=) ANY (ARRAY[" + strings.Join(values, ", ") + "]::pg_catalog.text[])", nil
-	case ActorTrace:
+	case JSONObject:
 		return "pg_catalog.jsonb", "pg_catalog.jsonb_typeof(" + name + ") OPERATOR(pg_catalog.=) 'object'", nil
+	case JSONObjectList:
+		return "pg_catalog.jsonb", fmt.Sprintf(`CASE
+        WHEN %[1]s IS NULL THEN true
+        WHEN pg_catalog.jsonb_typeof(%[1]s) OPERATOR(pg_catalog.=) 'array'
+            THEN NOT pg_catalog.jsonb_path_exists(%[1]s, 'strict $[*] ? (@.type() != "object")')
+        ELSE false
+    END`, name), nil
 	default:
 		return "", "", fmt.Errorf("unsupported schema column kind %d", column.Kind)
 	}

@@ -52,7 +52,8 @@ const (
 	Int64
 	Timestamp
 	TextEnum
-	ActorTrace
+	JSONObject
+	JSONObjectList
 )
 
 type Column struct {
@@ -70,11 +71,12 @@ type Table struct {
 	Columns []Column
 }
 
-// Plan builds the initial scalar schema from a registry with resolved collection
+// Plan builds the schema from a registry with resolved collection
 // bindings. It rejects storage shapes that the planner cannot represent yet.
 func Plan(registry types.Registry) ([]Table, error) {
 	type tableKey struct{ store, foldedName string }
 	names := make(map[tableKey]string)
+	embedded := make(map[string]bool)
 	var tables []Table
 	for _, obj := range registry.ListObjects() {
 		if !obj.HasCollectionType(types.CollectionType(types.StorePostgres)) {
@@ -92,7 +94,7 @@ func Plan(registry types.Registry) ([]Table, error) {
 		if previous, ok := names[key]; ok {
 			return nil, fmt.Errorf("PostgreSQL table %q for model %q collides with model %q in store %q", name.name, obj.Name, previous, collection.Store)
 		}
-		columns, err := planColumns(registry, obj.Fields)
+		columns, err := planColumns(registry, obj.Fields, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
@@ -103,7 +105,7 @@ func Plan(registry types.Registry) ([]Table, error) {
 }
 
 // fields excludes generated reverse references, which live outside Object.Fields.
-func planColumns(registry types.Registry, fields []types.Field) ([]Column, error) {
+func planColumns(registry types.Registry, fields []types.Field, embedded map[string]bool) ([]Column, error) {
 	columns := make([]Column, 0, len(fields)+1)
 	columns = append(columns, Column{Name: Identifier{name: "id"}, Kind: CanonicalID, Required: true})
 	// The primary key and PostgreSQL system columns are reserved in every table.
@@ -120,7 +122,7 @@ func planColumns(registry types.Registry, fields []types.Field) ([]Column, error
 		if previous, ok := seen[key]; ok {
 			return nil, fmt.Errorf("field %q collides with PostgreSQL column %q", field.Name, previous)
 		}
-		column, err := planColumn(registry, name, field)
+		column, err := planColumn(registry, name, field, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("field %q: %w", field.Name, err)
 		}
@@ -130,45 +132,61 @@ func planColumns(registry types.Registry, fields []types.Field) ([]Column, error
 	return columns, nil
 }
 
-func planColumn(registry types.Registry, name Identifier, field types.Field) (Column, error) {
+func planColumn(registry types.Registry, name Identifier, field types.Field, embedded map[string]bool) (Column, error) {
 	column := Column{Name: name, Required: field.Required}
-	if element, isArray := field.ParseList(); isArray {
-		kind := primitiveKind(element)
-		if !kind.supportsArray() {
-			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
-		}
-		column.Kind = kind
-		column.Array = true
-		return column, nil
-	}
-	if kind := primitiveKind(field.Type); kind != 0 {
-		column.Kind = kind
-		return column, nil
-	}
-	if obj, ok := registry.Get(field.Type); ok {
-		if obj.Name != "ActorTrace" || obj.HasCollection() {
-			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
-		}
-		column.Kind = ActorTrace
-		return column, nil
-	}
-	enum, ok := registry.GetEnum(field.Type)
-	if !ok || enum.Type != types.FieldTypeString {
+	if _, isRef := field.ParseRef(); isRef {
 		return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
 	}
-	if err := enum.Validate(); err != nil {
-		return Column{}, fmt.Errorf("enum %q: %w", enum.Name, err)
+	fieldType, isList := field.ParseList()
+	if !isList {
+		fieldType = field.Type
 	}
-	seen := make(map[string]bool, len(enum.Values))
-	for _, value := range enum.Values {
-		if !utf8.ValidString(value) || strings.ContainsRune(value, '\x00') || seen[value] {
-			return Column{}, fmt.Errorf("enum %q has an invalid or repeated PostgreSQL value %q", enum.Name, value)
+	if kind := primitiveKind(fieldType); kind != 0 {
+		if isList && !kind.supportsArray() {
+			return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
 		}
-		seen[value] = true
+		column.Kind = kind
+		column.Array = isList
+		return column, nil
+	}
+	if obj, ok := registry.Get(fieldType); ok {
+		if err := validateEmbeddedObject(registry, obj, embedded); err != nil {
+			return Column{}, err
+		}
+		column.Kind = JSONObject
+		if isList {
+			column.Kind = JSONObjectList
+		}
+		return column, nil
+	}
+	if isList {
+		return Column{}, fmt.Errorf("unsupported PostgreSQL storage type %q", field.Type)
+	}
+	enum, err := resolveTextEnum(registry, fieldType)
+	if err != nil {
+		return Column{}, err
 	}
 	column.Kind = TextEnum
 	column.EnumValues = slices.Clone(enum.Values)
 	return column, nil
+}
+
+func resolveTextEnum(registry types.Registry, fieldType string) (types.Enum, error) {
+	enum, ok := registry.GetEnum(fieldType)
+	if !ok || enum.Type != types.FieldTypeString {
+		return types.Enum{}, fmt.Errorf("unsupported PostgreSQL storage type %q", fieldType)
+	}
+	if err := enum.Validate(); err != nil {
+		return types.Enum{}, fmt.Errorf("enum %q: %w", enum.Name, err)
+	}
+	seen := make(map[string]bool, len(enum.Values))
+	for _, value := range enum.Values {
+		if !utf8.ValidString(value) || strings.ContainsRune(value, '\x00') || seen[value] {
+			return types.Enum{}, fmt.Errorf("enum %q has an invalid or repeated PostgreSQL value %q", enum.Name, value)
+		}
+		seen[value] = true
+	}
+	return enum, nil
 }
 
 func primitiveKind(fieldType string) ColumnKind {

@@ -66,8 +66,8 @@ func TestPlanScalarTables(t *testing.T) {
 		{Name: Identifier{"counter"}, Kind: Int64},
 		{Name: Identifier{"dueAt"}, Kind: Timestamp},
 		{Name: Identifier{"state"}, Kind: TextEnum, Required: true, EnumValues: []string{"pending", "active"}},
-		{Name: Identifier{"created"}, Kind: ActorTrace},
-		{Name: Identifier{"updated"}, Kind: ActorTrace},
+		{Name: Identifier{"created"}, Kind: JSONObject},
+		{Name: Identifier{"updated"}, Kind: JSONObject},
 	}
 	if !reflect.DeepEqual(tables[1].Columns, want) {
 		t.Fatalf("columns = %+v, want %+v", tables[1].Columns, want)

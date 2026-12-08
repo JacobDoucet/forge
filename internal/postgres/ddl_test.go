@@ -14,7 +14,7 @@ import (
 	"github.com/JacobDoucet/forge/types"
 )
 
-func TestRenderScalarDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T) {
+func TestRenderDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T) {
 	registry := schemaRegistry(t)
 	for _, model := range []types.Object{
 		postgresModel("LiveTask", "work", "tasks", nil),
@@ -24,7 +24,7 @@ func TestRenderScalarDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	stores, err := RenderScalarDDL(registry)
+	stores, err := RenderDDL(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestRenderScalarDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T
 		len(stores[0].Statements) != 1 || !reflect.DeepEqual(stores[0].Statements, stores[1].Statements) {
 		t.Fatalf("unexpected store DDL: %+v", stores)
 	}
-	repeated, err := RenderScalarDDL(registry)
+	repeated, err := RenderDDL(registry)
 	if err != nil || !reflect.DeepEqual(repeated, stores) {
 		t.Fatalf("rendering was not deterministic: %+v, %v", repeated, err)
 	}
@@ -40,12 +40,12 @@ func TestRenderScalarDDLPartitionsStoresAndDetectsRelationConflicts(t *testing.T
 	if err := registry.RegisterObject(postgresModel("Conflict", "work", primaryIndex.name, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if stores, err := RenderScalarDDL(registry); err == nil || !strings.Contains(err.Error(), "collides with relation") || stores != nil {
+	if stores, err := RenderDDL(registry); err == nil || !strings.Contains(err.Error(), "collides with relation") || stores != nil {
 		t.Fatalf("DDL with a conflicting relation = %+v, err = %v", stores, err)
 	}
 }
 
-func TestRenderScalarDDLIncludesGeneratedColumnsInLimit(t *testing.T) {
+func TestRenderDDLIncludesGeneratedColumnsInLimit(t *testing.T) {
 	registry := schemaRegistry(t)
 	fields := make([]types.Field, maxTableColumns-2)
 	for i := range fields {
@@ -54,7 +54,7 @@ func TestRenderScalarDDLIncludesGeneratedColumnsInLimit(t *testing.T) {
 	if err := registry.RegisterObject(postgresModel("TooWide", "work", "too_wide", fields)); err != nil {
 		t.Fatal(err)
 	}
-	if stores, err := RenderScalarDDL(registry); err == nil || !strings.Contains(err.Error(), "1601 columns, exceeding the 1600-column limit") || stores != nil {
+	if stores, err := RenderDDL(registry); err == nil || !strings.Contains(err.Error(), "1601 columns, exceeding the 1600-column limit") || stores != nil {
 		t.Fatalf("DDL for an oversized table = %+v, err = %v", stores, err)
 	}
 }
@@ -76,7 +76,7 @@ func TestPostgresScalarDDL(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	stores, err := RenderScalarDDL(registry)
+	stores, err := RenderDDL(registry)
 	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 1 {
 		t.Fatalf("DDL = %+v, err = %v", stores, err)
 	}
@@ -167,7 +167,7 @@ func TestPostgresArrayDDL(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	stores, err := RenderScalarDDL(registry)
+	stores, err := RenderDDL(registry)
 	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 1 {
 		t.Fatalf("DDL = %+v, err = %v", stores, err)
 	}
