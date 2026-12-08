@@ -16,7 +16,11 @@ type Index struct {
 	Fields      []IndexField `yaml:"fields"`
 	IncludeNull bool         `yaml:"includeNull"`
 	Where       yaml.Node    `yaml:"where,omitempty"`
+	mongoOnly   bool
 }
+
+// IsMongoOnly reports whether Forge synthesized the index for MongoDB storage.
+func (i Index) IsMongoOnly() bool { return i.mongoOnly }
 
 type IndexField struct {
 	Name  string `yaml:"name"`
@@ -67,7 +71,7 @@ func (f *IndexField) FormatSortParam() string {
 
 func (i *Index) Validate(registry Registry, obj *Object) error {
 	if i.Where.Kind != 0 {
-		if len(obj.Collection) != 1 || !obj.HasCollectionType(CollectionType(StorePostgres)) {
+		if len(obj.Collection) != 1 || !obj.HasCollectionType(CollectionTypePostgres) {
 			return fmt.Errorf("index %q: where requires a PostgreSQL collection", i.Name)
 		}
 		if _, err := i.Predicates(); err != nil {

@@ -78,19 +78,21 @@ func (e *eventRegistry) GetObjects(permissions *ObjectPermissions) []Object {
 				{Name: "subjects", Type: "List<EventSubject>"},
 			},
 			Indexes: []Index{
-				{Name: "type", Fields: []IndexField{
+				{Name: "type", mongoOnly: true, Fields: []IndexField{
 					{Name: "type"},
 					{Name: "created.at"},
 				}},
 				{
-					Name: "subject",
+					Name:      "subject",
+					mongoOnly: true,
 					Fields: []IndexField{
 						{Name: "subjects.subjectId"},
 						{Name: "created.at"},
 					},
 				},
 				{
-					Name: "subject_type",
+					Name:      "subject_type",
+					mongoOnly: true,
 					Fields: []IndexField{
 						{Name: "subjects.subjectId"},
 						{Name: "type"},
