@@ -164,6 +164,9 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		predicatePlan.AuditFields = plannedAudit.Fields
 		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded)
+		predicatePlan.SearchDocumentText = slices.ContainsFunc(predicatePlan.SearchDocuments, func(field postgresSearchDocumentField) bool {
+			return field.Type == "pg_catalog.text"
+		})
 		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)

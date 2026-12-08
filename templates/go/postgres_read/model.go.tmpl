@@ -17,7 +17,7 @@ import (
     {{quote (print .PkgRoot "internal/postgres_trace")}}
     mutation {{quote (print .PkgRoot "mutation/core")}}
     {{quote (print .PkgRoot "permissions")}}
-    {{- if or .SearchDocuments .SearchArrayText}}
+    {{- if or .SearchDocumentText .SearchArrayText}}
     {{quote (print .PkgRoot "persistence/postgres_value")}}
     {{- end}}
 )
@@ -74,7 +74,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
     {{quote .Name}}: {
         {{- if .Path}}
         SQL: {{quote .SQL}},
-        Type: "pg_catalog.text",
+        Type: {{quote .Type}},
         JSONPath: []string{ {{- range .Path}} {{quote .}}, {{- end}} },
         {{- end}}
         Spec: mutation.FieldSpec{
@@ -83,7 +83,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             Path: {{quote .Name}},
             {{- if .Path}}
             Ordered: true,
-            Encode: postgres_predicate.Normalize(postgres_value.Text),
+            Encode: {{.Encode}},
             {{- else}}
             Object: true,
             {{- end}}

@@ -143,3 +143,74 @@ func TestGeneratedLegacyNestedTextFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedLegacyNestedBooleanFilters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := postgres_search_fixture.Stores(t, ctx, "nested_boolean")[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const missing = "000000000000000000000002"
+	const explicitNull = "000000000000000000000003"
+	const falseValue = "000000000000000000000004"
+	const trueValue = "000000000000000000000005"
+	const wrongType = "000000000000000000000006"
+	const nullAncestor = "000000000000000000000007"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+` (id,body) VALUES
+        ($1,NULL),
+        ($2,'{"empty":{},"attached":{"document":{"count":0}}}'),
+        ($3,'{"empty":{},"attached":{"document":{"count":0,"active":null}}}'),
+        ($4,'{"empty":{},"attached":{"document":{"count":0,"active":false}}}'),
+        ($5,'{"empty":{},"attached":{"document":{"count":0,"active":true}},"omitted":{"count":0,"active":true}}'),
+        ($6,'{"empty":{},"attached":{"document":{"count":0,"active":"true"}}}'),
+        ($7,'{"empty":{},"attached":null}')`, absent, missing, explicitNull, falseValue, trueValue, wrongType, nullAncestor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		leaf document.WhereClause
+		want []string
+	}{
+		{"equal false", document.WhereClause{ActiveEq: nestedValue(false)}, []string{falseValue}},
+		{"equal true", document.WhereClause{ActiveEq: nestedValue(true)}, []string{trueValue}},
+		{"not equal true", document.WhereClause{ActiveNe: nestedValue(true)}, []string{absent, missing, explicitNull, falseValue, wrongType, nullAncestor}},
+		{"membership", document.WhereClause{ActiveIn: nestedValue([]bool{false, true})}, []string{falseValue, trueValue}},
+		{"negative membership", document.WhereClause{ActiveNin: nestedValue([]bool{false, true})}, []string{absent, missing, explicitNull, wrongType, nullAncestor}},
+		{"empty membership", document.WhereClause{ActiveIn: nestedValue([]bool{})}, nil},
+		{"empty negative membership", document.WhereClause{ActiveNin: nestedValue([]bool{})}, []string{absent, missing, explicitNull, falseValue, trueValue, wrongType, nullAncestor}},
+		{"greater", document.WhereClause{ActiveGt: nestedValue(false)}, []string{trueValue}},
+		{"less", document.WhereClause{ActiveLt: nestedValue(true)}, []string{falseValue}},
+		{"combined inclusive bounds", document.WhereClause{ActiveGte: nestedValue(false), ActiveLte: nestedValue(false)}, []string{falseValue}},
+		{"presence includes null and wrong type", document.WhereClause{ActiveExists: nestedValue(true)}, []string{explicitNull, falseValue, trueValue, wrongType}},
+		{"missing excludes null and wrong type", document.WhereClause{ActiveExists: nestedValue(false)}, []string{absent, missing, nullAncestor}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			predicate, err := postgresSearchPredicate(nestedWhere(tc.leaf))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, fields, total, err := record.ReadSearchPage(ctx, store, actor, predicate, nil, nil, postgres_read.PageBounds{Limit: 10})
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.Id)
+			}
+			if err != nil || !slices.Equal(ids, tc.want) || total != int64(len(tc.want)) || len(fields) != 0 {
+				t.Fatalf("matched %v, want %v, total %d, fields %v, err %v", ids, tc.want, total, fields, err)
+			}
+		})
+	}
+
+	for _, leaf := range []document.WhereClause{
+		{ActiveEq: nestedValue(true)},
+		{ActiveNin: nestedValue([]bool{})},
+		{ActiveExists: nestedValue(true)},
+	} {
+		where := nested_record.WhereClause{Body: &envelope.WhereClause{Omitted: &leaf}}
+		filter, args, err := preparePostgresSearchFilter(ctx, store, actor, where, 2)
+		if filter != "" || args != nil || !errors.Is(err, core.ErrUnauthorized) {
+			t.Fatalf("protected boolean ancestor returned %q, %v, %v", filter, args, err)
+		}
+	}
+}
