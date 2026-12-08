@@ -489,7 +489,7 @@ func planPostgresUniqueLookups(indexes []postgres.Index, fields []postgresPredic
 
 	var lookups []postgresUniqueLookup
 	for _, index := range indexes {
-		if !index.Unique || len(index.Keys) == 0 || len(index.Predicates) != 0 || strings.EqualFold(index.DeclaredName, "id") {
+		if !index.Unique || len(index.Keys) == 0 || !index.EqualityOnKeysImpliesPredicate() || strings.EqualFold(index.DeclaredName, "id") {
 			continue
 		}
 		accessors := make([]string, 0, len(index.Keys))
