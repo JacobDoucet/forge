@@ -39,7 +39,7 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		{[]bool{false}, []string{}, []int64{}, []int32{}},
 		{[]bool{}, []string{""}, []int64{0}, []int32{0}},
 		{[]bool{false}, []string{"same", "same"}, []int64{maxCounter}, []int32{1}},
-		{[]bool{true}, []string{literal}, []int64{-1}, []int32{1}},
+		{[]bool{true}, []string{literal, "zulu"}, []int64{-1}, []int32{1}},
 	} {
 		if _, err := store.Executor().Exec(ctx, "INSERT INTO "+table+
 			" (id,bits,texts,counters,ranks) VALUES ($1,$2::pg_catalog.bool[],$3::pg_catalog.text[],$4::pg_catalog.int8[],$5::pg_catalog.int4[])",
@@ -84,6 +84,15 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		{"contradictory membership", array_record.WhereClause{TextsIn: arrayFilterValue([]string{"same"}), TextsNin: arrayFilterValue([]string{"same"})}, nil},
 		{"boolean membership", array_record.WhereClause{BitsIn: arrayFilterValue([]bool{false})}, []string{"000000000000000000000002", "000000000000000000000003", "000000000000000000000005"}},
 		{"int64 membership", array_record.WhereClause{CountersIn: arrayFilterValue([]int64{0, maxCounter})}, []string{"000000000000000000000004", "000000000000000000000005"}},
+
+		{"separate text bounds match different elements", array_record.WhereClause{TextsGt: arrayFilterValue("y"), TextsLt: arrayFilterValue("a")}, []string{"000000000000000000000006"}},
+		{"inclusive text zero bounds", array_record.WhereClause{TextsGte: arrayFilterValue(""), TextsLte: arrayFilterValue("")}, []string{"000000000000000000000004"}},
+		{"binary text order excludes lowercase", array_record.WhereClause{TextsGt: arrayFilterValue(""), TextsLt: arrayFilterValue("a")}, []string{"000000000000000000000006"}},
+		{"array bound with equality", array_record.WhereClause{TextsGte: arrayFilterValue("zulu"), TextsEq: arrayFilterValue(literal)}, []string{"000000000000000000000006"}},
+		{"boolean upper bound", array_record.WhereClause{BitsGt: arrayFilterValue(false)}, []string{"000000000000000000000006"}},
+		{"boolean inclusive lower values", array_record.WhereClause{BitsLte: arrayFilterValue(false)}, []string{"000000000000000000000002", "000000000000000000000003", "000000000000000000000005"}},
+		{"positive int64 element", array_record.WhereClause{CountersGt: arrayFilterValue(int64(0))}, []string{"000000000000000000000005"}},
+		{"int64 zero range", array_record.WhereClause{CountersGte: arrayFilterValue(int64(0)), CountersLt: arrayFilterValue(int64(1))}, []string{"000000000000000000000004"}},
 		{"ID outside list filter", array_record.WhereClause{IdEq: arrayFilterValue("000000000000000000000004"), TextsEmpty: arrayFilterValue(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +128,7 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		want  error
 	}{
 
+		{array_record.WhereClause{RanksGt: arrayFilterValue(int32(0))}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksIn: arrayFilterValue([]int32{})}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksNin: arrayFilterValue([]int32{})}, core.ErrUnauthorized},
 		{array_record.WhereClause{TextsIn: arrayFilterValue(make([]string, core.MaxPredicateOperands+1))}, core.ErrInvalid},
@@ -127,7 +137,7 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 		{array_record.WhereClause{RanksNe: arrayFilterValue(int32(0))}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksEmpty: arrayFilterValue(true)}, core.ErrUnauthorized},
 		{array_record.WhereClause{RanksEmpty: arrayFilterValue(false)}, core.ErrUnauthorized},
-		{array_record.WhereClause{TextsEmpty: arrayFilterValue(true), TextsGt: arrayFilterValue("same")}, core.ErrUnsupported},
+		{array_record.WhereClause{TextsEmpty: arrayFilterValue(true), TextsLike: arrayFilterValue("same")}, core.ErrUnsupported},
 		{array_record.WhereClause{TextsExists: arrayFilterValue(true)}, core.ErrUnsupported},
 	} {
 		sql, args, err := preparePostgresSearchFilter(ctx, store, actor, tc.where, 0)
@@ -153,7 +163,7 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 			t.Fatalf("array search widened mutation predicate support: %q, %v, %v", sql, args, err)
 		}
 	}
-	spec := core.FieldSpec{Model: "ArrayRecord", Name: "texts", Path: "texts", Array: true, Encode: core.EncodeScalar[string]}
+	spec := core.FieldSpec{Model: "ArrayRecord", Name: "texts", Path: "texts", Array: true, Ordered: true, Encode: core.EncodeScalar[string]}
 	membership := core.NewField[string](spec).In("same")
 	schema := core.Schema{"texts": spec}
 	if err := schema.ValidateSearchPredicate(membership); err != nil {
@@ -162,6 +172,14 @@ func TestGeneratedNativeArrayEmptiness(t *testing.T) {
 	if err := schema.ValidatePredicate(membership); !errors.Is(err, core.ErrInvalid) {
 		t.Fatalf("array membership must remain gated for mutation: %v", err)
 	}
+	bound := core.NewField[string](spec).Lt("same")
+	if err := schema.ValidateSearchPredicate(bound); err != nil {
+		t.Fatalf("array range must validate for search: %v", err)
+	}
+	if err := schema.ValidatePredicate(bound); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("array range must remain gated for mutation: %v", err)
+	}
+
 	for _, tc := range []struct {
 		selection []string
 		sort      []postgres_read.SortTerm

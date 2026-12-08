@@ -175,7 +175,16 @@ func (c *compiler) compile(predicate mutation.Predicate) (string, error) {
             mutation.Eq: "=", mutation.Ne: "=", mutation.Gt: ">",
             mutation.Gte: ">=", mutation.Lt: "<", mutation.Lte: "<=",
         }[kind]
-        comparison = column.SQL + " OPERATOR(pg_catalog." + operator + ") " + placeholders[0]
+        if column.Spec.Array {
+            // Each bound checks any element independently. The bound value
+            // sits on the left of ANY, so the SQL operator is reversed.
+            reverse := map[mutation.Kind]string{
+                mutation.Gt: "<", mutation.Gte: "<=", mutation.Lt: ">", mutation.Lte: ">=",
+            }[kind]
+            comparison = placeholders[0] + " OPERATOR(pg_catalog." + reverse + ") ANY (" + column.SQL + ")"
+        } else {
+            comparison = column.SQL + " OPERATOR(pg_catalog." + operator + ") " + placeholders[0]
+        }
     }
     total := "COALESCE(" + comparison + ", FALSE)"
     if kind == mutation.Ne || kind == mutation.NotIn {
