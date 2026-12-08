@@ -39,7 +39,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
 		if strings.HasPrefix(file.Path, "generated/internal/postgres_patch/") ||
-			strings.HasPrefix(file.Path, "generated/internal/postgres_auth/") || strings.HasPrefix(file.Path, "generated/internal/postgres_read/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
+			strings.HasPrefix(file.Path, "generated/internal/postgres_auth/") || strings.HasPrefix(file.Path, "generated/internal/postgres_read/") || strings.HasPrefix(file.Path, "generated/internal/postgres_delete/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
 			strings.HasPrefix(file.Path, "generated/mutation/core/") || file.Path == "generated/mutation/typed.go" || file.Path == "generated/mutation/scalar_patch.go" ||
 			strings.HasPrefix(file.Path, "generated/mutation/fields/create_record/") ||
 			strings.HasPrefix(file.Path, "generated/mutation/fields/scoped_patch/") || strings.HasPrefix(file.Path, "generated/scoped_patch/") || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
@@ -110,7 +110,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go", "authorized_patch_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go", "authorized_patch_test.go", "scoped_delete_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -231,9 +231,10 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		{Name: "states", Type: "List<State>", Required: true},
 	}}
 	nestedCollections := types.Object{
-		Name:       "NestedCollectionRecord",
-		Fields:     []types.Field{{Name: "body", Type: "CollectionMembers"}},
-		Collection: []types.Collection{{Name: "nested_collection_records", Store: "work"}},
+		Name:        "NestedCollectionRecord",
+		Fields:      []types.Field{{Name: "body", Type: "CollectionMembers"}},
+		Collection:  []types.Collection{{Name: "nested_collection_records", Store: "work"}},
+		Permissions: types.ObjectPermissions{Write: []types.ObjectPermissionsDef{{Rbac: "User"}}},
 	}
 	junctionOwner := types.Object{
 		Name:       "JunctionOwner",
