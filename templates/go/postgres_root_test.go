@@ -190,9 +190,15 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP, mixed bool) 
 	if err := registry.RegisterIfActor(worker); err != nil {
 		t.Fatal(err)
 	}
-	objects := registry.GetEventObjects(nil)
+	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "TenantReader"}}}
+	objects := registry.GetEventObjects(&eventPermissions)
 	for i := range objects {
-		if objects[i].Name == "Event" {
+		if objects[i].Name != "Event" {
+			continue
+		}
+		if mixed {
+			objects[i].Collection = []types.Collection{{Type: "mongo", Name: "events", Store: "directory"}}
+		} else {
 			objects[i].Collection = []types.Collection{{Type: "custom", Name: "events"}}
 			objects[i].HTTP = types.ObjectHTTPDef{}
 		}

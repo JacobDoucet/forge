@@ -1,0 +1,72 @@
+permissions:
+  abac:
+    - name: TenantId
+      fieldType: string
+  rbac:
+    - name: TenantReader
+      abac: [TenantId]
+events:
+  - RecordCreated
+eventPermissions:
+  read:
+    - rbac: TenantReader
+objects:
+  - name: WorkRecord
+    fields: &recordFields
+      - name: label
+        type: string
+        required: true
+      - name: tenantId
+        type: string
+        required: true
+      - name: secret
+        type: string
+        permissions:
+          read:
+            - rbac: Super
+    abac: &tenantId
+      - name: TenantId
+        field: tenantId
+    permissions: &tenantAccess
+      read:
+        - rbac: TenantReader
+          abac: [TenantId]
+      write:
+        - rbac: TenantReader
+          abac: [TenantId]
+    collection:
+      - name: records
+        store: work
+    indexes:
+      - name: by_label
+        unique: true
+        fields:
+          - name: label
+  - name: AuditRecord
+    fields: *recordFields
+    abac: *tenantId
+    permissions: *tenantAccess
+    collection:
+      - name: records
+        store: audit
+  - name: DirectoryRecord
+    fields: *recordFields
+    abac: *tenantId
+    permissions: *tenantAccess
+    collection:
+      - name: records
+        store: directory
+  - name: worker
+    actor:
+      id: id
+      username: "{label}"
+    fields:
+      - name: label
+        type: string
+        required: true
+      - name: tenantId
+        type: string
+    abac: *tenantId
+    collection:
+      - name: workers
+        type: custom
