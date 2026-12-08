@@ -3,6 +3,7 @@ package postgres_binding
 
 import (
     "context"
+    "errors"
     "fmt"
     "strings"
     "unicode/utf8"
@@ -23,6 +24,9 @@ var (
     _ Executor = (*pgxpool.Pool)(nil)
     _ Executor = (pgx.Tx)(nil)
 )
+
+var ErrUnsupportedInsert = errors.New("PostgreSQL insert requires a complete model record")
+var ErrInsertCount = errors.New("PostgreSQL insert must affect exactly one row")
 
 type Binding struct {
     Pool   *pgxpool.Pool
@@ -106,8 +110,11 @@ func (targets Targets) Check(ctx context.Context, binding NamedBinding, session 
 }
 
 type Store struct {
+    name string
     binding Binding
 }
+
+func (store Store) Name() string { return store.name }
 
 func (store Store) Executor() Executor { return store.binding.Pool }
 
@@ -135,7 +142,7 @@ func Resolve(ctx context.Context, bindings map[string]Binding) (map[string]Store
         if err != nil {
             return nil, err
         }
-        stores[binding.Name] = Store{binding: binding.Binding}
+        stores[binding.Name] = Store{name: binding.Name, binding: binding.Binding}
     }
     return stores, nil
 }

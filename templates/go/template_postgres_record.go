@@ -20,6 +20,9 @@ import (
 //go:embed postgres_record/scalar.go.tmpl
 var postgresScalarTemplate string
 
+//go:embed postgres_record/insert.go.tmpl
+var postgresInsertTemplate string
+
 //go:embed postgres_array/array.go.tmpl
 var postgresArraySource string
 
@@ -52,10 +55,12 @@ type postgresRecordField struct {
 type postgresRecordPlan struct {
 	Package, ValuesImport, Table, Columns        string
 	AuditImport                                  string
+	BindingImport, InsertParameters              string
 	StoreName, TableName                         string
 	Imports                                      []string
 	Fields                                       []postgresRecordField
 	HasArrays, HasScalars, HasMaps, HasDocuments bool
+	SupportsInsert                               bool
 }
 
 func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
@@ -83,6 +88,16 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", table.Model, err)
 		}
+		record.BindingImport = params.PkgRoot + "internal/postgres_binding"
+		columnCount := 1 + len(record.Fields) + len(plannedAudit.Fields)
+		record.SupportsInsert = columnCount == len(table.Columns) && len(table.Junctions) == 0
+		if record.SupportsInsert {
+			parameters := make([]string, columnCount)
+			for index := range parameters {
+				parameters[index] = "$" + strconv.Itoa(index+1)
+			}
+			record.InsertParameters = strings.Join(parameters, ", ")
+		}
 		var out bytes.Buffer
 		if err := tmpl.Execute(&out, record); err != nil {
 			return nil, fmt.Errorf("model %q: %w", table.Model, err)
@@ -93,6 +108,12 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		path := params.OutDir + "internal/postgres_record/" + record.Package + "/scalar.go"
 		files = append(files, templates.OutFile{Path: path, Data: source})
+		insert, err := renderPostgresTemplate("postgres_insert", postgresInsertTemplate, record)
+		if err != nil {
+			return nil, fmt.Errorf("model %q insert: %w", table.Model, err)
+		}
+		insertPath := params.OutDir + "internal/postgres_record/" + record.Package + "/insert.go"
+		files = append(files, templates.OutFile{Path: insertPath, Data: insert})
 		hasArrays = hasArrays || record.HasArrays
 		hasMaps = hasMaps || record.HasMaps
 	}
