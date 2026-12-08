@@ -34,7 +34,7 @@ func TestGeneratedPostgresMixedRootClient(t *testing.T) {
 		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" || os.Getenv("FORGE_TEST_MIXED_MONGO_URI") == "" {
 			t.Skip("requires both disposable PostgreSQL and MongoDB fixtures")
 		}
-		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_root_client_test.go")
+		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_root_client_test.go", "mixed_http_test.go")
 	})
 }
 
@@ -61,13 +61,12 @@ func generatePostgresRootProject(t *testing.T, params GenParams, constructor str
 	return dir
 }
 
-func runPostgresRootProject(t *testing.T, dir, moduleDir, testFile string) {
+func runPostgresRootProject(t *testing.T, dir, moduleDir string, testFiles ...string) {
 	t.Helper()
 	fixtures := filepath.Join("..", "..", "example", "testdata")
 	for _, file := range []struct{ source, destination string }{
 		{filepath.Join(moduleDir, "go.mod"), "go.mod"},
 		{filepath.Join(moduleDir, "go.sum"), "go.sum"},
-		{filepath.Join(moduleDir, testFile), filepath.Join("generated", "api", testFile)},
 		{filepath.Join("postgres_schema", "postgres_search_fixture.go"), "generated/internal/postgres_search_fixture/fixture.go"},
 	} {
 		data, err := os.ReadFile(filepath.Join(fixtures, file.source))
@@ -75,6 +74,13 @@ func runPostgresRootProject(t *testing.T, dir, moduleDir, testFile string) {
 			t.Fatal(err)
 		}
 		writeRootFixtureFile(t, dir, file.destination, data)
+	}
+	for _, testFile := range testFiles {
+		data, err := os.ReadFile(filepath.Join(fixtures, moduleDir, testFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeRootFixtureFile(t, dir, filepath.Join("generated", "api", testFile), data)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -100,16 +106,16 @@ func writeRootFixtureFile(t *testing.T, dir, name string, data []byte) {
 func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
 	for _, tc := range []struct {
-		name       string
-		exposeHTTP bool
-		mongo      []string
+		name            string
+		exposeHTTPWrite bool
+		mongo           []string
 	}{
-		{name: "HTTP collection", exposeHTTP: true},
+		{name: "HTTP write collection", exposeHTTPWrite: true},
 		{name: "mixed named stores", mongo: []string{"directory"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files, err := Gen(GenParams{
-				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTP, false),
+				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTPWrite, false),
 				PkgRoot:  pkgRoot, OutDir: "generated/", MongoStores: tc.mongo,
 			})
 			if err != nil {
@@ -124,7 +130,7 @@ func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	}
 }
 
-func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP, mixed bool) types.Registry {
+func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed bool) types.Registry {
 	t.Helper()
 	stores := map[string]types.StoreEngine{"work": types.StorePostgres, "audit": types.StorePostgres}
 	if mixed {
@@ -170,8 +176,11 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP, mixed bool) 
 		Permissions: permissions,
 		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 	}
-	if exposeHTTP {
-		work.HTTP = types.ObjectHTTPDef{Endpoint: "records", Methods: []string{"GET"}}
+	if exposeHTTPWrite {
+		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"POST"}}
+	} else if mixed {
+		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET"}}
+		work.Indexes = append(work.Indexes, types.Index{Name: "by_secret", Fields: []types.IndexField{{Name: "secret"}}})
 	}
 	worker := types.Object{
 		Name:       "worker",
@@ -209,6 +218,8 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTP, mixed bool) 
 			Name:        "DirectoryRecord",
 			Fields:      fields(),
 			Collection:  []types.Collection{{Type: "mongo", Name: "records", Store: "directory"}},
+			HTTP:        types.ObjectHTTPDef{Endpoint: "directory", Methods: []string{"GET"}},
+			Indexes:     []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
 			Permissions: permissions,
 			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		})

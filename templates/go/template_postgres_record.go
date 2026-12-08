@@ -308,8 +308,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
+		hasHTTPWrites := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
+			return !strings.EqualFold(method, string(types.HttpGET))
+		})
 		if supportsLookup && supportsSearch && create != nil && supportsUpdate &&
-			!model.HasAggregation() && !model.HasHTTPMethods() && !model.HasMCPMethods() &&
+			!model.HasAggregation() && !hasHTTPWrites && !model.HasMCPMethods() &&
 			hasPostgresRootLookups(model, uniqueLookups) {
 			rootModels = append(rootModels, postgresRootModel{
 				Model: utils.UCC(table.Model), Package: record.Package, Store: table.Store,

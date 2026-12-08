@@ -1,0 +1,154 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
+	"example.com/forge-bootstrap-fixture/generated/http_server"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/work_record_api"
+	"github.com/jackc/pgx/v5"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+)
+
+func TestMixedHTTPReads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stores := postgres_search_fixture.Bindings(t, ctx, "mixed_http")
+	directory := fixtureMongo(t, ctx)
+	workSearches := 0
+	root, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
+		"directory": api.BindMongoStore(directory),
+		"work":      api.BindPostgresStore(stores["work"]),
+		"audit":     api.BindPostgresStore(stores["audit"]),
+	}, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
+		OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
+			workSearches++
+			return err
+		},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
+		t.Fatal(err)
+	}
+	const first = "000000000000000000000001"
+	const second = "000000000000000000000002"
+	const foreign = "000000000000000000000003"
+	work := stores["work"]
+	table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+	if _, err := work.Pool.Exec(ctx, "INSERT INTO "+table+`(id,label,"tenantId",secret) VALUES
+		($1,'alpha-a','alpha','hidden'),($2,'alpha-b','alpha','hidden'),($3,'foreign','beta','hidden')`,
+		first, second, foreign); err != nil {
+		t.Fatal(err)
+	}
+	var documents []any
+	for _, row := range []struct{ id, label, tenant string }{
+		{first, "alpha-a", "alpha"}, {second, "alpha-b", "alpha"}, {foreign, "foreign", "beta"},
+	} {
+		id, err := primitive.ObjectIDFromHex(row.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		documents = append(documents, bson.M{"_id": id, "label": row.label, "tenantId": row.tenant, "secret": "hidden"})
+	}
+	if _, err := directory.Collection("records").InsertMany(ctx, documents); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := http_server.ServeMux(root, http_server.ServeMuxProps{
+		ResolveActor: func(*http.Request) (permissions.Actor, error) { return &tenantActor{}, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	const search = `{"query":{"labelIn":["alpha-a","alpha-b","foreign"]},"sort":{"label":-1},
+		"projection":{"id":true,"label":true,"secret":true},"limit":1,"skip":1}`
+	const selectFields = `{"projection":{"id":true,"label":true,"secret":true}}`
+	type pageResponse struct {
+		Data        []map[string]map[string]any
+		Total, Skip int
+	}
+	for _, adapter := range []struct {
+		path, model, invalidIDCode string
+		invalidIDStatus            int
+	}{
+		{"/work", "workRecord", string(coded_error.CodeInvalidRequest), http.StatusBadRequest},
+		{"/directory", "directoryRecord", string(coded_error.CodeUnexpected), http.StatusInternalServerError},
+	} {
+		t.Run(adapter.model, func(t *testing.T) {
+			page := request(http.MethodPost, adapter.path+"/search", search)
+			var result pageResponse
+			if err := json.Unmarshal(page.Body.Bytes(), &result); err != nil || page.Code != http.StatusOK ||
+				page.Header().Get("Content-Type") != "application/json" ||
+				result.Total != 2 || result.Skip != 1 || len(result.Data) != 1 ||
+				!reflect.DeepEqual(result.Data[0][adapter.model], map[string]any{"id": first, "label": "alpha-a"}) {
+				t.Fatalf("search returned %d %s, decode error %v", page.Code, page.Body.String(), err)
+			}
+			if adapter.path == "/work" && workSearches != 1 {
+				t.Fatalf("HTTP Search invoked %d PostgreSQL Search hooks", workSearches)
+			}
+			query := request(http.MethodGet, adapter.path+"/search?label=alpha-b&Limit=1", "")
+			result = pageResponse{}
+			if err := json.Unmarshal(query.Body.Bytes(), &result); err != nil || query.Code != http.StatusOK ||
+				result.Total != 1 || len(result.Data) != 1 || result.Data[0][adapter.model]["id"] != second {
+				t.Fatalf("query string search returned %d %s, decode error %v", query.Code, query.Body.String(), err)
+			}
+			if _, exposed := result.Data[0][adapter.model]["secret"]; exposed {
+				t.Fatalf("default projection included secret: %s", query.Body.String())
+			}
+			for _, lookup := range []struct{ path, id, label string }{
+				{"/id/" + first, first, "alpha-a"}, {"/label/alpha-b", second, "alpha-b"},
+			} {
+				record := request(http.MethodPost, adapter.path+lookup.path, selectFields)
+				payload := make(map[string]map[string]any)
+				if err := json.Unmarshal(record.Body.Bytes(), &payload); err != nil || record.Code != http.StatusOK ||
+					!reflect.DeepEqual(payload[adapter.model], map[string]any{"id": lookup.id, "label": lookup.label}) {
+					t.Fatalf("lookup %s returned %d %s, decode error %v", lookup.path, record.Code, record.Body.String(), err)
+				}
+			}
+			for _, failure := range []struct {
+				path, body, code string
+				status           int
+			}{
+				{"/id/" + foreign, selectFields, string(coded_error.CodeNotFound), http.StatusNotFound},
+				{"/id/not-an-object-id", selectFields, adapter.invalidIDCode, adapter.invalidIDStatus},
+				{"/search", `{"limit":1001}`, "MAX_LIMIT_1000", http.StatusBadRequest},
+			} {
+				got := request(http.MethodPost, adapter.path+failure.path, failure.body)
+				if got.Code != failure.status || strings.TrimSpace(got.Body.String()) != failure.code {
+					t.Fatalf("%s returned %d %q, want %d %q", failure.path, got.Code, got.Body.String(), failure.status, failure.code)
+				}
+			}
+		})
+	}
+	if response := request(http.MethodPost, "/work/create", "{}"); response.Code != http.StatusNotFound {
+		t.Fatalf("unexpected write route response: %d", response.Code)
+	}
+	for _, denied := range []string{
+		`{"query":{"secretEq":"hidden"}}`,
+		`{"sort":{"secret":1}}`,
+	} {
+		result := request(http.MethodPost, "/work/search", denied)
+		if result.Code != http.StatusUnauthorized || strings.TrimSpace(result.Body.String()) != string(coded_error.CodeUnauthorized) {
+			t.Fatalf("protected search %s returned %d %s", denied, result.Code, result.Body.String())
+		}
+	}
+}
