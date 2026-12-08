@@ -32,6 +32,7 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
             Name: {{quote .Name}},
             Path: {{quote .Name}},
             Array: true,
+            Ordered: true,
             Encode: {{.Encode}},
         },
     },

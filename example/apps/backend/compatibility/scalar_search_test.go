@@ -284,7 +284,7 @@ func TestLegacyMongoNativeArrayFilters(t *testing.T) {
 		bson.M{"_id": searchObjectID(t, empty), "requiredTags": bson.A{""}, "tags": bson.A{}},
 		bson.M{"_id": searchObjectID(t, zero), "requiredTags": bson.A{}, "tags": bson.A{""}},
 		bson.M{"_id": searchObjectID(t, repeated), "requiredTags": bson.A{""}, "tags": bson.A{"same", "same"}},
-		bson.M{"_id": searchObjectID(t, nonempty), "requiredTags": bson.A{"value"}, "tags": bson.A{literal}},
+		bson.M{"_id": searchObjectID(t, nonempty), "requiredTags": bson.A{"value"}, "tags": bson.A{literal, "zulu"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +320,11 @@ func TestLegacyMongoNativeArrayFilters(t *testing.T) {
 		{"nil negative membership", task.WhereClause{TagsNin: &nilList}, []string{missing, explicitNull, empty, zero, repeated, nonempty}},
 		{"negative membership with emptiness", task.WhereClause{TagsEmpty: scalarSearchValue(true), TagsNin: scalarSearchValue([]string{"same"})}, []string{missing, explicitNull, empty}},
 		{"contradictory membership", task.WhereClause{TagsIn: scalarSearchValue([]string{"same"}), TagsNin: scalarSearchValue([]string{"same"})}, nil},
+
+		{"separate text bounds match different elements", task.WhereClause{TagsGt: scalarSearchValue("y"), TagsLt: scalarSearchValue("a")}, []string{nonempty}},
+		{"inclusive text zero bounds", task.WhereClause{TagsGte: scalarSearchValue(""), TagsLte: scalarSearchValue("")}, []string{zero}},
+		{"binary text order excludes lowercase", task.WhereClause{TagsGt: scalarSearchValue(""), TagsLt: scalarSearchValue("a")}, []string{nonempty}},
+		{"array bound with equality", task.WhereClause{TagsGte: scalarSearchValue("zulu"), TagsEq: scalarSearchValue(literal)}, []string{nonempty}},
 		{"ID outside list filter", task.WhereClause{IdEq: scalarSearchValue(zero), TagsEmpty: scalarSearchValue(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

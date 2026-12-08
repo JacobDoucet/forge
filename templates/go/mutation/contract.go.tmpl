@@ -311,7 +311,7 @@ func (s Schema) validatePredicate(p Predicate,depth int,budget *int,search bool)
     case In,NotIn:
         if f.Array && !search{return invalid("scalar predicate on array")}
 	case Gt,Gte,Lt,Lte:
-		if f.Array || f.Object || !f.Ordered{return invalid("unordered predicate")}
+		if (f.Array && !search) || f.Object || !f.Ordered{return invalid("unordered predicate")}
 	default:return invalid("unknown predicate")
 	}
 	switch p.kind {case IsArray,IsEmptyObject,LengthEq,LengthLt,LengthLte,LengthGt,LengthGte:return invalid("invalid shape predicate")}
