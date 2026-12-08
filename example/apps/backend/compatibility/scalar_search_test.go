@@ -736,3 +736,50 @@ func TestLegacyMongoNestedListEmptiness(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMongoNestedScalarCollectionProjection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db := scalarSearchMongoFixture(t, ctx)
+	const absent = "000000000000000000000001"
+	const null = "000000000000000000000002"
+	const empty = "000000000000000000000003"
+	const present = "000000000000000000000004"
+	const exact = int64(9007199254740993)
+	if _, err := db.Collection("tasks").InsertMany(ctx, []any{
+		bson.M{"_id": searchObjectID(t, absent)},
+		bson.M{"_id": searchObjectID(t, null), "reservation": bson.M{"labels": nil, "countersByName": nil}},
+		bson.M{"_id": searchObjectID(t, empty), "reservation": bson.M{"labels": bson.A{}, "countersByName": bson.M{}}},
+		bson.M{"_id": searchObjectID(t, present), "reservation": bson.M{"attemptId": "unselected",
+			"labels": bson.A{"same", "same", "last"}, "countersByName": bson.M{"exact": exact, "null": nil}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projection := task_api.NewProjection(false)
+	projection.Id, projection.Reservation = true, true
+	projection.ReservationFields.Labels, projection.ReservationFields.CountersByName = true, true
+	client := task_api.NewMongoBackedClient(db)
+	result, visible, err := client.Search(ctx, permissions.NewSuperActor(), task.WhereClause{}, task_api.QueryOptions{Projection: &projection})
+	if err != nil || result.Total != 4 || len(result.Data) != 4 || visible != projection {
+		t.Fatalf("nested collection MongoDB Search returned %+v, %+v, %v", result, visible, err)
+	}
+	rows := make(map[string]task_reservation.Model, len(result.Data))
+	for _, row := range result.Data {
+		rows[row.Id] = row.Reservation
+		if row.Reservation.AttemptId != "" {
+			t.Fatalf("unselected sibling appeared: %+v", row)
+		}
+	}
+	for _, id := range []string{absent, null} {
+		if row, ok := rows[id]; !ok || row.Labels != nil || row.CountersByName != nil {
+			t.Fatalf("missing or null collection value changed at %s: %+v", id, row)
+		}
+	}
+	if row := rows[empty]; row.Labels == nil || row.CountersByName == nil || len(row.Labels)+len(row.CountersByName) != 0 {
+		t.Fatalf("empty collection value changed: %+v", row)
+	}
+	if row := rows[present]; !slices.Equal(row.Labels, []string{"same", "same", "last"}) ||
+		!maps.Equal(row.CountersByName, map[string]int64{"exact": exact, "null": 0}) {
+		t.Fatalf("populated collection value changed: %+v", row)
+	}
+}

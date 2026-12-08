@@ -178,19 +178,28 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 				if field.StorageType == "time.Time" {
 					documentImports["time"] = true
 				}
+				accessors := make([]string, 0, len(field.Path)+1)
+				accessors = append(accessors, utils.UCC(root))
+				for _, component := range field.Path {
+					accessors = append(accessors, utils.UCC(component))
+				}
 				member := postgresPageMember{
 					Name: field.Name, Root: utils.UCC(root), Accessor: utils.UCC(field.Path[len(field.Path)-1]), Required: field.Required, PublicInt: field.PublicInt,
 					StorageType: field.StorageType, Normalize: field.Normalize, Parents: field.Parents, Depth: len(field.Parents),
-					SQL: field.SQL, Path: field.Path, Kind: postgresPageMemberKind(field.Type),
+					SQL: field.SQL, Path: field.Path, Kind: postgresPageMemberKind(field.Type), ModelPath: strings.Join(accessors, "."),
 				}
 				switch {
 				case field.ProjectionOnly:
 					member.Kind, member.Map = "object", true
 					member.StorageType, member.ElementType = "map[string]*"+field.StorageType, field.StorageType
 					predicatePlan.HasPageMaps = true
+					predicatePlan.HasPlainSearchMaps = predicatePlan.HasPlainSearchMaps || !field.PublicInt
+					predicatePlan.HasSearchIntMaps = predicatePlan.HasSearchIntMaps || field.PublicInt
 				case field.JSONList:
 					member.StorageType, member.ElementType = "[]"+field.StorageType, field.StorageType
+					predicatePlan.HasSearchIntLists = predicatePlan.HasSearchIntLists || field.PublicInt
 				}
+				predicatePlan.HasPageCollections = predicatePlan.HasPageCollections || member.ElementType != ""
 				if member.Kind == "" {
 					return nil, fmt.Errorf("model %q has no PostgreSQL projection kind for %q", table.Model, field.Name)
 				}
@@ -453,7 +462,7 @@ func postgresPageMemberKind(sqlType string) string {
 	}
 }
 
-// A generated Search adapter must be able to project every scalar leaf of
+// A generated Search adapter must be able to project every leaf of
 // its embedded objects through the existing typed page reader.
 func supportsPostgresSearchDocuments(record postgresRecordPlan, members []postgresPageMember, embedded map[string]postgresDocumentPlan) bool {
 	byPackage := make(map[string]postgresDocumentPlan, len(embedded))
@@ -480,12 +489,12 @@ func supportsPostgresSearchObject(path string, document postgresDocumentPlan, by
 		return false
 	}
 	for _, field := range document.Fields {
-		if field.Map || field.DocumentList || field.Array || strings.ContainsAny(field.Name, ".$") {
+		if field.Array || strings.ContainsAny(field.Name, ".$") {
 			return false
 		}
 		name := path + "." + field.Name
 		if field.DocumentPackage != "" {
-			if !supportsPostgresSearchObject(name, byPackage[field.DocumentPackage], byPackage, selectable) {
+			if field.Map || field.DocumentList || !supportsPostgresSearchObject(name, byPackage[field.DocumentPackage], byPackage, selectable) {
 				return false
 			}
 		} else if !selectable[name] {

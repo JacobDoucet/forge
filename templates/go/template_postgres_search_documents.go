@@ -63,6 +63,8 @@ func searchDocumentLeaves(document postgresDocumentPlan, documents map[string]po
 			if member.DocumentPackage == "" {
 				collection.StorageType, collection.EnumPackage, collection.Normalize = member.Type, member.EnumPackage, "nil"
 				collection.Required, collection.Parents = member.Required, parents
+				element, _, _ := (types.Field{Type: member.LogicalType}).ResolveRootType(registry)
+				collection.PublicInt = element == string(types.FieldTypeInt)
 				switch {
 				case member.Codec != "":
 					collection.Normalize = "postgres_value." + member.Codec
