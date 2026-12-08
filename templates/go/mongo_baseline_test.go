@@ -195,6 +195,9 @@ func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 				if file.Path == "persistence/postgres_schema/schema.go" {
 					t.Error("emitted PostgreSQL bootstrap without a PostgreSQL model")
 				}
+				if file.Path == "internal/postgres_binding/binding.go" {
+					t.Error("emitted PostgreSQL bindings without a PostgreSQL model")
+				}
 				if file.Path == "persistence/postgres_value/value.go" {
 					t.Error("emitted PostgreSQL value codecs without a PostgreSQL model")
 				}

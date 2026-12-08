@@ -28,19 +28,20 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const mapPath = "generated/internal/postgres_json_map/map.go"
 	const documentPath = "generated/internal/postgres_document/document.go"
 	const embeddedPath = "generated/internal/postgres_embedded/"
+	const bindingPath = "generated/internal/postgres_binding/binding.go"
 	generated := make(map[string][]byte)
 	var modelFound bool
 	for _, file := range files {
 		if bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
-		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath ||
+		if file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
 			strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
 			strings.HasPrefix(file.Path, "generated/enum_") || strings.HasPrefix(file.Path, "generated/actor_trace/") {
 			generated[file.Path] = file.Data
 		}
-		if file.Path != schemaPath && file.Path != arrayPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
-			t.Errorf("unexpected pgx dependency outside the schema and array packages in %s", file.Path)
+		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
+			t.Errorf("unexpected pgx dependency in %s", file.Path)
 		}
 		modelFound = modelFound || file.Path == "generated/postgres_schema/model.go"
 	}
@@ -58,6 +59,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[documentPath]) == 0 || len(generated[embeddedPath+"document/scalar.go"]) == 0 {
 		t.Fatal("Go generator did not emit the scalar embedded PostgreSQL document codec")
+	}
+	if len(generated[bindingPath]) == 0 {
+		t.Fatal("Go generator did not emit the PostgreSQL store binding package")
 	}
 	for _, model := range []string{"actor_trace", "nested_settings", "unreferenced_leaf"} {
 		if len(generated[embeddedPath+model+"/scalar.go"]) != 0 {
@@ -88,7 +92,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_collection_test.go", "binding_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)

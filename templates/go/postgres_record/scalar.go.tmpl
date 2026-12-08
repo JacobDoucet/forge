@@ -12,6 +12,8 @@ import (
 
 const Table = {{ quote .Table }}
 const Columns = {{ quote .Columns }}
+const TableName = {{ quote .TableName }}
+const StoreName = {{ quote .StoreName }}
 
 // Row is the supported portion of a database row. A nil field denotes SQL
 // NULL. Empty collections are present values.

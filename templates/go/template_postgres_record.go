@@ -29,13 +29,13 @@ var postgresTraceTemplate string
 //go:embed postgres_json_map/map.go.tmpl
 var postgresJSONMapTemplate string
 
-func renderPostgresCodec(name, source, pkgRoot string) ([]byte, error) {
+func renderPostgresTemplate(name, source string, data any) ([]byte, error) {
 	tmpl, err := template.New(name).Funcs(template.FuncMap{"quote": strconv.Quote}).Parse(source)
 	if err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
-	if err := tmpl.Execute(&out, pkgRoot); err != nil {
+	if err := tmpl.Execute(&out, data); err != nil {
 		return nil, err
 	}
 	return format.Source(out.Bytes())
@@ -48,6 +48,7 @@ type postgresRecordField struct {
 
 type postgresRecordPlan struct {
 	Package, ValuesImport, Table, Columns        string
+	StoreName, TableName                         string
 	Imports                                      []string
 	Fields                                       []postgresRecordField
 	HasArrays, HasScalars, HasMaps, HasDocuments bool
@@ -94,7 +95,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		hasMaps = hasMaps || document.HasMaps
 	}
 	if hasMaps {
-		source, err := renderPostgresCodec("postgres_json_map", postgresJSONMapTemplate, params.PkgRoot)
+		source, err := renderPostgresTemplate("postgres_json_map", postgresJSONMapTemplate, params.PkgRoot)
 		if err != nil {
 			return nil, fmt.Errorf("format JSONB map codec: %w", err)
 		}
@@ -117,6 +118,8 @@ func planPostgresRecord(params GenParams, table postgres.Table, embedded map[str
 		Package:      templates.GetGoPackageDirname(obj),
 		ValuesImport: params.PkgRoot + "persistence/postgres_value",
 		Table:        table.Name.SQL(),
+		TableName:    table.Name.String(),
+		StoreName:    table.Store,
 	}
 	fieldTypes := make(map[string]string, len(obj.Fields))
 	for _, field := range obj.Fields {
