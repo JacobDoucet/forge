@@ -52,6 +52,14 @@ func RenderDDL(registry types.Registry) ([]StoreDDL, error) {
 			statements[table.Store] = append(statements[table.Store], renderIndex(table.Name, index))
 		}
 	}
+	// All tables must exist before adding references, including cyclic pairs.
+	for _, table := range tables {
+		for _, column := range table.Columns {
+			if column.Kind == ReferenceID {
+				statements[table.Store] = append(statements[table.Store], renderForeignKey(table.Name, column))
+			}
+		}
+	}
 	var stores []StoreDDL
 	for _, store := range slices.Sorted(maps.Keys(statements)) {
 		stores = append(stores, StoreDDL{Store: store, Statements: statements[store]})
@@ -108,7 +116,7 @@ func columnSQL(column Column) (sqlType, check string, err error) {
     END`, name)
 	}
 	switch column.Kind {
-	case CanonicalID:
+	case CanonicalID, ReferenceID:
 		return comparableText, name + ` OPERATOR(pg_catalog.~) '^[0-9a-f]{24}$'`, nil
 	case Boolean:
 		return "pg_catalog.bool" + suffix, shape, nil
