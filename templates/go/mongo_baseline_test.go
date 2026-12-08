@@ -207,6 +207,9 @@ func TestMongoFileEmissionDependsOnMongoModel(t *testing.T) {
 				if file.Path == "internal/postgres_array/array.go" {
 					t.Error("emitted PostgreSQL array codec without a PostgreSQL model")
 				}
+				if file.Path == "internal/postgres_json_map/map.go" {
+					t.Error("emitted PostgreSQL JSONB map codec without a PostgreSQL model")
+				}
 				if !tc.withMongo && strings.HasPrefix(file.Path, "mutation/") &&
 					strings.Contains(string(file.Data), "go.mongodb.org/mongo-driver") {
 					t.Errorf("unexpected MongoDB import in %s", file.Path)

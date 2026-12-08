@@ -52,10 +52,10 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		)
 		records, err := renderPostgresRecords(params)
 		if err != nil {
-			return nil, fmt.Errorf("generate PostgreSQL scalar records: %w", err)
+			return nil, fmt.Errorf("generate PostgreSQL records: %w", err)
 		}
 		outFiles = append(outFiles, records...)
-		actorTrace, err := renderPostgresActorTrace(params.PkgRoot)
+		actorTrace, err := renderPostgresCodec("postgres_trace", postgresTraceTemplate, params.PkgRoot)
 		if err != nil {
 			return nil, fmt.Errorf("generate PostgreSQL actor trace codec: %w", err)
 		}
