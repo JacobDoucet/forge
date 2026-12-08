@@ -31,7 +31,7 @@ var ErrInsertCount = errors.New("PostgreSQL insert affected an unexpected number
 var ErrInsertState = errors.New("PostgreSQL insert did not preserve the expected records")
 var ErrInvalidInsertRecord = errors.New("invalid PostgreSQL insert record")
 var ErrInsertBatchLimit = errors.New("PostgreSQL insert batch exceeds the protocol parameter limit")
-var ErrInsertCommitUnknown = errors.New("PostgreSQL insert batch commit was not acknowledged")
+var ErrInsertCommitUnknown = errors.New("PostgreSQL insert commit was not acknowledged")
 var ErrCommitUnknown = errors.New("PostgreSQL write commit was not acknowledged")
 
 type Binding struct {

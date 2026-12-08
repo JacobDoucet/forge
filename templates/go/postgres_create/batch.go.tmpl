@@ -3,21 +3,14 @@ package {{.Package}}_api
 
 import (
     "context"
-    "errors"
     "fmt"
     "reflect"
-    "slices"
-    "time"
 
-    {{quote (print .PkgRoot "actor_role")}}
-    {{quote (print .PkgRoot "actor_trace")}}
     {{quote (print .PkgRoot "coded_error")}}
     {{quote (print .PkgRoot "internal/postgres_auth")}}
-    {{quote (print .PkgRoot "internal/postgres_binding")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
     model {{quote (print .PkgRoot .Package)}}
     {{quote (print .PkgRoot "mutation")}}
-    core {{quote (print .PkgRoot "mutation/core")}}
     {{quote (print .PkgRoot "permissions")}}
 )
 
@@ -36,21 +29,6 @@ type BatchCreateClient interface {
     CreateBatch(context.Context, permissions.Actor, []BatchCreateItem) ([]BatchCreateResult, error)
 }
 
-type batchActorDelegate = permissions.Actor
-
-type batchCreateActor struct {
-    batchActorDelegate
-    identity core.Identity
-    roles []actor_role.Model
-}
-
-func (actor batchCreateActor) Actor() permissions.Actor { return actor }
-func (actor batchCreateActor) ActorType() permissions.ActorType { return permissions.ActorType(actor.identity.Type) }
-func (actor batchCreateActor) GetActorId() string { return actor.identity.ID }
-func (actor batchCreateActor) GetActorName() string { return actor.identity.Name }
-func (actor batchCreateActor) GetActorRoles() []actor_role.Model { return actor.roles }
-func (actor batchCreateActor) GetRoleMap() permissions.RoleMap { return permissions.BuildRoleMap(actor.roles) }
-
 func AsBatchCreateClient(client Client) (BatchCreateClient, error) {
     batch, ok := client.(BatchCreateClient)
     if !ok || batch == nil {
@@ -65,7 +43,7 @@ func AsBatchCreateClient(client Client) (BatchCreateClient, error) {
     return batch, nil
 }
 
-func (client *postgresCreateClient) batchCreateAllowed() bool { return client.batchAllowed }
+func (client *postgresCreateClient) batchCreateAllowed() bool { return len(client.hooks) == 0 }
 
 func (client *postgresMutationClient) batchCreateAllowed() bool {
     _, err := AsBatchCreateClient(client.Client)
@@ -81,7 +59,7 @@ func (client *postgresMutationClient) CreateBatch(ctx context.Context, actor per
 }
 
 func (client *postgresCreateClient) CreateBatch(ctx context.Context, actor permissions.Actor, items []BatchCreateItem) ([]BatchCreateResult, error) {
-    if !client.batchAllowed {
+    if !client.batchCreateAllowed() {
         return nil, mutation.ErrUnsupported
     }
     if ctx == nil || len(items) > record.MaxInsertBatchRows {
@@ -90,71 +68,34 @@ func (client *postgresCreateClient) CreateBatch(ctx context.Context, actor permi
     if err := ctx.Err(); err != nil {
         return nil, err
     }
-    identity, err := postgres_auth.ActorIdentity(actor)
-    if err != nil || !identity.Valid() {
+    snapshot, err := postgres_auth.CaptureActor(actor)
+    if err != nil {
         return nil, coded_error.NewUnauthorizedError("no create permissions")
     }
-    snapshot := batchCreateActor{batchActorDelegate: actor, identity: identity, roles: slices.Clone(actor.GetActorRoles())}
-    captured, err := postgres_auth.ActorIdentity(snapshot)
-    if err != nil || !reflect.DeepEqual(identity, captured) {
-        return nil, coded_error.NewUnauthorizedError("actor changed before batch preparation")
-    }
-    trace := actor_trace.Model{ActorId: identity.ID, ActorType: identity.Type, ActorName: identity.Name, At: time.Now().UTC().Truncate(time.Millisecond)}
+    trace := snapshot.Trace()
     rows := make([]record.FullRow, len(items))
-    results := make([]BatchCreateResult, len(items))
-    readable := make([]bool, len(items))
+    prepared := make([]preparedPostgresCreate, len(items))
     for index, item := range items {
-        obj, projection, err := postgresCreatePreflight(ctx, snapshot, item.Value, item.Projection)
+        create, err := prepareAuthorizedPostgresCreate(ctx, snapshot, item.Value, item.Projection, trace)
         if err != nil {
             return nil, fmt.Errorf("batch item %d: %w", index, err)
         }
-        if !model.HasWritePermissions(obj, snapshot) {
-            return nil, coded_error.NewUnauthorizedError(fmt.Sprintf("no create permissions for batch item %d", index))
-        }
-        projection = postgresBatchCreateProjection(model.ProjectWritePermissions(projection, snapshot))
-        obj.Created = trace
-        row, value, err := preparePostgresCreateRow(obj, projection)
-        if err != nil {
-            return nil, fmt.Errorf("batch item %d: %w", index, err)
-        }
-        rows[index] = row
-        results[index].Value, results[index].Projection, readable[index] = postgresCreateProjection(snapshot, value, projection)
+        rows[index], prepared[index] = create.row, create
     }
-    current, err := postgres_auth.ActorIdentity(actor)
-    if err != nil || !reflect.DeepEqual(identity, current) {
+    if !snapshot.SameActor(actor) {
         return nil, coded_error.NewUnauthorizedError("actor changed before batch submission")
     }
 
     inserted, err := record.InsertBatch(ctx, client.store, rows)
-    if errors.Is(err, postgres_binding.ErrInvalidInsertRecord) {
-        return nil, coded_error.NewInvalidRequestError("invalid PostgreSQL create batch item")
-    }
-    if errors.Is(err, postgres_binding.ErrInsertCommitUnknown) {
-        return nil, errors.Join(coded_error.NewUnexpectedError("PostgreSQL create batch outcome is unknown"), mutation.ErrUnknownOutcome)
-    }
     if err != nil {
-        return nil, coded_error.NewUnexpectedError("PostgreSQL create batch failed")
+        return nil, postgresCreateStorageError(err)
     }
-    if len(inserted) != len(results) {
+    if len(inserted) != len(prepared) {
         return nil, coded_error.NewUnexpectedError("PostgreSQL create batch returned an unexpected result count")
     }
+    results := make([]BatchCreateResult, len(inserted))
     for index, item := range inserted {
-        if readable[index] {
-            results[index].Value.Id = item.Id
-        }
+        results[index] = prepared[index].result(item.Id)
     }
     return results, nil
-}
-
-func postgresBatchCreateProjection(request model.Projection) model.Projection {
-    return model.Projection{
-        Id: request.Id,
-        Created: true,
-        CreatedFields: actor_trace.NewProjection(true),
-        {{- range .Fields}}
-        {{- if ne .Name "id"}}
-        {{.Accessor}}: request.{{.Accessor}},
-        {{- end}}
-        {{- end}}
-    }
 }

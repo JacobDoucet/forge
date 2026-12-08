@@ -5,36 +5,31 @@ import (
     "context"
     "errors"
 
+    {{quote (print .PkgRoot "actor_trace")}}
     {{ quote (print .PkgRoot "coded_error") }}
+    {{quote (print .PkgRoot "internal/postgres_auth")}}
     {{ quote (print .PkgRoot "internal/postgres_binding") }}
     postgres_record {{ quote (print .PkgRoot "internal/postgres_record/" .Model) }}
     model {{ quote (print .PkgRoot .Model) }}
+    {{quote (print .PkgRoot "mutation")}}
     {{ quote (print .PkgRoot "permissions") }}
     {{ quote (print .PkgRoot "persistence/postgres_value") }}
 )
 
-type postgresCreateBackend struct {
-    UnimplementedClient
-    store postgres_binding.Store
-}
-
 type postgresCreateClient struct {
     Client
     store postgres_binding.Store
-    batchAllowed bool
+    hooks []Hooks
 }
 
 func newPostgresCreateClient(store postgres_binding.Store, hooks ...Hooks) Client {
-    createHooks := append([]Hooks(nil), hooks...)
-    createHooks = append(createHooks, Hooks{OnBeforeCreate: postgresCreatePreflight})
-    batchAllowed := true
+    createHooks := make([]Hooks, 0, len(hooks))
     for _, hook := range hooks {
         if hook.OnBeforeCreate != nil || hook.OnCreate != nil {
-            batchAllowed = false
-            break
+            createHooks = append(createHooks, Hooks{OnBeforeCreate: hook.OnBeforeCreate, OnCreate: hook.OnCreate})
         }
     }
-    return &postgresCreateClient{Client: New(&postgresCreateBackend{store: store}, createHooks...), store: store, batchAllowed: batchAllowed}
+    return &postgresCreateClient{Client: New(&UnimplementedClient{}), store: store, hooks: createHooks}
 }
 
 func postgresCreatePreflight(ctx context.Context, actor permissions.Actor, obj model.Model, selection model.Projection) (model.Model, model.Projection, error) {
@@ -48,16 +43,134 @@ func postgresCreatePreflight(ctx context.Context, actor permissions.Actor, obj m
     {{- end }}
 }
 
-func (client *postgresCreateClient) Create(ctx context.Context, actor permissions.Actor, obj model.Model, selection model.Projection) (model.Model, model.Projection, error) {
-    result, written, err := client.Client.Create(ctx, actor, obj, selection)
+func (client *postgresCreateClient) Create(ctx context.Context, actor permissions.Actor, obj model.Model, projection model.Projection) (model.Model, model.Projection, error) {
+    if ctx == nil {
+        return model.Model{}, model.Projection{}, coded_error.NewInvalidRequestError("invalid PostgreSQL create context")
+    }
+    if err := ctx.Err(); err != nil {
+        return model.Model{}, model.Projection{}, err
+    }
+    snapshot, err := postgres_auth.CaptureActor(actor)
+    if err != nil {
+        return model.Model{}, model.Projection{}, coded_error.NewUnauthorizedError("no create permissions")
+    }
+    {{- if .HasRequired }}
+    obj, projection, err = ValidateBeforeCreate(ctx, snapshot, obj, projection)
     if err != nil {
         return model.Model{}, model.Projection{}, err
     }
-    if result.Id == "" {
-        return model.Model{}, model.Projection{}, coded_error.NewUnexpectedError("PostgreSQL create did not produce an identifier")
+    {{- end }}
+    for _, hook := range client.hooks {
+        if hook.OnBeforeCreate == nil {
+            continue
+        }
+        obj, projection, err = hook.OnBeforeCreate(ctx, actor, obj, projection)
+        if err != nil {
+            return model.Model{}, model.Projection{}, err
+        }
+        if !snapshot.SameActor(actor) {
+            return model.Model{}, model.Projection{}, coded_error.NewUnauthorizedError("actor changed before creation")
+        }
     }
-    response, visible, _ := postgresCreateProjection(actor, result, written)
-    return response, visible, nil
+
+    prepared, err := prepareAuthorizedPostgresCreate(ctx, snapshot, obj, projection, snapshot.Trace())
+    if err != nil {
+        return model.Model{}, model.Projection{}, err
+    }
+    if !snapshot.SameActor(actor) {
+        return model.Model{}, model.Projection{}, coded_error.NewUnauthorizedError("actor changed before creation")
+    }
+
+    inserted, err := postgres_record.Insert(ctx, client.store, prepared.row)
+    if errors.Is(err, postgres_binding.ErrInsertCommitUnknown) {
+        return model.Model{}, model.Projection{}, postgresCreateStorageError(err)
+    }
+    var result BatchCreateResult
+    if err == nil {
+        result = prepared.result(inserted.Id)
+    } else {
+        err = postgresCreateStorageError(err)
+    }
+
+    for _, hook := range client.hooks {
+        if hook.OnCreate == nil {
+            continue
+        }
+        hookErr := hook.OnCreate(ctx, actor, result.Value, result.Projection, err)
+        if !snapshot.SameActor(actor) {
+            if err != nil {
+                return model.Model{}, model.Projection{}, errors.Join(err, hookErr, coded_error.NewUnauthorizedError("actor changed after creation"))
+            }
+            return model.Model{}, model.Projection{}, &mutation.PostCommitError{Err: errors.Join(hookErr, mutation.ErrUnauthorized)}
+        }
+        if hookErr != nil {
+            if err != nil {
+                return model.Model{}, model.Projection{}, errors.Join(err, hookErr)
+            }
+            return result.Value, result.Projection, &mutation.PostCommitError{Err: hookErr}
+        }
+    }
+    return result.Value, result.Projection, err
+}
+
+type preparedPostgresCreate struct {
+    row postgres_record.FullRow
+    visible BatchCreateResult
+    readable bool
+}
+
+func (prepared preparedPostgresCreate) result(id string) BatchCreateResult {
+    result := prepared.visible
+    if prepared.readable {
+        result.Value.Id = id
+    }
+    return result
+}
+
+func prepareAuthorizedPostgresCreate(ctx context.Context, actor permissions.Actor, obj model.Model, selection model.Projection, trace actor_trace.Model) (preparedPostgresCreate, error) {
+    obj, selection, err := postgresCreatePreflight(ctx, actor, obj, selection)
+    if err != nil {
+        return preparedPostgresCreate{}, err
+    }
+    if !model.HasWritePermissions(obj, actor) {
+        return preparedPostgresCreate{}, coded_error.NewUnauthorizedError("no create permissions")
+    }
+    selection = postgresCreateWriteProjection(model.ProjectWritePermissions(selection, actor))
+    obj.Created = trace
+    row, value, err := preparePostgresCreateRow(obj, selection)
+    if err != nil {
+        return preparedPostgresCreate{}, err
+    }
+    response, visible, readable := postgresCreateProjection(actor, value, selection)
+    return preparedPostgresCreate{
+        row: row, visible: BatchCreateResult{Value: response, Projection: visible}, readable: readable,
+    }, nil
+}
+
+func postgresCreateWriteProjection(selection model.Projection) model.Projection {
+    return model.Projection{
+        Id: selection.Id,
+        Created: true,
+        CreatedFields: actor_trace.NewProjection(true),
+        {{- range .Fields }}
+        {{.GoName}}: selection.{{.GoName}},
+        {{- end}}
+    }
+}
+
+func postgresCreateStorageError(err error) error {
+    switch {
+    case errors.Is(err, postgres_binding.ErrInvalidInsertRecord), errors.Is(err, postgres_binding.ErrInsertBatchLimit):
+        return coded_error.NewInvalidRequestError("invalid PostgreSQL create record")
+    case errors.Is(err, postgres_binding.ErrInsertCommitUnknown):
+        return errors.Join(coded_error.NewUnexpectedError("PostgreSQL create outcome is unknown"), mutation.ErrUnknownOutcome)
+    case errors.Is(err, context.Canceled):
+        return context.Canceled
+    case errors.Is(err, context.DeadlineExceeded):
+        return context.DeadlineExceeded
+    default:
+        return coded_error.NewUnexpectedError("PostgreSQL create failed")
+    }
 }
 
 func postgresCreateProjection(actor permissions.Actor, result model.Model, written model.Projection) (model.Model, model.Projection, bool) {
@@ -79,22 +192,6 @@ func postgresCreateProjection(actor permissions.Actor, result model.Model, writt
         response.Created = result.Created
     }
     return response, visible, true
-}
-
-func (backend *postgresCreateBackend) Create(ctx context.Context, obj model.Model, selection model.Projection) (model.Model, error) {
-    row, result, err := preparePostgresCreateRow(obj, selection)
-    if err != nil {
-        return model.Model{}, err
-    }
-    inserted, err := postgres_record.Insert(ctx, backend.store, row)
-    if errors.Is(err, postgres_binding.ErrInvalidInsertRecord) {
-        return model.Model{}, coded_error.NewInvalidRequestError("invalid PostgreSQL create record")
-    }
-    if err != nil {
-        return model.Model{}, coded_error.NewUnexpectedError("PostgreSQL create failed")
-    }
-    result.Id = inserted.Id
-    return result, nil
 }
 
 func preparePostgresCreateRow(obj model.Model, selection model.Projection) (postgres_record.FullRow, model.Model, error) {

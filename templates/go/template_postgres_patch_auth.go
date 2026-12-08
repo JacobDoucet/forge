@@ -10,6 +10,9 @@ import (
 	"github.com/JacobDoucet/forge/types"
 )
 
+//go:embed postgres_auth/snapshot.go.tmpl
+var postgresActorSnapshotTemplate string
+
 //go:embed postgres_auth/scope.go.tmpl
 var postgresScopeTemplate string
 

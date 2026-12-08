@@ -56,7 +56,7 @@ type postgresRecordPlan struct {
 	InsertColumnCount                            int
 	Package, ValuesImport, Table, Columns        string
 	AuditImport                                  string
-	BindingImport, InsertParameters              string
+	BindingImport                                string
 	StoreName, TableName                         string
 	Imports                                      []string
 	Fields                                       []postgresRecordField
@@ -95,6 +95,10 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL authorization scope: %w", err)
 		}
+		snapshot, err := renderPostgresTemplate("postgres_actor_snapshot", postgresActorSnapshotTemplate, params.PkgRoot)
+		if err != nil {
+			return nil, fmt.Errorf("render PostgreSQL actor snapshot: %w", err)
+		}
 		read, err := renderPostgresTemplate("postgres_read", postgresReadTemplate, params.PkgRoot)
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL record lookup: %w", err)
@@ -112,6 +116,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			templates.OutFile{Path: params.OutDir + "internal/postgres_patch/authorize.go", Data: authorize},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/identity.go", Data: identity},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/scope.go", Data: scope},
+			templates.OutFile{Path: params.OutDir + "internal/postgres_auth/snapshot.go", Data: snapshot},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_read/read.go", Data: read},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_delete/delete.go", Data: deleteExecutor},
 			templates.OutFile{Path: params.OutDir + "internal/postgres_predicate/compile.go", Data: compiler},
@@ -137,13 +142,6 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		columnCount := 1 + len(record.Fields) + len(plannedAudit.Fields)
 		record.InsertColumnCount = columnCount
 		record.SupportsInsert = columnCount == len(table.Columns) && len(table.Junctions) == 0
-		if record.SupportsInsert {
-			parameters := make([]string, columnCount)
-			for index := range parameters {
-				parameters[index] = "$" + strconv.Itoa(index+1)
-			}
-			record.InsertParameters = strings.Join(parameters, ", ")
-		}
 		var out bytes.Buffer
 		if err := tmpl.Execute(&out, record); err != nil {
 			return nil, fmt.Errorf("model %q: %w", table.Model, err)
