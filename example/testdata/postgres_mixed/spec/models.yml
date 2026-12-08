@@ -12,6 +12,9 @@ eventPermissions:
     - rbac: TenantReader
 objects:
   - name: WorkRecord
+    http:
+      endpoint: work
+      methods: [GET]
     fields: &recordFields
       - name: label
         type: string
@@ -42,6 +45,9 @@ objects:
         unique: true
         fields:
           - name: label
+      - name: by_secret
+        fields:
+          - name: secret
   - name: AuditRecord
     fields: *recordFields
     abac: *tenantId
@@ -50,6 +56,14 @@ objects:
       - name: records
         store: audit
   - name: DirectoryRecord
+    http:
+      endpoint: directory
+      methods: [GET]
+    indexes:
+      - name: by_label
+        unique: true
+        fields:
+          - name: label
     fields: *recordFields
     abac: *tenantId
     permissions: *tenantAccess

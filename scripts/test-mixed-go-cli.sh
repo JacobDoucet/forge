@@ -13,5 +13,5 @@ cd "$fixture"
 test -s generated/api/postgres.go
 mkdir -p generated/internal/postgres_search_fixture
 cp -- "$root/example/testdata/postgres_schema/postgres_search_fixture.go" generated/internal/postgres_search_fixture/fixture.go
-cp -- "$input/mixed_root_client_test.go" generated/api/
+cp -- "$input/"{mixed_root_client_test.go,mixed_http_test.go} generated/api/
 GOWORK=off go test -mod=readonly -count=1 -v ./...
