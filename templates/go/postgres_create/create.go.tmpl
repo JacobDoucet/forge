@@ -7,7 +7,7 @@ import (
     {{- if .HasMaps }}
     "maps"
     {{- end }}
-    {{- if or .HasArrays .HasDocuments }}
+    {{- if or .HasArrays .HasDocumentLists }}
     "slices"
     {{- end }}
 
@@ -132,7 +132,7 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
 
 func postgresCreateHookModel(value model.Model) model.Model {
     {{- range .Fields }}
-    {{- if .Document }}
+    {{- if .DocumentList }}
     value.{{ .GoName }} = slices.Clone(value.{{ .GoName }})
     {{- end }}
     {{- end }}
@@ -245,8 +245,10 @@ func preparePostgresCreateRow(obj model.Model, selection model.Projection) (post
     var result model.Model
     {{- range .Fields }}
     if selection.{{ .GoName }} {
-        {{- if .Document }}
+        {{- if .DocumentList }}
         row.{{ .GoName }}, result.{{ .GoName }} = postgres{{ .GoName }}DocumentList(obj.{{ .GoName }}, selection.{{ .GoName }}Fields)
+        {{- else if .Document }}
+        row.{{ .GoName }}, result.{{ .GoName }} = postgres{{ .GoName }}Document(obj.{{ .GoName }}, selection.{{ .GoName }}Fields)
         {{- else if .MapValue }}
         value := maps.Clone(obj.{{ .GoName }})
         result.{{ .GoName }} = value
@@ -295,7 +297,7 @@ func preparePostgresCreateRow(obj model.Model, selection model.Projection) (post
 }
 
 {{- range .Fields }}
-{{- if .Document }}
+{{- if .DocumentList }}
 
 func postgres{{ .GoName }}DocumentList(items []{{ .Element }}.Model, selection {{ .Element }}.Projection) ([]{{ .Document }}.Record, []{{ .Element }}.Model) {
     if items == nil {
@@ -313,6 +315,20 @@ func postgres{{ .GoName }}DocumentList(items []{{ .Element }}.Model, selection {
         {{- end }}
     }
     return records, selected
+}
+{{- else if .Document }}
+
+func postgres{{ .GoName }}Document(item {{ .Element }}.Model, selection {{ .Element }}.Projection) (*{{ .Document }}.Record, {{ .Element }}.Model) {
+    var record {{ .Document }}.Record
+    var selected {{ .Element }}.Model
+    {{- range .Members }}
+    if selection.{{ . }} {
+        value := item.{{ . }}
+        record.{{ . }} = postgres_document.Present(&value)
+        selected.{{ . }} = value
+    }
+    {{- end }}
+    return &record, selected
 }
 {{- end }}
 {{- end }}
