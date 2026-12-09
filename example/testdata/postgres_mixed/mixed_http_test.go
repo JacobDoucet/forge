@@ -554,7 +554,14 @@ func TestMixedHTTPReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			server := httptest.NewServer(handler)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if (r.URL.Path == "/work/create" || r.URL.Path == "/work/update") &&
+					r.Header.Get("Authorization") != "Bearer forge-kotlin-fixture" {
+					http.Error(w, "UNAUTHORIZED", http.StatusUnauthorized)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			}))
 			defer server.Close()
 			command := exec.CommandContext(ctx, "java", "-cp", strings.TrimSpace(string(classpath)), "MixedReadProbeKt", server.URL)
 			output, err := command.CombinedOutput()

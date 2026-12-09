@@ -37,6 +37,19 @@ class {{ UCC $object.Name }}ApiClient(
     private val requestInterceptors: List<RequestInterceptor> = emptyList(),
     private val json: Json = Json { ignoreUnknownKeys = true }
 ) {
+    private var requestTransport: RequestTransport? = null
+
+    companion object {
+        /** Selects the application transport for all requests made by this client. */
+        fun withTransport(
+            baseUrl: String,
+            requestTransport: RequestTransport,
+            json: Json = Json { ignoreUnknownKeys = true }
+        ): {{ UCC $object.Name }}ApiClient = {{ UCC $object.Name }}ApiClient(baseUrl, json = json).apply {
+            this.requestTransport = requestTransport
+        }
+    }
+
     
     suspend fun search{{ UCC $object.Name }}s(params: Search{{ UCC $object.Name }}sParams): SelectManyResponse<{{ UCC $object.Name }}WithRefs> = withContext(Dispatchers.IO) {
         val requestBody = json.encodeToString(params)
@@ -116,6 +129,15 @@ class {{ UCC $object.Name }}ApiClient(
     }
 
     private fun makeRequest(url: String, method: String, body: String? = null): String {
+        val transport = requestTransport
+        if (transport != null) {
+            val response = transport.execute(url, method, mapOf("Content-Type" to "application/json"), body)
+            if (response.statusCode !in 200..299) {
+                throw ApiError(response.body)
+            }
+            return response.body
+        }
+
         val connection = URL(url).openConnection() as HttpURLConnection
         
         try {

@@ -9,6 +9,13 @@ interface RequestInterceptor {
     fun intercept(request: HttpURLConnection)
 }
 
+/** Executes the request with the application's HTTP client, authentication and TLS policy. */
+fun interface RequestTransport {
+    fun execute(url: String, method: String, headers: Map<String, String>, body: String?): TransportResponse
+}
+
+data class TransportResponse(val statusCode: Int, val body: String)
+
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SelectManyResponse<T>(
