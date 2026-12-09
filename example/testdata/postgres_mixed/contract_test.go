@@ -278,6 +278,13 @@ func TestStoreEngineContractCorrelatedReadScope(t *testing.T) {
 		t.Fatalf("crossed Search returned %+v, error=%v", page, err)
 	}
 
+	t.Run("legacy flat scope fails closed", func(t *testing.T) {
+		_, err := scope_record.ApplyActorReadPermissionsToWhereClause(actor, scope_record.WhereClause{})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeInvalidRequest {
+			t.Fatalf("flat adapter accepted disjoint compound grants: %v", err)
+		}
+	})
+
 	t.Run("forward and reverse references", func(t *testing.T) {
 		links := root.ScopeLink()
 		selection := scope_link.Projection{Label: true, TenantId: true, ProjectId: true, ScopeRecordId: true}
