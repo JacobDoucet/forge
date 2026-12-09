@@ -57,6 +57,8 @@ objects:
     http:
       endpoint: audit
       methods: [GET]
+    mcp:
+      methods: [GET, SEARCH]
     fields:
       - *recordLabel
       - *recordTenant

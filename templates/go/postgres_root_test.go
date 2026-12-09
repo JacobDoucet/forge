@@ -202,6 +202,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 	}
 	if mixed {
 		audit.HTTP = types.ObjectHTTPDef{Endpoint: "audit", Methods: []string{"GET"}}
+		audit.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}}
 	}
 	if err := registry.RegisterIfActor(worker); err != nil {
 		t.Fatal(err)

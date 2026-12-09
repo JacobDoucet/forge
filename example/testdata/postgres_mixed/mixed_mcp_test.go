@@ -48,7 +48,10 @@ func TestMixedMCPReads(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	wantNames := []string{"get_directory_record", "get_work_record", "search_directory_records", "search_work_records"}
+	wantNames := []string{
+		"get_audit_record", "get_directory_record", "get_work_record",
+		"search_audit_records", "search_directory_records", "search_work_records",
+	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("registered tools %v, want %v", names, wantNames)
 	}
@@ -124,4 +127,52 @@ func TestMixedMCPReads(t *testing.T) {
 	call(t, "get_work_record", map[string]any{"id": "invalid-id"}, "INVALID_REQUEST")
 	call(t, "get_directory_record", map[string]any{"id": "invalid-id"}, "not a valid ObjectID")
 	call(t, "search_work_records", map[string]any{"query": map[string]any{"secretEq": "hidden"}}, "UNAUTHORIZED")
+
+	t.Run("auditRecord native arrays", func(t *testing.T) {
+		kept := []any{"kept", "", "kept"}
+		assertRecord := func(record map[string]any, id string, tags []any) {
+			t.Helper()
+			if _, protected := record["samples"]; protected || record["id"] != id || record["tenantId"] != "alpha" ||
+				!reflect.DeepEqual(record["tags"], tags) {
+				t.Fatalf("audit tool record = %+v, want authorized tag list %v for %s", record, tags, id)
+			}
+		}
+		for _, tc := range []struct {
+			id   string
+			tags []any
+		}{
+			{mixedReadFirstID, []any{}},
+			{mixedReadSecondID, []any{}},
+			{mixedReadArrayID, kept},
+		} {
+			result := call(t, "get_audit_record", map[string]any{"id": tc.id}, "")
+			var record map[string]any
+			if err := json.Unmarshal([]byte(result), &record); err != nil {
+				t.Fatalf("audit lookup returned %s, decode error %v", result, err)
+			}
+			assertRecord(record, tc.id, tc.tags)
+		}
+		for _, tc := range []struct {
+			query       map[string]any
+			id          string
+			total, skip int
+			tags        []any
+		}{
+			{map[string]any{"tagsEq": "kept"}, mixedReadArrayID, 1, 0, kept},
+			{map[string]any{"tagsEmpty": true}, mixedReadSecondID, 2, 1, []any{}},
+		} {
+			result := call(t, "search_audit_records", map[string]any{
+				"query": tc.query, "limit": 1, "skip": tc.skip,
+			}, "")
+			var page pageResponse
+			if err := json.Unmarshal([]byte(result), &page); err != nil || page.Total != tc.total ||
+				page.Skip != tc.skip || len(page.Data) != 1 {
+				t.Fatalf("audit search returned %s, decode error %v", result, err)
+			}
+			assertRecord(page.Data[0]["auditRecord"], tc.id, tc.tags)
+		}
+		call(t, "get_audit_record", map[string]any{"id": mixedReadForeignID}, "NOT_FOUND")
+		call(t, "get_audit_record", map[string]any{"id": "invalid-id"}, "INVALID_REQUEST")
+		call(t, "search_audit_records", map[string]any{"query": map[string]any{"samplesEq": 7}}, "UNAUTHORIZED")
+	})
 }
