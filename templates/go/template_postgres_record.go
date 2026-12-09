@@ -269,8 +269,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
 		supportsSearch := record.SupportsInsert && len(model.ListRefFields()) == 0 &&
 			supportsPostgresSearchDocuments(record, predicatePlan.PageMembers, embedded)
-		// Collection lookups cover one supported collection family per model.
-		supportsCollectionLookup := supportsSearch && !record.HasDocuments && (record.HasArrays != record.HasMaps)
+		supportsCollectionLookup := supportsSearch && !record.HasDocuments && (record.HasArrays || record.HasMaps)
 		var uniqueLookups []postgresUniqueLookup
 		if supportsLookup && supportsSearch {
 			uniqueLookups = planPostgresUniqueLookups(table.Indexes, predicatePlan.Fields)

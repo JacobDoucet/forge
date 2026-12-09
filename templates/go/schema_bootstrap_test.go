@@ -34,7 +34,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const patchPath = "generated/internal/postgres_patch/patch.go"
 	const bindingPath = "generated/internal/postgres_binding/binding.go"
 	generated := make(map[string][]byte)
-	var modelFound, mixedSearchFound bool
+	var modelFound bool
 	for _, file := range files {
 		if file.Path == "generated/api/postgres.go" {
 			t.Fatal("generated a PostgreSQL root client for an unsupported collection shape")
@@ -66,6 +66,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/array_record/") || strings.HasPrefix(file.Path, "generated/array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/scoped_array_record/") || strings.HasPrefix(file.Path, "generated/scoped_array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/scoped_map_record/") || strings.HasPrefix(file.Path, "generated/scoped_map_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/mixed_collection_record/") || strings.HasPrefix(file.Path, "generated/mixed_collection_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_search_record/") || strings.HasPrefix(file.Path, "generated/document_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_list_search_record/") || strings.HasPrefix(file.Path, "generated/document_list_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/map_record/") || strings.HasPrefix(file.Path, "generated/map_record_api/") ||
@@ -86,12 +87,8 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			file.Path == "generated/document_list_search_record_api/legacy_lookup.go" || file.Path == "generated/document_list_search_record_api/legacy_update.go" {
 			t.Errorf("unexpected scalar ID or update path for non-scalar model in %s", file.Path)
 		}
-		if file.Path == "generated/mixed_collection_record_api/legacy_search.go" {
-			mixedSearchFound = bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search("))
-		}
 		if (file.Path == "generated/document_search_record_api/legacy_search.go" ||
-			file.Path == "generated/document_list_search_record_api/legacy_search.go" ||
-			file.Path == "generated/mixed_collection_record_api/legacy_search.go") &&
+			file.Path == "generated/document_list_search_record_api/legacy_search.go") &&
 			bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) SelectById(")) {
 			t.Errorf("unexpected ID lookup for unsupported collection shape in %s", file.Path)
 		}
@@ -142,8 +139,11 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		t.Fatal("logical PostgresSchema model was not emitted separately from bootstrap")
 	}
 
-	if !mixedSearchFound {
-		t.Fatal("mixed native arrays and scalar maps should retain their Search adapter")
+	mixedRead := generated["generated/mixed_collection_record_api/legacy_search.go"]
+	for _, method := range []string{"Search", "SelectById"} {
+		if !bytes.Contains(mixedRead, []byte("func (client *postgresMutationClient) "+method+"(")) {
+			t.Errorf("mixed scalar collections did not generate %s", method)
+		}
 	}
 
 	t.Run("PostgreSQL", func(t *testing.T) {
@@ -190,6 +190,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/array_record_api/array_where_test.go":                                "array_where_test.go",
 			"generated/scoped_array_record_api/array_lookup_test.go":                        "array_lookup_test.go",
 			"generated/scoped_map_record_api/map_lookup_test.go":                            "map_lookup_test.go",
+			"generated/mixed_collection_record_api/mixed_collection_lookup_test.go":         "mixed_collection_lookup_test.go",
 			"generated/internal/postgres_search_fixture/fixture.go":                         "postgres_search_fixture.go",
 		} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
@@ -589,6 +590,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields: []types.Field{
 			{Name: "texts", Type: "List<string>"},
 			{Name: "large", Type: "KeyVal<int64>"},
+			{Name: "ranks", Type: "KeyVal<int32>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		},
 		Collection: []types.Collection{{Name: "mixed_collection_records", Store: "work"}},
 	}
