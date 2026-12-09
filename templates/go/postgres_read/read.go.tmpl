@@ -217,13 +217,7 @@ func (authority Authority) projection(selection []string, includeExtra bool, mem
         }
         if partialMember {
             if usedAliases == nil {
-                usedAliases = make(map[string]bool)
-                for _, stored := range authority.columns {
-                    usedAliases[stored.SQL] = true
-                }
-                for _, stored := range authority.extraProjectionColumns {
-                    usedAliases[stored] = true
-                }
+                usedAliases = authority.readColumnAliases()
             }
             projected.args = append(projected.args, slices.Clone(member.Path))
             quoted = addMemberProjection(&projected, usedAliases, member)
@@ -234,6 +228,17 @@ func (authority Authority) projection(selection []string, includeExtra bool, mem
         projected.visible = append(projected.visible, name)
     }
     return projected, nil
+}
+
+func (authority Authority) readColumnAliases() map[string]bool {
+    used := make(map[string]bool, len(authority.columns)+len(authority.extraProjectionColumns))
+    for _, column := range authority.columns {
+        used[column.SQL] = true
+    }
+    for _, column := range authority.extraProjectionColumns {
+        used[column] = true
+    }
+    return used
 }
 
 func addMemberProjection(projected *projectedFields, usedAliases map[string]bool, member PageMember) string {
@@ -356,16 +361,17 @@ type SearchAuthority struct {
     scope mutation.Predicate
     searchColumns map[string]postgres_predicate.Column
     pageMembers map[string]PageMember
+    embeddedSorts map[string]string
 }
 
-func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, extraProjectionColumns map[string]string, pageMembers map[string]PageMember, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
+func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, storeName, tableName string, columns, searchColumns map[string]postgres_predicate.Column, extraProjectionColumns map[string]string, pageMembers map[string]PageMember, embeddedSorts map[string]string, policy mutation.AccessPolicy, actor permissions.Actor) (SearchAuthority, error) {
     authority, scope, err := resolveAuthority(ctx, store, storeName, columns, policy, actor)
     if err != nil {
         return SearchAuthority{}, err
     }
     authority.target = store.Table(tableName)
     authority.extraProjectionColumns = extraProjectionColumns
-    return SearchAuthority{authority: authority, scope: scope, searchColumns: searchColumns, pageMembers: pageMembers}, nil
+    return SearchAuthority{authority: authority, scope: scope, searchColumns: searchColumns, pageMembers: pageMembers, embeddedSorts: embeddedSorts}, nil
 }
 
 func (search SearchAuthority) SameActor(actor permissions.Actor) bool {
@@ -394,7 +400,7 @@ func (search SearchAuthority) Prepare(ctx context.Context, predicate *mutation.P
     if err != nil {
         return PagePlan{}, err
     }
-    inner, innerOrder, outerOrder, err := authority.pageOrder(projected.inner, sort)
+    inner, innerOrder, outerOrder, err := authority.pageOrder(projected.inner, sort, search.embeddedSorts)
     if err != nil {
         return PagePlan{}, err
     }
@@ -411,29 +417,45 @@ func (search SearchAuthority) Prepare(ctx context.Context, predicate *mutation.P
     return PagePlan{plan: Plan{store: authority.store, query: query, args: append(args, values...), fields: projected.visible}}, nil
 }
 
-func (authority Authority) pageOrder(inner []string, sort []SortTerm) ([]string, string, string, error) {
+func (authority Authority) pageOrder(inner []string, sort []SortTerm, embeddedSorts map[string]string) ([]string, string, string, error) {
     var innerOrder, outerOrder []string
+    var usedAliases map[string]bool
     seen := make(map[string]bool, len(sort))
-    for _, term := range sort {
-        column, ok := authority.columns[term.Field]
-        if !ok || seen[term.Field] {
+    for i, term := range sort {
+        column, isColumn := authority.columns[term.Field]
+        expression := embeddedSorts[term.Field]
+        if (!isColumn && expression == "") || seen[term.Field] {
             return nil, "", "", fmt.Errorf("%w: unsupported or repeated PostgreSQL sort field %q", mutation.ErrInvalid, term.Field)
         }
         if !authority.canRead(term.Field) {
             return nil, "", "", mutation.ErrUnauthorized
         }
         seen[term.Field] = true
-        // Keep approved sort keys available to the outer ordering without
-        // adding them to the visible projection or scan destinations.
-        if !slices.Contains(inner, column.SQL) {
-            inner = append(inner, column.SQL)
-        }
         direction := " ASC NULLS FIRST"
         if term.Descending {
             direction = " DESC NULLS LAST"
         }
-        innerOrder = append(innerOrder, column.SQL + direction)
-        outerOrder = append(outerOrder, "candidate." + column.SQL + direction)
+        // Keep authorized sort keys available to the outer ordering without
+        // adding them to the visible projection or scan destinations.
+        key := column.SQL
+        if expression != "" {
+            if usedAliases == nil {
+                usedAliases = authority.readColumnAliases()
+            }
+            for {
+                key = fmt.Sprintf(`"__forge_sort_%d"`, i)
+                if !usedAliases[key] {
+                    break
+                }
+                i++
+            }
+            usedAliases[key] = true
+            inner = append(inner, expression + " AS " + key)
+        } else if !slices.Contains(inner, key) {
+            inner = append(inner, key)
+        }
+        innerOrder = append(innerOrder, key + direction)
+        outerOrder = append(outerOrder, "candidate." + key + direction)
     }
     if !seen["id"] {
         id := authority.columns["id"].SQL

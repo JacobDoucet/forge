@@ -721,10 +721,15 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields: []types.Field{
 			{Name: "tenantId", Type: "string", Required: true},
 			{Name: "label", Type: "string"},
+			{Name: "__forge_sort_0", Type: "string"},
 			{Name: "detail", Type: "Document"},
 		},
 		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		Collection: []types.Collection{{Name: "document_search_records", Store: "work"}},
+		Indexes: []types.Index{
+			{Name: "by_detail_count", Fields: []types.IndexField{{Name: "detail.count"}}},
+			{Name: "by_detail_private_count", Fields: []types.IndexField{{Name: "detail.privateCount"}}},
+		},
 		Permissions: types.ObjectPermissions{
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
