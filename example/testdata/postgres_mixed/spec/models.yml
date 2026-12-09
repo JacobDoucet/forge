@@ -60,7 +60,7 @@ objects:
       endpoint: audit
       methods: [GET, POST, PATCH, DELETE]
     mcp:
-      methods: [GET, SEARCH]
+      methods: [GET, SEARCH, CREATE, UPDATE, DELETE]
     fields:
       - *recordLabel
       - *recordTenant
@@ -102,7 +102,7 @@ objects:
       endpoint: profiles
       methods: [GET, POST, PATCH, DELETE]
     mcp:
-      methods: [GET, SEARCH]
+      methods: [GET, SEARCH, CREATE, UPDATE, DELETE]
     fields:
       - *recordLabel
       - *recordTenant

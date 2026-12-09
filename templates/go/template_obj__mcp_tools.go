@@ -16,6 +16,10 @@ var objMcpToolsTemplate string
 const packageMcpSdk = "github.com/modelcontextprotocol/go-sdk/mcp"
 
 func NewObjMCPToolsGoGenerator(registry types.Registry) (templates.GoGeneratorFunc, error) {
+	usesOriginalMCPArguments := func(obj types.Object) bool {
+		return obj.HasCollectionType(types.CollectionTypePostgres) &&
+			(obj.HasMCPMethod(types.MCPSearch) || obj.HasMCPMethod(types.MCPCreate) || obj.HasMCPMethod(types.MCPUpdate))
+	}
 	newTmpl := func() *template.Template {
 		return template.
 			New("obj_mcp_tools").
@@ -23,8 +27,9 @@ func NewObjMCPToolsGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 				"GetPackageName": func(obj types.Object) string {
 					return templates.GetMCPPackageName(obj)
 				},
+				"UsesOriginalMCPArguments": usesOriginalMCPArguments,
 				"GetImports": func(obj types.Object) []string {
-					return []string{
+					imports := []string{
 						packageContext,
 						packageJson,
 						packageMcpSdk,
@@ -32,6 +37,10 @@ func NewObjMCPToolsGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 						registry.GetGoPkgRoot() + templates.GetModelPackageName(obj),
 						registry.GetGoPkgRoot() + templates.GetApiPackageName(obj),
 					}
+					if usesOriginalMCPArguments(obj) {
+						imports = append(imports, "github.com/google/jsonschema-go/jsonschema", registry.GetGoPkgRoot()+"coded_error")
+					}
+					return imports
 				},
 			}))
 	}
