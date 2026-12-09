@@ -20,6 +20,7 @@ cd "$fixture"
 "$forge" build --config .forge.yml </dev/null
 test -s generated/api/postgres.go
 test -s kotlin/build/generated-kotlin/com/forge/readfixture/api/WorkRecordApiClient.kt
+test -s kotlin/build/generated-kotlin/com/forge/readfixture/api/AuditRecordApiClient.kt
 "$gradle" --no-daemon --max-workers 2 -p "$fixture/kotlin" test writeLiveReadClasspath
 
 if [[ -n "${FORGE_TEST_SCHEMA_POSTGRES_PORT:-}" && -n "${FORGE_TEST_MIXED_MONGO_URI:-}" ]]; then

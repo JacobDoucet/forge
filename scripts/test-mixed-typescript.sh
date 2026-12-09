@@ -19,15 +19,16 @@ cd "$fixture"
 "$forge" build --config .forge.yml </dev/null
 test -s generated/api/postgres.go
 test -s "$frontend/src/generated/api/work-record-endpoints.ts"
+test -s "$frontend/src/generated/api/audit-record-endpoints.ts"
 
 ln -s -- "$dependencies" "$frontend/node_modules"
 cp -- "$root/example/apps/frontend/"{tsconfig.json,tsconfig.node.json,vite.config.ts} "$frontend/"
 cp -- "$input/read-contract.ts" "$frontend/src/"
 compiler="$dependencies/typescript/bin/tsc"
 (cd "$frontend" && node "$compiler" --noEmit)
-node "$compiler" --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck   --rootDir "$frontend/src/generated" --outDir "$fixture/wire"   "$frontend/src/generated/api/"{work-record-endpoints.ts,directory-record-endpoints.ts}
+node "$compiler" --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck   --rootDir "$frontend/src/generated" --outDir "$fixture/wire"   "$frontend/src/generated/api/"{work-record-endpoints.ts,directory-record-endpoints.ts,audit-record-endpoints.ts}
 cp -- "$input/read-client.test.cjs" "$fixture/wire/"
-node "$fixture/wire/read-client.test.cjs" "$fixture/wire/api/"{work-record-endpoints.js,directory-record-endpoints.js}
+node "$fixture/wire/read-client.test.cjs" "$fixture/wire/api/"{work-record-endpoints.js,directory-record-endpoints.js,audit-record-endpoints.js}
 
 if [[ -n "${FORGE_TEST_SCHEMA_POSTGRES_PORT:-}" && -n "${FORGE_TEST_MIXED_MONGO_URI:-}" ]]; then
   cp -- "$input/"{go.mod,go.sum} "$fixture/"

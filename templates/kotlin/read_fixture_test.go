@@ -15,7 +15,7 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 	}
 	const packageRoot = "com.forge.readfixture"
 	registry := types.NewRegistryWithStores("example/models/", packageRoot, map[string]types.StoreEngine{
-		"work": types.StorePostgres, "directory": types.StoreMongo,
+		"work": types.StorePostgres, "audit": types.StorePostgres, "directory": types.StoreMongo,
 	})
 	actorRole := types.Object{Name: "ActorRole", Fields: []types.Field{{Name: "role", Type: "Role"}}}
 	if err := registry.RegisterPermissions(&actorRole, types.PermissionsDef{
@@ -32,6 +32,7 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 	}{
 		{"WorkRecord", "work", types.StorePostgres},
 		{"DirectoryRecord", "directory", types.StoreMongo},
+		{"AuditRecord", "audit", types.StorePostgres},
 	} {
 		object := types.Object{
 			Name: model.name,
@@ -42,7 +43,11 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 			},
 			Collection: []types.Collection{{Type: string(model.engine), Store: model.endpoint, Name: "records"}},
 			HTTP:       types.ObjectHTTPDef{Endpoint: model.endpoint, Methods: []string{"GET"}},
-			Indexes:    []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}},
+		}
+		if model.name == "AuditRecord" {
+			object.Fields = append(object.Fields, types.Field{Name: "tags", Type: "List<string>"}, types.Field{Name: "samples", Type: "List<int64>"})
+		} else {
+			object.Indexes = []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}}
 		}
 		if err := registry.RegisterObject(object); err != nil {
 			t.Fatal(err)
