@@ -312,21 +312,23 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
-		supportsHTTPCreate := supportsLookup && create != nil
+		supportsScalarCreate := supportsLookup && create != nil
 		supportsHTTPUpdate := supportsLookup && supportsUpdate
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
-				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
+				!(supportsScalarCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
 				!(supportsHTTPUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
 				!(supportsLookup && strings.EqualFold(method, string(types.HttpDELETE)))
 		})
-		hasMCPWrites := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
-			return !strings.EqualFold(method, string(types.MCPGet)) && !strings.EqualFold(method, string(types.MCPSearch))
+		hasUnsupportedMCPMethods := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
+			return !strings.EqualFold(method, string(types.MCPGet)) &&
+				!strings.EqualFold(method, string(types.MCPSearch)) &&
+				!(supportsScalarCreate && strings.EqualFold(method, string(types.MCPCreate)))
 		})
 		supportsRootLookup := supportsLookup ||
 			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0)
 		if supportsRootLookup && supportsSearch && create != nil && supportsUpdate &&
-			!model.HasAggregation() && !hasUnsupportedHTTPMethods && !hasMCPWrites &&
+			!model.HasAggregation() && !hasUnsupportedHTTPMethods && !hasUnsupportedMCPMethods &&
 			hasPostgresRootLookups(model, uniqueLookups) {
 			rootModels = append(rootModels, postgresRootModel{
 				Model: utils.UCC(table.Model), Package: record.Package, Store: table.Store,

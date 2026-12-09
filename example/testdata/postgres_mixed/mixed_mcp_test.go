@@ -12,13 +12,14 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/api"
 	"example.com/forge-bootstrap-fixture/generated/mcp_register"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMixedMCPReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	root, _ := newMixedReadFixture(t, ctx, api.PostgresClientOptions{})
+	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{})
 	server := mcp.NewServer(&mcp.Implementation{Name: "forge-mixed-fixture", Version: "1"}, nil)
 	if err := mcp_register.RegisterTools(server, root, mcp_register.RegisterProps{
 		ResolveActor: func(context.Context) (permissions.Actor, error) { return &tenantActor{}, nil },
@@ -49,6 +50,7 @@ func TestMixedMCPReads(t *testing.T) {
 	}
 	slices.Sort(names)
 	wantNames := []string{
+		"create_work_record",
 		"get_audit_record", "get_directory_record", "get_profile_record", "get_work_record",
 		"search_audit_records", "search_directory_records", "search_profile_records", "search_work_records",
 	}
@@ -222,5 +224,61 @@ func TestMixedMCPReads(t *testing.T) {
 		call(t, "get_profile_record", map[string]any{"id": mixedReadForeignID}, "NOT_FOUND")
 		call(t, "get_profile_record", map[string]any{"id": "invalid-id"}, "INVALID_REQUEST")
 		call(t, "search_profile_records", map[string]any{"query": map[string]any{"secretEq": "hidden"}}, "UNAUTHORIZED")
+	})
+	t.Run("workRecord scalar Create", func(t *testing.T) {
+		const tool = "create_work_record"
+		for _, invalid := range []struct {
+			data map[string]any
+			code string
+		}{
+			{map[string]any{"tenantId": "alpha"}, "INVALID_REQUEST"},
+			{map[string]any{"id": mixedReadFirstID, "label": "forged", "tenantId": "alpha"}, "INVALID_REQUEST"},
+			{map[string]any{"label": "foreign create", "tenantId": "beta"}, "UNAUTHORIZED"},
+		} {
+			call(t, tool, map[string]any{"data": invalid.data}, invalid.code)
+		}
+
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		for _, tc := range []struct {
+			label       string
+			secretGiven bool
+		}{
+			{"mcp-omitted-secret", false}, {"mcp-empty-secret", true},
+		} {
+			input := map[string]any{"label": tc.label, "tenantId": "alpha", "created": map[string]any{"actorId": "forged"}}
+			if tc.secretGiven {
+				input["secret"] = ""
+			}
+			result := call(t, tool, map[string]any{"data": input}, "")
+			var record map[string]any
+			err := json.Unmarshal([]byte(result), &record)
+			id, _ := record["id"].(string)
+			created, _ := record["created"].(map[string]any)
+			_, exposed := record["secret"]
+			if err != nil || len(id) != 24 || record["label"] != tc.label || record["tenantId"] != "alpha" ||
+				created["actorId"] != (&tenantActor{}).GetActorId() || exposed {
+				t.Fatalf("MCP Create returned %s, decode error %v", result, err)
+			}
+			var label, tenant, secret, actorID string
+			var storedPresent bool
+			err = work.Pool.QueryRow(ctx, `SELECT label,"tenantId",secret IS NOT NULL,COALESCE(secret,''),created->>'actorId' FROM `+table+" WHERE id=$1", id).
+				Scan(&label, &tenant, &storedPresent, &secret, &actorID)
+			if err != nil || label != tc.label || tenant != "alpha" || storedPresent != tc.secretGiven || secret != "" ||
+				actorID != (&tenantActor{}).GetActorId() {
+				t.Errorf("MCP Create stored %q, tenant %q, secret %q with presence %t, actor %q and error %v", label, tenant, secret, storedPresent, actorID, err)
+			}
+			lookup := call(t, "get_work_record", map[string]any{"id": id}, "")
+			var selected map[string]any
+			err = json.Unmarshal([]byte(lookup), &selected)
+			_, exposed = selected["secret"]
+			if err != nil || selected["id"] != id || selected["label"] != tc.label || exposed {
+				t.Fatalf("MCP lookup after Create returned %s, decode error %v", lookup, err)
+			}
+		}
+		var count int
+		if err := work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 5 {
+			t.Fatalf("work schema stored %d rows after accepted and rejected MCP requests: %v", count, err)
+		}
 	})
 }
