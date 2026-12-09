@@ -18,7 +18,7 @@ import (
 func TestMixedMCPReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	root := newMixedReadFixture(t, ctx, api.PostgresClientOptions{})
+	root, _ := newMixedReadFixture(t, ctx, api.PostgresClientOptions{})
 	server := mcp.NewServer(&mcp.Implementation{Name: "forge-mixed-fixture", Version: "1"}, nil)
 	if err := mcp_register.RegisterTools(server, root, mcp_register.RegisterProps{
 		ResolveActor: func(context.Context) (permissions.Actor, error) { return &tenantActor{}, nil },

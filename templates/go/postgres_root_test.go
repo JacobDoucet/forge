@@ -108,15 +108,15 @@ func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
 	for _, tc := range []struct {
 		name            string
-		exposeHTTPWrite bool
+		exposeHTTPPatch bool
 		mongo           []string
 	}{
-		{name: "HTTP write collection", exposeHTTPWrite: true},
+		{name: "HTTP PATCH collection", exposeHTTPPatch: true},
 		{name: "mixed named stores", mongo: []string{"directory"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files, err := Gen(GenParams{
-				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTPWrite, false),
+				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTPPatch, false),
 				PkgRoot:  pkgRoot, OutDir: "generated/", MongoStores: tc.mongo,
 			})
 			if err != nil {
@@ -131,7 +131,7 @@ func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	}
 }
 
-func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed bool) types.Registry {
+func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPPatch, mixed bool) types.Registry {
 	t.Helper()
 	stores := map[string]types.StoreEngine{"work": types.StorePostgres, "audit": types.StorePostgres}
 	if mixed {
@@ -177,10 +177,10 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 		Permissions: permissions,
 		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 	}
-	if exposeHTTPWrite {
-		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"POST"}}
+	if exposeHTTPPatch {
+		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"PATCH"}}
 	} else if mixed {
-		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET"}}
+		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET", "POST"}}
 		work.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}}
 		work.Indexes = append(work.Indexes, types.Index{Name: "by_secret", Fields: []types.IndexField{{Name: "secret"}}})
 	}
