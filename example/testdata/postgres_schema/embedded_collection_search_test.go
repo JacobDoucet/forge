@@ -91,7 +91,7 @@ func TestGeneratedEmbeddedCollectionSearchClient(t *testing.T) {
 	wantVisible := selection
 	wantVisible.DetailFields.PrivateValues = false
 	result, visible, err := client.Search(ctx, actor, collection_search_record.WhereClause{}, QueryOptions{Projection: &selection})
-	args := []any{defaultPostgresSearchPageSize, int64(0), []string{"content", "counts"}, []string{"content", "labels"},
+	args := []any{defaultSearchPageSize, int64(0), []string{"content", "counts"}, []string{"content", "labels"},
 		[]string{"content", "numbers"}, []string{"content", "values"}}
 	if err != nil || result.Total != 5 || len(result.Data) != 5 || visible != wantVisible ||
 		!slices.Equal(calls, []string{"first", "second"}) || !reflect.DeepEqual(trace.Arguments, args) ||

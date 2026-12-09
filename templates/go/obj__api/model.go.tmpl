@@ -52,6 +52,15 @@ type QueryOptions struct {
     Skip int
 }
 
+const defaultSearchPageSize = 100
+
+func (qo QueryOptions) searchLimit() int {
+    if qo.Limit <= 0 {
+        return defaultSearchPageSize
+    }
+    return qo.Limit
+}
+
 func (qo *QueryOptions) GetProjection() Projection {
     if qo.Projection == nil {
         return NewProjection(true)

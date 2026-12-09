@@ -37,7 +37,7 @@ func (m *mongoClient) Search(ctx context.Context, where WhereClause, options Que
             {{- range ListRefFields $object }}
             {{ .Name | UCC | TrimIdSuffix }}Projection: projection.{{ .Name | UCC | TrimIdSuffix }},
             {{- end }}
-            Limit: options.Limit,
+            Limit: options.searchLimit(),
             Skip: options.Skip,
         },
     )

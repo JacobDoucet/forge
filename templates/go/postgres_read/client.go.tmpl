@@ -217,7 +217,6 @@ func postgres{{.Method}}SearchShape(where model.WhereClause, options QueryOption
 
 {{- end}}
 
-const defaultPostgresSearchPageSize = 100
 
 {{- if .SupportsSearch }}
 func (client *postgresMutationClient) Search(ctx context.Context, actor permissions.Actor, where model.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
@@ -364,11 +363,7 @@ type postgresSearchPage struct {
 }
 
 func preparePostgresSearchOptions(ctx context.Context, authority record.SearchAuthority, where model.WhereClause, options QueryOptions) (postgresSearchPage, error) {
-    limit := options.Limit
-    if limit <= 0 {
-        limit = defaultPostgresSearchPageSize
-    }
-    bounds := postgres_read.PageBounds{Limit: limit, Offset: max(options.Skip, 0)}
+    bounds := postgres_read.PageBounds{Limit: options.searchLimit(), Offset: max(options.Skip, 0)}
     page, err := preparePostgresSearchPage(ctx, authority, where, options.GetProjection(), options.Sort, bounds)
     page.skip = options.Skip
     return page, err
