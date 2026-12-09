@@ -15,7 +15,7 @@ func genNestedLookup(o types.Object, registry types.Registry) ([]byte,error) {
 	var indexes []types.Index
 	names:=map[string]bool{"Id":true}
 	for _,idx:=range o.Indexes{
-		if !idx.Unique {continue}
+		if !idx.Unique || !idx.ExposesLookup() {continue}
 		name:=utils.UCC(idx.Name)
 		if names[name] {return nil,fmt.Errorf("colliding unique lookup name %s",name)}
 		names[name]=true

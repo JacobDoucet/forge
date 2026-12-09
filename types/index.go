@@ -15,6 +15,7 @@ type Index struct {
 	Expiration  bool         `yaml:"expiration"`
 	Fields      []IndexField `yaml:"fields"`
 	IncludeNull bool         `yaml:"includeNull"`
+	Lookup      *bool        `yaml:"lookup,omitempty"`
 	Where       yaml.Node    `yaml:"where,omitempty"`
 	mongoOnly   bool
 }
@@ -26,6 +27,10 @@ type IndexField struct {
 	Name  string `yaml:"name"`
 	Order int    `yaml:"order"`
 }
+
+// ExposesLookup reports whether an index participates in generated lookup APIs.
+// Physical schema generation always retains the declared index.
+func (i Index) ExposesLookup() bool { return i.Lookup == nil || *i.Lookup }
 
 // HasNestedFields identifies indexes whose keys are embedded persisted paths.
 func (i Index) HasNestedFields() bool {

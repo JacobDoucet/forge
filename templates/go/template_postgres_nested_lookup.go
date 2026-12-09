@@ -22,10 +22,14 @@ func renderPostgresNestedLookups(params GenParams, model types.Object, table pos
 	for _, field := range predicate.SearchDocuments {
 		searchable[field.Name] = !field.ProjectionOnly && !field.ListScalarMember && field.Encode != ""
 	}
+	enabled := make(map[string]bool, len(model.Indexes))
+	for _, index := range model.Indexes {
+		enabled[index.Name] = index.ExposesLookup()
+	}
 	var lookups []postgresNestedLookup
 	seen := map[string]bool{"SelectById": true}
 	for _, index := range table.Indexes {
-		if !index.Unique || len(index.Keys) != 1 || len(index.Predicates) != 0 {
+		if !enabled[index.DeclaredName] || !index.Unique || len(index.Keys) != 1 || len(index.Predicates) != 0 {
 			continue
 		}
 		key := index.Keys[0]

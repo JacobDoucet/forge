@@ -8,6 +8,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/audit_record_api"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/physical_record_mongo"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
 	"example.com/forge-bootstrap-fixture/generated/work_record_mongo"
 	"go.mongodb.org/mongo-driver/bson"
@@ -30,6 +31,9 @@ func bindContractOptionsFixture(t *testing.T, ctx context.Context, options *api.
 	}
 	directory, work := fixtureMongo(t, ctx), fixtureMongo(t, ctx)
 	if err := work_record_mongo.CreateIndexes(ctx, work); err != nil {
+		t.Fatal(err)
+	}
+	if err := physical_record_mongo.CreateIndexes(ctx, work); err != nil {
 		t.Fatal(err)
 	}
 	bindings := api.StoreBindings{

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,8 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/mutation"
 	workFields "example.com/forge-bootstrap-fixture/generated/mutation/fields/work_record"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"example.com/forge-bootstrap-fixture/generated/physical_record"
+	"example.com/forge-bootstrap-fixture/generated/physical_record_api"
 	"example.com/forge-bootstrap-fixture/generated/scope_link"
 	"example.com/forge-bootstrap-fixture/generated/scope_link_api"
 	"example.com/forge-bootstrap-fixture/generated/scope_record"
@@ -895,5 +898,30 @@ func TestStoreEngineContractCommonRootOptions(t *testing.T) {
 	}
 	if got := readStored(created.Id); got.label != "configured lifecycle" || got.updater != actor.GetActorId() {
 		t.Fatalf("configured Update left %+v", got)
+	}
+}
+
+func TestStoreEngineContractPhysicalOnlyIndex(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	root, _, _, _ := bindContractFixture(t, ctx)
+	client := root.PhysicalRecord()
+	if _, exposesLookup := reflect.TypeOf(client).MethodByName("SelectByByKey"); exposesLookup {
+		t.Fatal("physical-only index generated an optional lookup")
+	}
+	actor := &tenantActor{super: true}
+	create := func() (physical_record.Model, physical_record.Projection, error) {
+		return client.Create(ctx, actor, physical_record.Model{Key: "unique value"}, physical_record.Projection{Key: true})
+	}
+	first, _, err := create()
+	if err != nil || first.Id == "" {
+		t.Fatalf("first indexed write returned %+v, %v", first, err)
+	}
+	if _, _, err := create(); err == nil || errors.Is(err, mutation.ErrUnknownOutcome) {
+		t.Fatalf("physical constraint returned %v for a duplicate", err)
+	}
+	result, _, err := client.Search(ctx, actor, physical_record.WhereClause{}, physical_record_api.QueryOptions{})
+	if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].Id != first.Id {
+		t.Fatalf("physical index storage verification returned %+v, %v", result, err)
 	}
 }

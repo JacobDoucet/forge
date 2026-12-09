@@ -32,6 +32,8 @@ HTTP and MCP write handlers now use the fields actually supplied by the caller. 
 
 Named-store composition can use the same per-model options on both bindings. Ordinary hooks are configured without opting in to typed mutations. A non-nil typed mutation configuration makes the optional capability discoverable through the same generated helper. The earlier constructors retain their original discovery and hook configuration behavior. [Named-store lifecycle options #426](https://github.com/JacobDoucet/forge/issues/426)
 
+The Go generator validates required client operations and requested routes before writing output. An unavailable PostgreSQL operation reports its model and field, index or route path. A declared index can use `lookup: false` to omit optional generated lookup methods and routes while keeping its physical constraint. Existing declarations retain their lookup defaults. [Composition eligibility #428](https://github.com/JacobDoucet/forge/issues/428)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)
