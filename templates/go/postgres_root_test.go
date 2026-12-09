@@ -150,7 +150,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 	}
 	modelNames := []string{"AuditRecord", "WorkRecord", "worker"}
 	if mixed {
-		modelNames = append(modelNames, "DirectoryRecord")
+		modelNames = append(modelNames, "DirectoryRecord", "ProfileRecord")
 	}
 	for _, enum := range append(registry.GetEventEnums(), types.Enum{
 		Name: "Model", Type: types.FieldTypeString, Values: modelNames,
@@ -248,6 +248,15 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 	objects = append(objects, work, worker, audit, actorRole)
 	if mixed {
 		objects = append(objects, types.Object{
+			Name: "ProfileRecord",
+			Fields: append(fields(),
+				types.Field{Name: "labels", Type: "KeyVal<string>"},
+				types.Field{Name: "counts", Type: "KeyVal<int64>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+			),
+			Collection:  []types.Collection{{Type: "postgres", Name: "profile_records", Store: "audit"}},
+			Permissions: permissions,
+			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
+		}, types.Object{
 			Name:        "DirectoryRecord",
 			Fields:      fields(),
 			Collection:  []types.Collection{{Type: "mongo", Name: "records", Store: "directory"}},
