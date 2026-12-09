@@ -227,7 +227,6 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 				}
 				return "." + strings.Join(opts, ".\n")
 			},
-			"IsNestedIndexField": func(field types.IndexField) bool { return strings.Contains(field.Name, ".") },
 			"GetIndexFieldSortParam": func(field types.IndexField) string {
 				return field.FormatSortParam()
 			},

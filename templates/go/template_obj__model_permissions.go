@@ -112,8 +112,8 @@ func newObjModelPermissionsGenerator(registry types.Registry, source string, sea
 					}
 					return strings.Join(checks, " || ")
 				},
-				"NestedSearchSortReads": func(obj types.Object) []nestedSearchSortRead {
-					return nestedSearchSortReads(obj, registry)
+				"SearchSortReads": func(obj types.Object) []searchSortRead {
+					return searchSortReads(obj, registry)
 				},
 				"HasPermissions": func(obj types.Object) bool {
 					return len(obj.Permissions.Read) > 0 || len(obj.Permissions.Write) > 0 || len(listRBACReadRoles(obj)) > 0 || len(listRBACWriteRoles(obj)) > 0
@@ -287,33 +287,24 @@ func unconditionalSearchRead(grants []types.ObjectPermissionsDef) string {
 	return strings.Join(checks, " || ")
 }
 
-type nestedSearchSortRead struct {
+type searchSortRead struct {
 	Property string
 	Allowed  string
 }
 
-func nestedSearchSortReads(model types.Object, registry types.Registry) []nestedSearchSortRead {
-	var fields []nestedSearchSortRead
+func searchSortReads(model types.Object, registry types.Registry) []searchSortRead {
+	var fields []searchSortRead
 	for _, indexField := range templates.ListAllIndexFields(model) {
 		path := strings.Split(indexField.Name, ".")
-		if len(path) == 1 {
-			field, ok := model.GetField(path[0])
-			if !ok {
-				continue
-			}
-			if _, embedded := mutationEmbedded(field, registry); !embedded {
-				continue
-			}
-		}
-		fields = append(fields, nestedSearchSortRead{
+		fields = append(fields, searchSortRead{
 			Property: indexField.FormatSortParam(),
-			Allowed:  nestedSearchSortPath(model, registry, path),
+			Allowed:  searchSortPath(model, registry, path),
 		})
 	}
 	return fields
 }
 
-func nestedSearchSortPath(model types.Object, registry types.Registry, path []string) string {
+func searchSortPath(model types.Object, registry types.Registry, path []string) string {
 	projection := "visible"
 	checks := make([]string, 0, len(path))
 	for i, name := range path {
@@ -323,6 +314,9 @@ func nestedSearchSortPath(model types.Object, registry types.Registry, path []st
 		}
 		access := projection + "." + utils.UCC(field.Name)
 		checks = append(checks, access)
+		if i == 0 && len(field.Permissions.Read) > 0 {
+			checks = append(checks, "("+unconditionalSearchRead(field.Permissions.Read)+")")
+		}
 		child, embedded := mutationEmbedded(field, registry)
 		if i == len(path)-1 {
 			if embedded {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/directory_record"
 	"example.com/forge-bootstrap-fixture/generated/directory_record_api"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
@@ -88,6 +89,8 @@ func TestMixedSharedSearch(t *testing.T) {
 		query              filter
 		limit, skip, total int
 		want               []row
+		labelSort          int8
+		secretSort, idOnly bool
 	}
 	type result struct {
 		rows        []row
@@ -104,11 +107,20 @@ func TestMixedSharedSearch(t *testing.T) {
 				NoteGte: tc.query.noteGte, NoteLt: tc.query.noteLt, NoteNin: tc.query.noteNin,
 			}
 			projection := work_record_api.NewProjection(false)
-			projection.Id, projection.Label, projection.Note, projection.Secret = true, true, true, true
+			projection.Id = true
+			if !tc.idOnly {
+				projection.Label, projection.Note, projection.Secret = true, true, true
+			}
+			sort := work_record.SortParams{Label: tc.labelSort}
+			if tc.secretSort {
+				sort.Secret = 1
+			} else if sort.Label == 0 {
+				sort.Label = 1
+			}
 			page, visible, err := root.WorkRecord().Search(ctx, actor, query, work_record_api.QueryOptions{
-				Projection: &projection, Sort: work_record.SortParams{Label: 1}, Limit: tc.limit, Skip: tc.skip,
+				Projection: &projection, Sort: sort, Limit: tc.limit, Skip: tc.skip,
 			})
-			projection.Secret = showSecret
+			projection.Secret = !tc.idOnly && showSecret
 			result := result{total: page.Total, skip: page.Skip, visible: visible == projection}
 			for _, record := range page.Data {
 				result.rows = append(result.rows, row{id: record.Id, label: record.Label, note: record.Note, secret: record.Secret, tenant: record.TenantId})
@@ -121,11 +133,20 @@ func TestMixedSharedSearch(t *testing.T) {
 				NoteGte: tc.query.noteGte, NoteLt: tc.query.noteLt, NoteNin: tc.query.noteNin,
 			}
 			projection := directory_record_api.NewProjection(false)
-			projection.Id, projection.Label, projection.Note, projection.Secret = true, true, true, true
+			projection.Id = true
+			if !tc.idOnly {
+				projection.Label, projection.Note, projection.Secret = true, true, true
+			}
+			sort := directory_record.SortParams{Label: tc.labelSort}
+			if tc.secretSort {
+				sort.Secret = 1
+			} else if sort.Label == 0 {
+				sort.Label = 1
+			}
 			page, visible, err := root.DirectoryRecord().Search(ctx, actor, query, directory_record_api.QueryOptions{
-				Projection: &projection, Sort: directory_record.SortParams{Label: 1}, Limit: tc.limit, Skip: tc.skip,
+				Projection: &projection, Sort: sort, Limit: tc.limit, Skip: tc.skip,
 			})
-			projection.Secret = showSecret
+			projection.Secret = !tc.idOnly && showSecret
 			result := result{total: page.Total, skip: page.Skip, visible: visible == projection}
 			for _, record := range page.Data {
 				result.rows = append(result.rows, row{id: record.Id, label: record.Label, note: record.Note, secret: record.Secret, tenant: record.TenantId})
@@ -145,6 +166,9 @@ func TestMixedSharedSearch(t *testing.T) {
 		{name: "page sorted before offset", limit: 1, skip: 1, total: 3, want: []row{second}},
 		{name: "filtered total before offset", query: filter{labelIn: &labels}, limit: 1, skip: 1, total: 2, want: []row{second}},
 		{name: "empty page retains exact total", limit: 1, skip: 3, total: 3},
+		{name: "ascending by omitted label", idOnly: true, limit: 1, total: 3, want: []row{{id: first.id}}},
+		{name: "descending by omitted label", idOnly: true, labelSort: -1, limit: 1, total: 3, want: []row{{id: absent.id}}},
+		{name: "offset by omitted label", idOnly: true, labelSort: -1, limit: 1, skip: 2, total: 3, want: []row{{id: first.id}}},
 	}
 	for _, backend := range backends {
 		t.Run(backend.name, func(t *testing.T) {
@@ -155,6 +179,16 @@ func TestMixedSharedSearch(t *testing.T) {
 			if err != nil || !got.visible || got.total != tc.total || !slices.Equal(got.rows, tc.want) {
 				t.Fatalf("positive projection control returned %+v, %v", got, err)
 			}
+			t.Run("omitted protected sort key", func(t *testing.T) {
+				tc := searchCase{query: filter{labelEq: &exact}, secretSort: true, idOnly: true}
+				if _, err := backend.search(tc, &tenantActor{}, false); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+					t.Fatalf("protected sort returned %v, want unauthorized", err)
+				}
+				got, err := backend.search(tc, permissions.NewSuperActor(), true)
+				if err != nil || !got.visible || got.total != 1 || !slices.Equal(got.rows, []row{{id: absent.id}}) {
+					t.Fatalf("authorized protected sort returned %+v, %v", got, err)
+				}
+			})
 			for _, tc := range scenarios {
 				t.Run(tc.name, func(t *testing.T) {
 					got, err := backend.search(tc, &tenantActor{}, false)
