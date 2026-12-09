@@ -35,13 +35,16 @@ func (key IndexKey) SQL() string {
 	for i, part := range key.JSONPath {
 		path[i] = quoteText(part)
 	}
-	member := "pg_catalog.jsonb_extract_path(" + key.Column.SQL() + ", " + strings.Join(path, ", ") + ")"
+	member := "NULLIF(pg_catalog.jsonb_extract_path(" + key.Column.SQL() + ", " + strings.Join(path, ", ") + "), 'null'::pg_catalog.jsonb)"
+	if key.jsonKind == Boolean {
+		return "(" + member + "::pg_catalog.bool)"
+	}
 	cast := "pg_catalog.int8"
 	if key.jsonKind == Int32 {
 		cast = "pg_catalog.int4"
 	}
 	// Cast through JSON text so strings and fractions are rejected as integers.
-	return "(NULLIF(" + member + ", 'null'::pg_catalog.jsonb)::pg_catalog.text::" + cast + ")"
+	return "(" + member + "::pg_catalog.text::" + cast + ")"
 }
 
 // EqualityOnKeysImpliesPredicate reports whether a non-null equality on
@@ -118,13 +121,15 @@ func planIndexKeys(columns map[string]Column, index types.Index, model types.Obj
 		if nested {
 			leaf, err := types.ResolveIndexField(registry, model, field.Name)
 			switch types.FieldType(leaf.Type) {
+			case types.FieldTypeBool:
+				jsonKind = Boolean
 			case types.FieldTypeInt32:
 				jsonKind = Int32
 			case types.FieldTypeInt, types.FieldTypeInt64:
 				jsonKind = Int64
 			}
 			if !ok || column.Array || column.Kind != JSONObject || err != nil || jsonKind == 0 {
-				return nil, fmt.Errorf("key %q must name a top-level scalar column or an embedded integer leaf", field.Name)
+				return nil, fmt.Errorf("key %q must name a top-level scalar column or a supported embedded integer or boolean leaf", field.Name)
 			}
 			path = strings.Split(rest, ".")
 		} else if !ok || column.Array || column.Kind == JSONObject || column.Kind == JSONObjectList {
