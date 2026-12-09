@@ -323,7 +323,8 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
             }
         }
         {{- else if $field.MapElements}}
-        members, err := postgres_json_map.DecodeValues(member{{$index}}, projectedMapEntry({{$field.Required}},
+        members, err := postgres_json_map.DecodeValues(member{{$index}}, projectedMapEntry(
+            []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
             postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}})))
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: invalid projected JSONB map member", {{quote $field.Name}})
@@ -332,9 +333,11 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
             if err := ensurePageMap(&row.{{$field.Root}}, members); err != nil {
                 return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
             }
-            for key, member := range members {
-                if member != nil {
-                    row.{{$field.Root}}[key].{{$field.Accessor}} = *member
+            for key, projected := range members {
+                if projected != nil {
+                    member := *projected
+                    parent0 := row.{{$field.Root}}[key]
+                    {{- template "assignProjectedPath" $field}}
                 }
             }
         }
@@ -385,13 +388,13 @@ func ensurePageList[T any](destination *[]T, count int) error {
 {{- end}}
 
 {{- if .HasMapPageMembers}}
-func projectedMapEntry[T any](required bool, decode func([]byte) (*T, error)) func([]byte) (*postgres_document.Field[T], error) {
-    return func(data []byte) (*postgres_document.Field[T], error) {
-        member, err := postgres_document.DecodeProjectedMember(data, nil, required, decode)
-        if err != nil || member.Parents != 1 {
+func projectedMapEntry[T any](parents []bool, required bool, decode func([]byte) (*T, error)) func([]byte) (*postgres_document.ProjectedMember[T], error) {
+    return func(data []byte) (*postgres_document.ProjectedMember[T], error) {
+        member, err := postgres_document.DecodeProjectedMember(data, parents, required, decode)
+        if err != nil || member.Parents == 0 {
             return nil, fmt.Errorf("invalid projected JSONB map member")
         }
-        return &member.Value, nil
+        return &member, nil
     }
 }
 
