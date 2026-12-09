@@ -1,6 +1,6 @@
 import { searchAuditRecords, selectAuditRecordById } from './generated/api/audit-record-endpoints';
 import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
-import { searchProfileRecords, selectProfileRecordById } from './generated/api/profile-record-endpoints';
+import { searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById } from './generated/api/profile-record-endpoints';
 import { searchWorkRecords, selectWorkRecordById } from './generated/api/work-record-endpoints';
 
 type Equal<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
@@ -18,6 +18,7 @@ type AuditSearch = Parameters<typeof searchAuditRecords>[0];
 type AuditLookupRow = Awaited<ReturnType<typeof selectAuditRecordById>>['auditRecord'];
 type ProfileSearch = Parameters<typeof searchProfileRecords>[0];
 type ProfileLookupRow = Awaited<ReturnType<typeof selectProfileRecordById>>['profileRecord'];
+type ProfileUniqueRow = Awaited<ReturnType<typeof selectProfileRecordByByCode>>['profileRecord'];
 
 export type MixedReadContract = [
     Expect<Equal<WorkSearch, DirectorySearch>>,
@@ -26,6 +27,7 @@ export type MixedReadContract = [
     Expect<Equal<WorkLookupRow, DirectoryLookupRow>>,
     Expect<Equal<NonNullable<NonNullable<AuditLookupRow>['tags']>, string[]>>,
     Expect<Equal<NonNullable<NonNullable<ProfileLookupRow>['labels']>, Record<string, string>>>,
+    Expect<Equal<ProfileUniqueRow, ProfileLookupRow>>,
 ];
 
 export const mixedSearch = {

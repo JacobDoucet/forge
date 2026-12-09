@@ -13,6 +13,7 @@ const {
 } = require(process.argv[4]);
 const {
     searchProfileRecords,
+    selectProfileRecordByByCode,
     selectProfileRecordById,
 } = require(process.argv[5]);
 
@@ -137,6 +138,9 @@ async function checkProfileAdapter() {
         mockPost('/profiles/id/' + id, { projection: maps }, record);
         assert.deepEqual(await selectProfileRecordById({ baseUrl, id, projection: maps }), record);
     }
+    const unique = { profileRecord: { id: populated, labels } };
+    mockPost('/profiles/code/profile-code', { projection: maps }, unique);
+    assert.deepEqual(await selectProfileRecordByByCode({ baseUrl, code: 'profile-code', projection: maps }), unique);
     const idOnly = { id: true };
     const unselected = { profileRecord: { id: populated } };
     mockPost('/profiles/id/' + populated, { projection: idOnly }, unselected);

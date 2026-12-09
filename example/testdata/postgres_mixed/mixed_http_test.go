@@ -64,11 +64,11 @@ func newMixedReadFixture(t *testing.T, ctx context.Context, options api.Postgres
 		t.Fatal(err)
 	}
 	profileTable := pgx.Identifier{audit.Schema, "profile_records"}.Sanitize()
-	if _, err := audit.Pool.Exec(ctx, "INSERT INTO "+profileTable+`(id,label,"tenantId",secret,labels,counts) VALUES
-		($1,'blank','alpha','hidden',NULL,'{"hidden":9007199254740993}'),
-		($2,'blank','alpha','hidden','{}','{"hidden":9007199254740993}'),
-		($3,'matched','beta','hidden','{"$key":"foreign"}','{"hidden":9007199254740993}'),
-		($4,'matched','alpha','hidden','{"$key":"kept","literal.key":""}','{"hidden":9007199254740993}')`,
+	if _, err := audit.Pool.Exec(ctx, "INSERT INTO "+profileTable+`(id,label,"tenantId",secret,labels,counts,code) VALUES
+		($1,'blank','alpha','hidden',NULL,'{"hidden":9007199254740993}',NULL),
+		($2,'blank','alpha','hidden','{}','{"hidden":9007199254740993}',NULL),
+		($3,'matched','beta','hidden','{"$key":"foreign"}','{"hidden":9007199254740993}','foreign-code'),
+		($4,'matched','alpha','hidden','{"$key":"kept","literal.key":""}','{"hidden":9007199254740993}','profile-code')`,
 		mixedReadFirstID, mixedReadSecondID, mixedReadForeignID, mixedReadMapID); err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +266,12 @@ func TestMixedHTTPReads(t *testing.T) {
 		if err := json.Unmarshal(unselected.Body.Bytes(), &payload); err != nil || unselected.Code != http.StatusOK ||
 			!reflect.DeepEqual(payload["profileRecord"], map[string]any{"id": mixedReadMapID}) {
 			t.Fatalf("unselected profile maps returned %d %s, decode error %v", unselected.Code, unselected.Body.String(), err)
+		}
+		unique := request(http.MethodPost, "/profiles/code/profile-code", mapProjection)
+		payload = nil
+		if err := json.Unmarshal(unique.Body.Bytes(), &payload); err != nil || unique.Code != http.StatusOK ||
+			!reflect.DeepEqual(payload["profileRecord"], map[string]any{"id": mixedReadMapID, "labels": literal}) {
+			t.Fatalf("unique profile lookup returned %d %s, decode error %v", unique.Code, unique.Body.String(), err)
 		}
 		for _, tc := range []struct {
 			body, id    string

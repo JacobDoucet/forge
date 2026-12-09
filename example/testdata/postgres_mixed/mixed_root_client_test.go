@@ -98,7 +98,7 @@ func TestMixedRootClient(t *testing.T) {
 		t.Fatalf("MongoDB-only constructor exposed a partial root: %v, %v", client, err)
 	}
 
-	searchCalls, auditLookupHooks := 0, 0
+	searchCalls, auditLookupHooks, profileLookupHooks := 0, 0, 0
 	root, err := api.NewMixedStoreBackedClient(ctx, bindings, api.PostgresClientOptions{
 		WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
 			OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
@@ -134,6 +134,39 @@ func TestMixedRootClient(t *testing.T) {
 					auditLookupHooks++
 					if len(value.Tags) == 0 || value.Tags[0] != "kept" {
 						t.Fatalf("the preceding unique lookup hook changed the returned tags: %+v", value)
+					}
+					return nil
+				},
+			},
+		}},
+		ProfileRecord: profile_record_api.PostgresClientOptions{Hooks: []profile_record_api.Hooks{
+			{
+				OnBeforeSelectByByCode: func(_ context.Context, _ permissions.Actor, query profile_record.SelectByByCodeQuery, projection profile_record_api.Projection) (profile_record.SelectByByCodeQuery, profile_record_api.Projection, error) {
+					if query.Code == "alias" {
+						query.Code = "profile-code"
+					}
+					return query, projection, nil
+				},
+				OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where profile_record.WhereClause, options profile_record_api.QueryOptions) (profile_record.WhereClause, profile_record_api.QueryOptions, error) {
+					if where.CodeEq != nil && *where.CodeEq == "broaden" {
+						where.CodeEq = nil
+					}
+					return where, options, nil
+				},
+				OnSelectByByCode: func(_ context.Context, _ permissions.Actor, value profile_record_api.Model, _ profile_record_api.Projection, _ error) error {
+					profileLookupHooks++
+					if value.Labels == nil {
+						t.Fatalf("unique lookup hook lost the map: %+v", value)
+					}
+					value.Labels["$literal"] = "first hook"
+					return nil
+				},
+			},
+			{
+				OnSelectByByCode: func(_ context.Context, _ permissions.Actor, value profile_record_api.Model, _ profile_record_api.Projection, _ error) error {
+					profileLookupHooks++
+					if value.Labels["$literal"] != "kept" {
+						t.Fatalf("the preceding unique lookup hook changed the returned map: %+v", value)
 					}
 					return nil
 				},
@@ -212,6 +245,9 @@ func TestMixedRootClient(t *testing.T) {
 		t.Fatalf("native-array unique lookup invoked %d hooks, want 2", auditLookupHooks)
 	}
 	checkScalarMapProfileClient(t, ctx, client.ProfileRecord(), actor, postgres)
+	if profileLookupHooks != 2 {
+		t.Fatalf("scalar-map unique lookup invoked %d hooks, want 2", profileLookupHooks)
+	}
 }
 
 func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit_record_api.Client, actor permissions.Actor, bindings postgres_schema.StoreBindings) {
@@ -299,8 +335,11 @@ func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit
 
 func checkScalarMapProfileClient(t *testing.T, ctx context.Context, client profile_record_api.Client, actor permissions.Actor, bindings postgres_schema.StoreBindings) {
 	t.Helper()
-	selected := profile_record.Projection{Label: true, TenantId: true, Labels: true, Counts: true}
-	input := profile_record.Model{Label: "scalar map", TenantId: "beta", Counts: map[string]int64{"exact": 9007199254740993}}
+	selected := profile_record.Projection{Label: true, TenantId: true, Code: true, Secret: true, Labels: true, Counts: true}
+	input := profile_record.Model{
+		Label: "scalar map", TenantId: "beta", Code: "foreign-code", Secret: "protected-key",
+		Counts: map[string]int64{"exact": 9007199254740993},
+	}
 	if _, _, err := client.Create(ctx, actor, input, selected); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
 		t.Fatalf("cross-tenant profile Create returned %v", err)
 	}
@@ -308,7 +347,7 @@ func checkScalarMapProfileClient(t *testing.T, ctx context.Context, client profi
 	if err != nil || foreign.Id == "" {
 		t.Fatalf("authorized foreign fixture Create returned %+v and %v", foreign, err)
 	}
-	input.TenantId = "alpha"
+	input.TenantId, input.Code = "alpha", "profile-code"
 	created, visible, err := client.Create(ctx, actor, input, selected)
 	if err != nil || created.Id == "" || created.Created.ActorId != actor.GetActorId() || created.TenantId != "alpha" ||
 		!visible.Labels || visible.Counts || created.Labels != nil || created.Counts != nil {
@@ -347,6 +386,30 @@ func checkScalarMapProfileClient(t *testing.T, ctx context.Context, client profi
 	if err != nil || page.Total != 1 || len(page.Data) != 1 || page.Data[0].Id != created.Id ||
 		!maps.Equal(page.Data[0].Labels, labels) || visiblePage.Counts {
 		t.Fatalf("profile Search returned %+v, %+v and %v", page, visiblePage, err)
+	}
+	checkUniqueRow := func(value profile_record_api.Model, visible profile_record_api.Projection, err error) {
+		t.Helper()
+		if err != nil || value.Id != created.Id || !maps.Equal(value.Labels, labels) ||
+			!visible.Labels || visible.Counts || value.Counts != nil {
+			t.Fatalf("profile unique lookup returned %+v, %+v and %v", value, visible, err)
+		}
+	}
+	checkUniqueRow(client.SelectByByCode(ctx, actor, profile_record.SelectByByCodeQuery{Code: "alias"}, projection))
+	checkUniqueRow(client.SelectByByOwnerCode(ctx, actor, profile_record.SelectByByOwnerCodeQuery{TenantId: "alpha", Code: input.Code}, projection))
+	secretKey := profile_record.SelectByBySecretCodeQuery{Secret: input.Secret, Code: input.Code}
+	if _, _, err := client.SelectByBySecretCode(ctx, actor, secretKey, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Fatalf("protected map-model unique key returned %v", err)
+	}
+	onlyLabels := profile_record_api.NewProjection(false)
+	onlyLabels.Labels = true
+	checkUniqueRow(client.SelectByBySecretCode(ctx, &tenantActor{super: true}, secretKey, onlyLabels))
+	if _, _, err := client.SelectByByOwnerCode(ctx, actor, profile_record.SelectByByOwnerCodeQuery{TenantId: "beta", Code: "foreign-code"}, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+		t.Fatalf("cross-tenant profile compound lookup returned %v", err)
+	}
+	for _, code := range []string{"malformed\x00", "broaden"} {
+		if _, _, err := client.SelectByByCode(ctx, actor, profile_record.SelectByByCodeQuery{Code: code}, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeInvalidRequest {
+			t.Fatalf("invalid profile unique lookup %q returned %v", code, err)
+		}
 	}
 
 	audit, work := bindings["audit"], bindings["work"]

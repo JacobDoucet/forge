@@ -105,6 +105,8 @@ objects:
       - *recordLabel
       - *recordTenant
       - *recordSecret
+      - name: code
+        type: string
       - name: labels
         type: KeyVal<string>
       - name: counts
@@ -117,6 +119,26 @@ objects:
     collection:
       - name: profile_records
         store: audit
+    indexes:
+      - name: by_code
+        unique: true
+        fields:
+          - name: code
+      - name: by_owner_code
+        unique: true
+        fields:
+          - name: tenantId
+          - name: code
+      - name: by_secret_code
+        unique: true
+        fields:
+          - name: secret
+          - name: code
+        where:
+          - field: secret
+            op: present
+          - field: code
+            op: present
   - name: DirectoryRecord
     http:
       endpoint: directory

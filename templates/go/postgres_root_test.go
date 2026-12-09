@@ -247,9 +247,10 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 	}
 	objects = append(objects, work, worker, audit, actorRole)
 	if mixed {
-		objects = append(objects, types.Object{
+		profile := types.Object{
 			Name: "ProfileRecord",
 			Fields: append(fields(),
+				types.Field{Name: "code", Type: "string"},
 				types.Field{Name: "labels", Type: "KeyVal<string>"},
 				types.Field{Name: "counts", Type: "KeyVal<int64>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			),
@@ -258,7 +259,27 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 			MCP:         types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}},
 			Permissions: permissions,
 			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
-		}, types.Object{
+		}
+		const profileIndexes = `
+- name: by_code
+  unique: true
+  fields: [{name: code}]
+- name: by_owner_code
+  unique: true
+  fields: [{name: tenantId}, {name: code}]
+- name: by_secret_code
+  unique: true
+  fields: [{name: secret}, {name: code}]
+  where:
+    - field: secret
+      op: present
+    - field: code
+      op: present
+`
+		if err := yaml.Unmarshal([]byte(profileIndexes), &profile.Indexes); err != nil {
+			t.Fatal(err)
+		}
+		objects = append(objects, profile, types.Object{
 			Name:        "DirectoryRecord",
 			Fields:      fields(),
 			Collection:  []types.Collection{{Type: "mongo", Name: "records", Store: "directory"}},

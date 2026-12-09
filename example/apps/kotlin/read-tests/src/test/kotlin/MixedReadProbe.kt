@@ -50,6 +50,12 @@ private suspend fun checkProfileReadClient(baseUrl: String) {
         ProfileRecordApiClient.SelectProfileRecordByIdParams(populated, ProfileRecordWithRefsProjection(id = true)),
     )
     assertNull(unselected.profileRecord.labels)
+    val unique = profiles.selectProfileRecordByByCode(
+        ProfileRecordApiClient.SelectProfileRecordByByCodeParams("profile-code", projection),
+    )
+    assertEquals(populated, unique.profileRecord.id)
+    assertEquals(literal, unique.profileRecord.labels)
+    assertNull(unique.profileRecord.counts)
     val missing = assertFailsWith<ApiError> {
         profiles.selectProfileRecordById(ProfileRecordApiClient.SelectProfileRecordByIdParams("000000000000000000000003", projection))
     }
