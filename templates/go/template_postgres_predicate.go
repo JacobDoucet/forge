@@ -44,6 +44,7 @@ type postgresPageMember struct {
 }
 
 type postgresPredicatePlan struct {
+	TestSupport             bool
 	Package, Model, PkgRoot string
 	Imports                 []string
 	Fields                  []postgresPredicateField

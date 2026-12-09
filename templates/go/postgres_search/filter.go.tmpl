@@ -2,17 +2,20 @@
 package {{.Package}}_api
 
 import (
-    "context"
     "fmt"
-
+    {{- if .TestSupport }}
+    "context"
     {{quote (print .PkgRoot "internal/postgres_binding")}}
-    {{quote (print .PkgRoot "internal/postgres_read")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
+    {{quote (print .PkgRoot "permissions")}}
+    {{- end }}
+
+    {{quote (print .PkgRoot "internal/postgres_read")}}
     model {{quote (print .PkgRoot .Package)}}
     mutation {{quote (print .PkgRoot "mutation/core")}}
-    {{quote (print .PkgRoot "permissions")}}
 )
 
+{{- if .TestSupport }}
 // preparePostgresSearchFilter prepares a filter under the actor's read scope.
 func preparePostgresSearchFilter(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, offset int) (string, []any, error) {
     predicate, err := postgresSearchPredicate(where)
@@ -21,6 +24,8 @@ func preparePostgresSearchFilter(ctx context.Context, store postgres_binding.Sto
     }
     return record.AuthorizeSearchFilter(ctx, store, actor, predicate, offset)
 }
+
+{{- end }}
 
 func postgresSearchPredicate(where model.WhereClause) (*mutation.Predicate, error) {
     var terms []mutation.Predicate

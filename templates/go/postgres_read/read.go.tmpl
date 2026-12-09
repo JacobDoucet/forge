@@ -10,12 +10,12 @@ import (
     "slices"
     "strings"
 
-    {{quote (print . "internal/postgres_auth")}}
-    {{quote (print . "internal/postgres_binding")}}
-    {{quote (print . "internal/postgres_predicate")}}
-    mutation {{quote (print . "mutation/core")}}
-    {{quote (print . "permissions")}}
-    {{quote (print . "persistence/postgres_value")}}
+    {{quote (print .PkgRoot "internal/postgres_auth")}}
+    {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{quote (print .PkgRoot "internal/postgres_predicate")}}
+    mutation {{quote (print .PkgRoot "mutation/core")}}
+    {{quote (print .PkgRoot "permissions")}}
+    {{quote (print .PkgRoot "persistence/postgres_value")}}
 )
 
 var ErrNotFound = errors.New("PostgreSQL record not found")
@@ -72,6 +72,7 @@ func OrderedSearchColumns(columns, searchOnly map[string]postgres_predicate.Colu
     return search
 }
 
+{{- if .TestSupport }}
 // AuthorizeSearchFilter combines a trusted read scope with a validated caller
 // predicate. offset reserves parameters already owned by the surrounding query.
 func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, storeName string, columns, searchColumns map[string]postgres_predicate.Column, pageMembers map[string]PageMember, policy mutation.AccessPolicy, actor permissions.Actor, predicate *mutation.Predicate, offset int) (string, []any, error) {
@@ -81,6 +82,8 @@ func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, st
     }
     return authority.compileSearchFilter(scope, predicate, searchColumns, pageMembers, offset)
 }
+
+{{- end }}
 
 func (authority Authority) compileSearchFilter(scope mutation.Predicate, predicate *mutation.Predicate, searchColumns map[string]postgres_predicate.Column, pageMembers map[string]PageMember, offset int) (string, []any, error) {
     filter, values, err := postgres_predicate.Compile(authority.columns, scope, offset)

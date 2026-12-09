@@ -183,22 +183,8 @@ func (m *mongoClient) Create(ctx context.Context, obj {{ $modelPkg }}.Model, pro
 }
 
 func (m *mongoClient) Update(ctx context.Context, obj {{ $modelPkg }}.Model, where {{ $modelPkg }}.WhereClause, projection {{ $modelPkg }}.Projection) ({{ $modelPkg }}.Model, error) {
-    mongoWhereClause, err := where.ToMongoWhereClause()
-    if err != nil {
-        return {{ $modelPkg }}.Model{}, err
-    }
-
-    updateRecord, err := obj.ToMongoRecord(projection)
-    if err != nil {
-        return {{ $modelPkg }}.Model{}, err
-    }
-
-    err = {{ $mongoPkg }}.Update(ctx, m.db, updateRecord, mongoWhereClause)
-    if err != nil {
-        return {{ $modelPkg }}.Model{}, err
-    }
-
-    return updateRecord.ToModel()
+    // Native calls enter through the scoped public wrapper.
+    return {{ $modelPkg }}.Model{}, mutation.ErrUnsupported
 }
 
 var mongoLegacyUpdateFields = map[string]mongocompiler.LegacyField{
@@ -387,15 +373,8 @@ func (m *mongoClient) authorizedDelete(ctx context.Context, actor permissions.Ac
 }
 
 func (m *mongoClient) Delete(ctx context.Context, id string) error {
-    oid, err := primitive.ObjectIDFromHex(id)
-    if err != nil {
-        return errors.Join(errors.New("invalid id"), err)
-    }
-    err = {{ $mongoPkg }}.Delete(ctx, m.db, oid)
-    if err != nil {
-        return err
-    }
-    return nil
+    // Native calls enter through the scoped public wrapper.
+    return mutation.ErrUnsupported
 }
 
 func FromMongoQueryResultData(r {{ $mongoPkg }}.Model) (Model, error) {

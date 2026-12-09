@@ -17,7 +17,7 @@ import (
 func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
 	registry := bootstrapRegistry(t, pkgRoot)
-	files, err := Gen(GenParams{Registry: registry, PkgRoot: pkgRoot, OutDir: "generated/"})
+	files, err := Gen(GenParams{Registry: registry, PkgRoot: pkgRoot, OutDir: "generated/", postgresTestSupport: true})
 	if err != nil {
 		t.Fatal(err)
 	}

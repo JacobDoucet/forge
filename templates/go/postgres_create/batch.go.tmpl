@@ -46,16 +46,11 @@ func AsBatchCreateClient(client Client) (BatchCreateClient, error) {
 func (client *postgresCreateClient) batchCreateAllowed() bool { return len(client.hooks) == 0 }
 
 func (client *postgresMutationClient) batchCreateAllowed() bool {
-    _, err := AsBatchCreateClient(client.Client)
-    return err == nil
+    return client.creator.batchCreateAllowed()
 }
 
 func (client *postgresMutationClient) CreateBatch(ctx context.Context, actor permissions.Actor, items []BatchCreateItem) ([]BatchCreateResult, error) {
-    batch, err := AsBatchCreateClient(client.Client)
-    if err != nil {
-        return nil, err
-    }
-    return batch.CreateBatch(ctx, actor, items)
+    return client.creator.CreateBatch(ctx, actor, items)
 }
 
 func (client *postgresCreateClient) CreateBatch(ctx context.Context, actor permissions.Actor, items []BatchCreateItem) ([]BatchCreateResult, error) {

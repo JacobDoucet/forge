@@ -34,6 +34,8 @@ Named-store composition can use the same per-model options on both bindings. Ord
 
 The Go generator validates required client operations and requested routes before writing output. An unavailable PostgreSQL operation reports its model and field, index or route path. A declared index can use `lookup: false` to omit optional generated lookup methods and routes while keeping its physical constraint. Existing declarations retain their lookup defaults. [Composition eligibility #428](https://github.com/JacobDoucet/forge/issues/428)
 
+Standard generation omits PostgreSQL fixture support and composes complete PostgreSQL model clients directly. The public custom-client stub remains available. MongoDB policy resolution uses the shared grant definitions, and the native permission wrapper keeps the guarded write paths. [Consolidation checkpoint #430](https://github.com/JacobDoucet/forge/issues/430)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

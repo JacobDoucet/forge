@@ -114,7 +114,7 @@ func PrepareDelete(ctx context.Context, collection *mongo.Collection, id primiti
     if mongo.SessionFromContext(ctx) != nil {
         return DeletePlan{}, mutation.ErrUnsupported
     }
-    access, actor := policy.core(), identity.core()
+    access, actor := policy, identity
     if field, ok := access.Fields["id"]; len(access.Write) == 0 || !ok || !actor.Allows(field.Read) {
         return DeletePlan{}, mutation.ErrUnauthorized
     }

@@ -21,7 +21,7 @@ func (client *postgresMutationClient) Delete(ctx context.Context, actor permissi
         }
         return nil
     }
-    id, err = beforeDelete(ctx, actor, client.deleteHooks, id, checkActor)
+    id, err = beforeDelete(ctx, actor, client.hooks, id, checkActor)
     if err != nil {
         return err
     }
@@ -29,7 +29,7 @@ func (client *postgresMutationClient) Delete(ctx context.Context, actor permissi
     if err != nil {
         return deleteFailure(err)
     }
-    if err := vetoDelete(ctx, actor, client.deleteHooks, plan.ID(), func() error {
+    if err := vetoDelete(ctx, actor, client.hooks, plan.ID(), func() error {
         matched, err := plan.Observe(ctx)
         if err != nil {
             return deleteFailure(err)

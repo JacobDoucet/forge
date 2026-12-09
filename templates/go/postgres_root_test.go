@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,14 @@ func generatePostgresRootProject(t *testing.T, params GenParams, constructor str
 		}
 		if len(params.MongoStores) == 0 && bytes.Contains(file.Data, []byte("go.mongodb.org/")) {
 			t.Fatalf("unexpected MongoDB dependency in %s", file.Path)
+		}
+		for _, helper := range []string{"func ReadSearchPage(", "func AuthorizeSearchFilter(", "func preparePostgresSearchFilter(", "func readPostgresSearchPage(", "func readPostgresSearchOptions("} {
+			if bytes.Contains(file.Data, []byte(helper)) {
+				t.Fatalf("application output contains fixture helper %s in %s", helper, file.Path)
+			}
+		}
+		if strings.HasSuffix(file.Path, "_api/mutation.go") && bytes.Contains(file.Data, []byte("UnimplementedClient")) {
+			t.Fatalf("fully composed PostgreSQL client has an unimplemented fallback in %s", file.Path)
 		}
 		writeRootFixtureFile(t, dir, file.Path, file.Data)
 	}
