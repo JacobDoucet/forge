@@ -796,3 +796,92 @@ func TestGeneratedDocumentListMemberPresence(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedDocumentListSelectById(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_list_lookup", trace)[record.StoreName]
+	worker := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	const exact = int64(9007199254740993)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,label,profiles,"privateProfiles")
+        VALUES ($1,'absent',NULL,NULL),($2,'empty','[]','[]'),
+        ($3,'present','[{"count":9007199254740993,"nullableText":"first","privateText":"hidden"},
+                        {"count":-2,"nullableText":null},
+                        {"count":9007199254740993,"nullableText":"first","privateText":"hidden"}]',
+                      '[{"count":7}]')`, absent, empty, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selection := NewProjection(false)
+	selection.Profiles, selection.PrivateProfiles = true, true
+	selection.ProfilesFields.Count, selection.ProfilesFields.NullableText, selection.ProfilesFields.PrivateText = true, true, true
+	selection.PrivateProfilesFields.Count = true
+	wantVisible := NewProjection(false)
+	wantVisible.Profiles = true
+	wantVisible.ProfilesFields.Count, wantVisible.ProfilesFields.NullableText = true, true
+	first := document.Model{Count: exact, NullableText: "first"}
+	presentList := []document.Model{first, {Count: -2}, first}
+	checkProjection := func(stage string, row Model, visible Projection) {
+		t.Helper()
+		var want []document.Model
+		switch row.Id {
+		case empty:
+			want = []document.Model{}
+		case present:
+			want = presentList
+		}
+		if visible != wantVisible || row.Label != "" || row.PrivateProfiles != nil || !reflect.DeepEqual(row.Profiles, want) {
+			t.Fatalf("%s received %+v, %+v", stage, row, visible)
+		}
+	}
+	var hooks []string
+	client, err := newPostgresMutationClient(store, MutationHooks{}, Hooks{
+		OnSearch: func(_ context.Context, _ permissions.Actor, result QueryResult, visible Projection, err error) error {
+			hooks = append(hooks, "search")
+			if err != nil || len(result.Data) != 1 || result.Total != 1 {
+				t.Fatalf("Search hook received %+v, %v", result, err)
+			}
+			row := result.Data[0]
+			checkProjection("Search hook", row, visible)
+			if row.Id == present {
+				row.Profiles[0].NullableText = "changed in Search"
+			}
+			return nil
+		},
+		OnSelectById: func(_ context.Context, _ permissions.Actor, row Model, visible Projection, _ error) error {
+			hooks = append(hooks, "first ID")
+			checkProjection("first ID hook", row, visible)
+			if row.Id == present {
+				row.Profiles[0].Count = -1
+			}
+			return nil
+		},
+	}, Hooks{
+		OnSelectById: func(_ context.Context, _ permissions.Actor, row Model, visible Projection, _ error) error {
+			hooks = append(hooks, "second ID")
+			checkProjection("second ID hook", row, visible)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{absent, empty, present} {
+		hooks, trace.Statement = nil, ""
+		row, visible, err := client.SelectById(ctx, worker, document_list_search_record.SelectByIdQuery{Id: id}, selection)
+		wantArgs := []any{1, int64(0), []string{"count"}, []string{"nullableText"}, id}
+		if err != nil || row.Id != id || !slices.Equal(hooks, []string{"search", "first ID", "second ID"}) ||
+			!reflect.DeepEqual(trace.Arguments, wantArgs) || strings.Contains(trace.Statement, `candidate."profiles"`) ||
+			strings.Contains(trace.Statement, `"privateProfiles"`) {
+			t.Fatalf("lookup %s returned %+v, %+v, %v, hooks %v, SQL %q, args %v", id, row, visible, err, hooks, trace.Statement, trace.Arguments)
+		}
+		checkProjection("caller", row, visible)
+	}
+}
