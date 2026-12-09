@@ -23,6 +23,7 @@ type IndexKey struct {
 	Column     Identifier
 	Descending bool
 	JSONPath   []string
+	jsonKind   ColumnKind
 }
 
 // SQL renders the key expression using only planned identifiers and path literals.
@@ -35,9 +36,12 @@ func (key IndexKey) SQL() string {
 		path[i] = quoteText(part)
 	}
 	member := "pg_catalog.jsonb_extract_path(" + key.Column.SQL() + ", " + strings.Join(path, ", ") + ")"
-	// Cast through the JSON text representation. A JSON string and a fractional
-	// number must not silently become valid int64 index values.
-	return "(NULLIF(" + member + ", 'null'::pg_catalog.jsonb)::pg_catalog.text::pg_catalog.int8)"
+	cast := "pg_catalog.int8"
+	if key.jsonKind == Int32 {
+		cast = "pg_catalog.int4"
+	}
+	// Cast through JSON text so strings and fractions are rejected as integers.
+	return "(NULLIF(" + member + ", 'null'::pg_catalog.jsonb)::pg_catalog.text::" + cast + ")"
 }
 
 // EqualityOnKeysImpliesPredicate reports whether a non-null equality on
@@ -110,10 +114,17 @@ func planIndexKeys(columns map[string]Column, index types.Index, model types.Obj
 		root, rest, nested := strings.Cut(field.Name, ".")
 		column, ok := columns[root]
 		var path []string
+		var jsonKind ColumnKind
 		if nested {
-			if leaf, err := types.ResolveIndexField(registry, model, field.Name); !ok || column.Array ||
-				column.Kind != JSONObject || err != nil || leaf.Type != string(types.FieldTypeInt64) {
-				return nil, fmt.Errorf("key %q must name a top-level scalar column or an embedded int64 leaf", field.Name)
+			leaf, err := types.ResolveIndexField(registry, model, field.Name)
+			switch types.FieldType(leaf.Type) {
+			case types.FieldTypeInt32:
+				jsonKind = Int32
+			case types.FieldTypeInt, types.FieldTypeInt64:
+				jsonKind = Int64
+			}
+			if !ok || column.Array || column.Kind != JSONObject || err != nil || jsonKind == 0 {
+				return nil, fmt.Errorf("key %q must name a top-level scalar column or an embedded integer leaf", field.Name)
 			}
 			path = strings.Split(rest, ".")
 		} else if !ok || column.Array || column.Kind == JSONObject || column.Kind == JSONObjectList {
@@ -126,7 +137,7 @@ func planIndexKeys(columns map[string]Column, index types.Index, model types.Obj
 			return nil, fmt.Errorf("key %q has invalid index direction %d", field.Name, field.Order)
 		}
 		seen[field.Name] = true
-		keys = append(keys, IndexKey{Column: column.Name, Descending: field.Order == -1, JSONPath: path})
+		keys = append(keys, IndexKey{Column: column.Name, Descending: field.Order == -1, JSONPath: path, jsonKind: jsonKind})
 	}
 	return keys, nil
 }

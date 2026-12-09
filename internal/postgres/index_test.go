@@ -245,13 +245,56 @@ $assert$;
 `)
 }
 
+func TestPostgresEmbeddedIntegerWidthIndexes(t *testing.T) {
+	registry := embeddedIndexRegistry(t,
+		types.Index{Name: "by_rank32", Fields: []types.IndexField{{Name: "metadata.nested.rank32"}}},
+		types.Index{Name: "by_size", Fields: []types.IndexField{{Name: "metadata.nested.size"}}},
+	)
+	stores, err := RenderDDL(registry)
+	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 3 {
+		t.Fatalf("DDL = %+v, %v", stores, err)
+	}
+	if !strings.Contains(stores[0].Statements[1], "::pg_catalog.int4) ASC NULLS FIRST") ||
+		!strings.Contains(stores[0].Statements[2], "::pg_catalog.int8) ASC NULLS FIRST") {
+		t.Fatalf("embedded integer width changed: %+v", stores[0].Statements)
+	}
+	runSchemaFixture(t, strings.Join(stores[0].Statements, "\n"), `
+DO $assert$
+DECLARE
+  matching integer;
+BEGIN
+  SELECT count(*) INTO matching
+    FROM pg_index ix JOIN pg_opclass op ON op.oid = ix.indclass[0]
+    WHERE ix.indrelid = 'ranked_records'::regclass AND ix.indkey[0] = 0
+      AND ((op.opcname = 'int4_ops' AND pg_get_indexdef(ix.indexrelid, 1, false) LIKE '%rank32%')
+        OR (op.opcname = 'int8_ops' AND pg_get_indexdef(ix.indexrelid, 1, false) LIKE '%size%'));
+  IF matching <> 2 THEN
+    RAISE EXCEPTION 'unexpected embedded integer operator classes: %', matching;
+  END IF;
+
+  INSERT INTO ranked_records (id, metadata) VALUES
+    ('000000000000000000000001', '{"nested":{"rank32":-2147483648,"size":9007199254740993}}'),
+    ('000000000000000000000002', '{"nested":{"rank32":2147483647,"size":-9007199254740993}}');
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000003', '{"nested":{"rank32":2147483648}}');
+    RAISE EXCEPTION 'int32 overflow accepted';
+  EXCEPTION WHEN numeric_value_out_of_range THEN NULL;
+  END;
+END
+$assert$;
+`)
+}
+
 func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry {
 	t.Helper()
 	registry := schemaRegistry(t)
 	model := postgresModel("RankedRecord", "work", "ranked_records", []types.Field{{Name: "metadata", Type: "IndexMetadata"}})
 	model.Indexes = indexes
 	for _, object := range []types.Object{
-		{Name: "IndexScore", Fields: []types.Field{{Name: "rank", Type: "int64"}, {Name: "title", Type: "string"}}},
+		{Name: "IndexScore", Fields: []types.Field{
+			{Name: "rank", Type: "int64"}, {Name: "rank32", Type: "int32"},
+			{Name: "size", Type: "int"}, {Name: "title", Type: "string"},
+		}},
 		{Name: "IndexMetadata", Fields: []types.Field{
 			{Name: "nested", Type: "IndexScore"},
 			{Name: "history", Type: "List<IndexScore>"},
