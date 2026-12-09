@@ -189,12 +189,13 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 					StorageType: field.StorageType, Normalize: field.Normalize, Parents: field.Parents, Depth: len(field.Parents),
 					SQL: field.SQL, Path: field.Path, Kind: postgresPageMemberKind(field.Type), ModelPath: strings.Join(accessors, "."),
 				}
-				switch {
-				case field.ListElements || field.MapElements:
+				if field.ListElements || field.MapElements {
 					member.ListElements, member.MapElements = field.ListElements, field.MapElements
 					member.ReadRules = mutationGroupLiteral(field.Read)
 					predicatePlan.HasListPageMembers = predicatePlan.HasListPageMembers || field.ListElements
 					predicatePlan.HasMapPageMembers = predicatePlan.HasMapPageMembers || field.MapElements
+				}
+				switch {
 				case field.JSONMap:
 					member.Kind, member.Map = "object", true
 					member.StorageType, member.ElementType = "map[string]*"+field.StorageType, field.StorageType

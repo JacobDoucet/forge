@@ -71,6 +71,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/document_map_record/") || strings.HasPrefix(file.Path, "generated/document_map_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_list_read_record/") || strings.HasPrefix(file.Path, "generated/nested_list_read_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_map_read_record/") || strings.HasPrefix(file.Path, "generated/nested_map_read_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/list_collection_read_record/") || strings.HasPrefix(file.Path, "generated/list_collection_read_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_search_record/") || strings.HasPrefix(file.Path, "generated/document_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_list_search_record/") || strings.HasPrefix(file.Path, "generated/document_list_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/map_record/") || strings.HasPrefix(file.Path, "generated/map_record_api/") ||
@@ -149,7 +150,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 	}
 
-	for _, model := range []string{"document_search_record", "collection_search_record", "document_list_search_record", "combined_read_record", "nested_list_read_record", "nested_map_read_record"} {
+	for _, model := range []string{"document_search_record", "collection_search_record", "document_list_search_record", "combined_read_record", "nested_list_read_record", "nested_map_read_record", "list_collection_read_record"} {
 		documentRead := generated["generated/"+model+"_api/legacy_search.go"]
 		if !bytes.Contains(documentRead, []byte("func (client *postgresMutationClient) SelectById(")) {
 			t.Errorf("missing PostgreSQL ID lookup for %s", model)
@@ -205,6 +206,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/document_map_record_api/document_map_client_test.go":                 "document_map_client_test.go",
 			"generated/nested_list_read_record_api/nested_list_read_test.go":                "nested_list_read_test.go",
 			"generated/nested_map_read_record_api/nested_map_read_test.go":                  "nested_map_read_test.go",
+			"generated/list_collection_read_record_api/list_collection_read_test.go":        "list_collection_read_test.go",
 			"generated/internal/postgres_search_fixture/fixture.go":                         "postgres_search_fixture.go",
 		} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
@@ -327,14 +329,22 @@ func TestDocumentCollectionProjectionAccessRules(t *testing.T) {
 				{Name: "items.values", Path: []string{"values"}, StorageType: "int64", JSONMap: true},
 				{Name: "items.sub.ranked", Path: []string{"sub", "ranked"}, StorageType: "int64", Type: "pg_catalog.int8"},
 			}, registry)
-			if len(got) != 2 || got[0].ListElements != tc.list || got[0].MapElements != tc.keyval ||
+			wantCount := 2
+			if tc.list {
+				wantCount++
+			}
+			if len(got) != wantCount || got[0].ListElements != tc.list || got[0].MapElements != tc.keyval ||
 				!got[0].ProjectionOnly ||
 				mutationGroupLiteral(got[0].Read) != `[][]string{{"CollectionReader",},{"ElementReader",},{},{"CountReader",},}` {
 				t.Fatalf("projected collection member lost its read requirements: %+v", got)
 			}
-			if got[1].ListScalarMember || got[1].ListElements != tc.list || got[1].MapElements != tc.keyval || !got[1].ProjectionOnly ||
-				mutationGroupLiteral(got[1].Read) != `[][]string{{"CollectionReader",},{"ElementReader",},{},{"ParentFieldReader",},{"ParentObjectReader",},{},{"RankReader",},}` {
-				t.Fatalf("nested member lost its ancestor grants or gained predicate support: %+v", got[1])
+			if tc.list && (!got[1].JSONMap || !got[1].ListElements || !got[1].ProjectionOnly || got[1].ListScalarMember) {
+				t.Fatalf("list element map lost its projected type or gained predicate support: %+v", got[1])
+			}
+			nested := got[len(got)-1]
+			if nested.ListScalarMember || nested.ListElements != tc.list || nested.MapElements != tc.keyval || !nested.ProjectionOnly ||
+				mutationGroupLiteral(nested.Read) != `[][]string{{"CollectionReader",},{"ElementReader",},{},{"ParentFieldReader",},{"ParentObjectReader",},{},{"RankReader",},}` {
+				t.Fatalf("nested member lost its ancestor grants or gained predicate support: %+v", nested)
 			}
 		})
 	}
@@ -675,6 +685,13 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "nested_map_read_records", Store: "work"}},
 	}
+	listCollectionRead := types.Object{
+		Name: "ListCollectionReadRecord",
+		Fields: []types.Field{
+			{Name: "items", Type: "List<CollectionSearchDetail>"},
+		},
+		Collection: []types.Collection{{Name: "list_collection_read_records", Store: "work"}},
+	}
 	documentGroup := types.Object{
 		Name: "DocumentGroup",
 		Fields: []types.Field{
@@ -706,7 +723,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +749,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentMapRecord", "NestedListReadRecord", "NestedMapReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentMapRecord", "NestedListReadRecord", "NestedMapReadRecord", "ListCollectionReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -741,7 +758,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}

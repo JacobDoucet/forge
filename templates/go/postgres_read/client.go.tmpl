@@ -306,10 +306,20 @@ func postgresReadHookModel(value Model) Model {
     value.{{.Accessor}} = maps.Clone(value.{{.Accessor}})
     {{- end}}
     {{- range .PageMembers}}
-    {{- if .Map}}
-    value.{{.ModelPath}} = maps.Clone(value.{{.ModelPath}})
-    {{- else if .ElementType}}
-    value.{{.ModelPath}} = slices.Clone(value.{{.ModelPath}})
+    {{- if .ElementType}}
+    {{- $path := printf "value.%s" .ModelPath}}
+    {{- if .ListElements}}
+    for i := range value.{{.Root}} {
+        {{- $path = printf "value.%s[i]" .Root}}
+        {{- range .Parents}}
+        {{- $path = printf "%s.%s" $path .Accessor}}
+        {{- end}}
+        {{- $path = printf "%s.%s" $path .Accessor}}
+    {{- end}}
+    {{$path}} = {{if .Map}}maps{{else}}slices{{end}}.Clone({{$path}})
+    {{- if .ListElements}}
+    }
+    {{- end}}
     {{- end}}
     {{- end}}
     return value

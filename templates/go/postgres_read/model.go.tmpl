@@ -309,7 +309,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         {{- if $field.ListElements}}
         members, err := postgres_document.DecodeProjectedListPath(member{{$index}},
             []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
-            postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}}))
+            {{template "decodeProjectedLeaf" $field}})
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
         }
@@ -344,15 +344,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         {{- else}}
         member, err := postgres_document.DecodeProjectedMember[{{$field.StorageType}}](member{{$index}},
             []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
-            {{- if $field.Map}}
-            postgres_document.CollectionDecoder(postgres_json_map.DecodeValues[{{$field.ElementType}}],
-                postgres_document.ScalarDecoder[{{$field.ElementType}}]({{$field.Normalize}})),
-            {{- else if $field.ElementType}}
-            postgres_document.CollectionDecoder(postgres_document.DecodeList[{{$field.ElementType}}],
-                postgres_document.ScalarDecoder[{{$field.ElementType}}]({{$field.Normalize}})),
-            {{- else}}
-            postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}}),
-            {{- end}}
+            {{template "decodeProjectedLeaf" $field}},
         )
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
@@ -460,5 +452,18 @@ func setNullPageParent[T any](field *postgres_document.Field[T]) {
     parent{{.Depth}}.{{.Accessor}} = member.Value
     {{- range .Parents}}
     }
+    {{- end}}
+{{- end}}
+
+
+{{- define "decodeProjectedLeaf"}}
+    {{- if .Map}}
+    postgres_document.CollectionDecoder(postgres_json_map.DecodeValues[{{.ElementType}}],
+        postgres_document.ScalarDecoder[{{.ElementType}}]({{.Normalize}}))
+    {{- else if .ElementType}}
+    postgres_document.CollectionDecoder(postgres_document.DecodeList[{{.ElementType}}],
+        postgres_document.ScalarDecoder[{{.ElementType}}]({{.Normalize}}))
+    {{- else}}
+    postgres_document.ScalarDecoder[{{.StorageType}}]({{.Normalize}})
     {{- end}}
 {{- end}}
