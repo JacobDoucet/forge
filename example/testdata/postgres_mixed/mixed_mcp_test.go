@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/mcp_register"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"example.com/forge-bootstrap-fixture/generated/work_record_api"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -19,7 +21,14 @@ import (
 func TestMixedMCPReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{})
+	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
+		OnDelete: func(_ context.Context, _ permissions.Actor, id string, err error) error {
+			if id == mixedReadSecondID {
+				return coded_error.NewUnauthorizedError("fixture veto")
+			}
+			return err
+		},
+	}}}})
 	server := mcp.NewServer(&mcp.Implementation{Name: "forge-mixed-fixture", Version: "1"}, nil)
 	if err := mcp_register.RegisterTools(server, root, mcp_register.RegisterProps{
 		ResolveActor: func(context.Context) (permissions.Actor, error) { return &tenantActor{}, nil },
@@ -50,7 +59,7 @@ func TestMixedMCPReads(t *testing.T) {
 	}
 	slices.Sort(names)
 	wantNames := []string{
-		"create_work_record",
+		"create_work_record", "delete_work_record",
 		"get_audit_record", "get_directory_record", "get_profile_record", "get_work_record",
 		"search_audit_records", "search_directory_records", "search_profile_records", "search_work_records",
 		"update_work_record",
@@ -346,6 +355,51 @@ func TestMixedMCPReads(t *testing.T) {
 		_, exposed := selected["secret"]
 		if err != nil || selected["id"] != id || selected["label"] != "mcp-patched" || selected["tenantId"] != "alpha" || exposed {
 			t.Fatalf("MCP lookup after Update returned %s, decode error %v", lookup, err)
+		}
+	})
+	t.Run("workRecord scalar Delete", func(t *testing.T) {
+		const tool = "delete_work_record"
+		for _, invalid := range []struct{ id, code string }{
+			{"", "INVALID_REQUEST"},
+			{"invalid", "INVALID_REQUEST"},
+			{mixedReadForeignID, "NOT_FOUND"},
+			{"000000000000000000000099", "NOT_FOUND"},
+			{mixedReadSecondID, "UNAUTHORIZED"},
+		} {
+			call(t, tool, map[string]any{"id": invalid.id}, invalid.code)
+		}
+
+		created := call(t, "create_work_record", map[string]any{"data": map[string]any{
+			"label": "mcp-delete-source", "tenantId": "alpha",
+		}}, "")
+		var source struct{ Id string }
+		if err := json.Unmarshal([]byte(created), &source); err != nil || len(source.Id) != 24 {
+			t.Fatalf("MCP Delete fixture returned %s, decode error %v", created, err)
+		}
+		id := source.Id
+		arguments := map[string]any{"id": id}
+		result := call(t, tool, arguments, "")
+		var acknowledgement map[string]any
+		if err := json.Unmarshal([]byte(result), &acknowledgement); err != nil ||
+			!reflect.DeepEqual(acknowledgement, map[string]any{"ok": true, "id": id}) {
+			t.Fatalf("MCP Delete returned %s, decode error %v", result, err)
+		}
+		call(t, tool, arguments, "NOT_FOUND")
+		call(t, "get_work_record", arguments, "NOT_FOUND")
+
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		for _, row := range []struct {
+			id   string
+			want bool
+		}{
+			{id, false}, {mixedReadForeignID, true}, {mixedReadSecondID, true},
+		} {
+			var exists bool
+			err := work.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+table+" WHERE id=$1)", row.id).Scan(&exists)
+			if err != nil || exists != row.want {
+				t.Fatalf("stored row %s exists = %t with error %v, want %t", row.id, exists, err, row.want)
+			}
 		}
 	})
 }
