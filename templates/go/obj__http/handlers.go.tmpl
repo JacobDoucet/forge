@@ -505,8 +505,8 @@ func GetDeleteHandler(props HandlerProps) (http.HandlerFunc, error) {
             }
         }
         
-        w.WriteHeader(http.StatusOK)
         w.Header().Set("Content-Type", "application/json")
+        w.WriteHeader(http.StatusOK)
         err = json.NewEncoder(w).Encode(response)
         if err != nil {
             props.onError("Delete", err)

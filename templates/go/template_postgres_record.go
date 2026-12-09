@@ -317,7 +317,8 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
 				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
-				!(supportsHTTPUpdate && strings.EqualFold(method, string(types.HttpPATCH)))
+				!(supportsHTTPUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
+				!(supportsLookup && strings.EqualFold(method, string(types.HttpDELETE)))
 		})
 		hasMCPWrites := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.MCPGet)) && !strings.EqualFold(method, string(types.MCPSearch))

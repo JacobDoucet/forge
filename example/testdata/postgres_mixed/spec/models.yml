@@ -14,7 +14,7 @@ objects:
   - name: WorkRecord
     http:
       endpoint: work
-      methods: [GET, POST, PATCH]
+      methods: [GET, POST, PATCH, DELETE]
     mcp:
       methods: [GET, SEARCH]
     fields: &recordFields

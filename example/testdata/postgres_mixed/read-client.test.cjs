@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {
     createWorkRecord,
+    deleteWorkRecord,
     searchWorkRecords,
     selectWorkRecordById,
     updateWorkRecord,
@@ -80,6 +81,7 @@ async function main() {
     await checkProfileAdapter();
     const created = await checkScalarCreate();
     await checkScalarUpdate(created);
+    await checkScalarDelete(created);
     process.stdout.write(serviceUrl ? 'Mixed TypeScript clients passed over HTTP\n' : 'Mixed TypeScript read contracts verified\n');
 }
 
@@ -128,6 +130,19 @@ async function checkScalarUpdate(id) {
     );
 }
 
+async function checkScalarDelete(id) {
+    mockRequest('DELETE', '/work/delete/' + id, undefined, { id, metadata: {} });
+    assert.equal(await deleteWorkRecord({ baseUrl, id }), undefined);
+    if (!serviceUrl) {
+        global.fetch = async () => new Response('NOT_FOUND\n', { status: 404 });
+    }
+    await assert.rejects(selectWorkRecordById({ baseUrl, id, projection }), { name: 'ApiError', code: 'NOT_FOUND' });
+    await assert.rejects(
+        deleteWorkRecord({ baseUrl, id: '000000000000000000000003' }),
+        { name: 'ApiError', code: 'NOT_FOUND' },
+    );
+}
+
 function mockPost(path, body, payload) {
     mockRequest('POST', path, body, payload);
 }
@@ -137,7 +152,11 @@ function mockRequest(method, path, body, payload) {
     global.fetch = async (url, options) => {
         assert.equal(url, baseUrl + path);
         assert.equal(options.method, method);
-        assert.deepEqual(JSON.parse(options.body), body);
+        if (body === undefined) {
+            assert.equal(options.body, undefined);
+        } else {
+            assert.deepEqual(JSON.parse(options.body), body);
+        }
         return Response.json(payload);
     };
 }
