@@ -49,8 +49,8 @@ func TestMixedMCPReads(t *testing.T) {
 	}
 	slices.Sort(names)
 	wantNames := []string{
-		"get_audit_record", "get_directory_record", "get_work_record",
-		"search_audit_records", "search_directory_records", "search_work_records",
+		"get_audit_record", "get_directory_record", "get_profile_record", "get_work_record",
+		"search_audit_records", "search_directory_records", "search_profile_records", "search_work_records",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("registered tools %v, want %v", names, wantNames)
@@ -174,5 +174,53 @@ func TestMixedMCPReads(t *testing.T) {
 		call(t, "get_audit_record", map[string]any{"id": mixedReadForeignID}, "NOT_FOUND")
 		call(t, "get_audit_record", map[string]any{"id": "invalid-id"}, "INVALID_REQUEST")
 		call(t, "search_audit_records", map[string]any{"query": map[string]any{"samplesEq": 7}}, "UNAUTHORIZED")
+	})
+	t.Run("profileRecord scalar maps", func(t *testing.T) {
+		literal := map[string]any{"$key": "kept", "literal.key": ""}
+		assertRecord := func(record map[string]any, id string, labels map[string]any) {
+			t.Helper()
+			_, privateCounts := record["counts"]
+			_, privateSecret := record["secret"]
+			if privateCounts || privateSecret || record["id"] != id || record["tenantId"] != "alpha" ||
+				!reflect.DeepEqual(record["labels"], labels) {
+				t.Fatalf("profile tool record = %+v, want authorized labels %v for %s", record, labels, id)
+			}
+		}
+		for _, tc := range []struct {
+			id     string
+			labels map[string]any
+		}{
+			{mixedReadFirstID, map[string]any{}},
+			{mixedReadSecondID, map[string]any{}},
+			{mixedReadMapID, literal},
+		} {
+			result := call(t, "get_profile_record", map[string]any{"id": tc.id}, "")
+			var record map[string]any
+			if err := json.Unmarshal([]byte(result), &record); err != nil {
+				t.Fatalf("profile lookup returned %s, decode error %v", result, err)
+			}
+			assertRecord(record, tc.id, tc.labels)
+		}
+		for _, tc := range []struct {
+			filter, id  string
+			total, skip int
+			labels      map[string]any
+		}{
+			{"matched", mixedReadMapID, 1, 0, literal},
+			{"blank", mixedReadSecondID, 2, 1, map[string]any{}},
+		} {
+			result := call(t, "search_profile_records", map[string]any{
+				"query": map[string]any{"labelEq": tc.filter}, "limit": 1, "skip": tc.skip,
+			}, "")
+			var page pageResponse
+			if err := json.Unmarshal([]byte(result), &page); err != nil || page.Total != tc.total ||
+				page.Skip != tc.skip || len(page.Data) != 1 {
+				t.Fatalf("profile search returned %s, decode error %v", result, err)
+			}
+			assertRecord(page.Data[0]["profileRecord"], tc.id, tc.labels)
+		}
+		call(t, "get_profile_record", map[string]any{"id": mixedReadForeignID}, "NOT_FOUND")
+		call(t, "get_profile_record", map[string]any{"id": "invalid-id"}, "INVALID_REQUEST")
+		call(t, "search_profile_records", map[string]any{"query": map[string]any{"secretEq": "hidden"}}, "UNAUTHORIZED")
 	})
 }

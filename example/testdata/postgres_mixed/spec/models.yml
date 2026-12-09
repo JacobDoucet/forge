@@ -99,6 +99,8 @@ objects:
     http:
       endpoint: profiles
       methods: [GET]
+    mcp:
+      methods: [GET, SEARCH]
     fields:
       - *recordLabel
       - *recordTenant
