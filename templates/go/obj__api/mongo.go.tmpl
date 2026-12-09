@@ -189,6 +189,42 @@ func (m *mongoClient) Update(ctx context.Context, obj {{ $modelPkg }}.Model, whe
     return updateRecord.ToModel()
 }
 
+func (m *mongoClient) authorizedDelete(ctx context.Context, actor permissions.Actor, id string, hooks []Hooks, checkActor func() error) error {
+    key, err := primitive.ObjectIDFromHex(id)
+    if err != nil {
+        return deleteFailure(mutation.ErrInvalid)
+    }
+    identity, err := mongoReadIdentity(actor)
+    if err != nil {
+        return err
+    }
+    read, err := mongoReadScope(identity, {{ $modelPkg }}.WhereClause{IdEq: &id})
+    if err != nil {
+        return err
+    }
+    plan, err := mongocompiler.PrepareDelete(ctx, m.db.Collection({{ $mongoPkg }}.CollectionName), key,
+        readFields{{ UCC $object.Name }}.Schema(), readFields{{ UCC $object.Name }}.Policy(), identity, read)
+    if err != nil {
+        return deleteFailure(err)
+    }
+    if err := vetoDelete(ctx, actor, hooks, id, func() error {
+        matched, err := plan.Observe(ctx)
+        if err != nil {
+            return deleteFailure(err)
+        }
+        if !matched {
+            return coded_error.NewNotFoundError("{{ LCC $object.Name }}")
+        }
+        return nil
+    }, checkActor); err != nil {
+        return err
+    }
+    if err := checkActor(); err != nil {
+        return err
+    }
+    return deleteResult(plan.Execute(ctx))
+}
+
 func (m *mongoClient) Delete(ctx context.Context, id string) error {
     oid, err := primitive.ObjectIDFromHex(id)
     if err != nil {

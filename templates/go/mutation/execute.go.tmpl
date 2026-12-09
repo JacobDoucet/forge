@@ -10,6 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/readpref"
 	"go.mongodb.org/mongo-driver/mongo/writeconcern"
 )
 
@@ -72,8 +73,7 @@ func Insert(ctx context.Context, collection *mongo.Collection, record any) (prim
     if err != nil {
         // A server write rejection without a write concern error is
         // definitive. Driver and acknowledgement failures are uncertain.
-        var writeErr mongo.WriteException
-        if errors.As(err, &writeErr) && writeErr.WriteConcernError == nil && len(writeErr.WriteErrors) != 0 {
+        if isWriteRejection(err) {
             return primitive.NilObjectID, err
         }
         return primitive.NilObjectID, errors.Join(mutation.ErrUnknownOutcome, err)
@@ -86,10 +86,88 @@ func Insert(ctx context.Context, collection *mongo.Collection, record any) (prim
     return primitive.NilObjectID, mutation.ErrUnknownOutcome
 }
 
-func durableCollection(collection *mongo.Collection) (*mongo.Collection, error) {
-    return collection.Clone(options.Collection().SetWriteConcern(
+// DeletePlan keeps the observed and executed record filters identical. The
+// actual delete still evaluates both scopes atomically on the current record.
+type DeletePlan struct {
+    collection *mongo.Collection
+    filter bson.M
+}
+
+func PrepareDelete(ctx context.Context, collection *mongo.Collection, id primitive.ObjectID, schema mutation.Schema, policy Policy, identity Identity, read ReadScope) (DeletePlan, error) {
+    if ctx == nil || collection == nil || !read.resolved {
+        return DeletePlan{}, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return DeletePlan{}, err
+    }
+    if mongo.SessionFromContext(ctx) != nil {
+        return DeletePlan{}, mutation.ErrUnsupported
+    }
+    access, actor := policy.core(), identity.core()
+    if field, ok := access.Fields["id"]; len(access.Write) == 0 || !ok || !actor.Allows(field.Read) {
+        return DeletePlan{}, mutation.ErrUnauthorized
+    }
+    write, err := mutation.ResolveScope(schema, access, actor, access.Write, encodeScope)
+    if err != nil {
+        return DeletePlan{}, err
+    }
+    filter := read.Constrain(bson.M{"_id": id, "$expr": scopeExpression(write)})
+    if _, err := bson.Marshal(filter); err != nil {
+        return DeletePlan{}, errors.Join(mutation.ErrInvalid, err)
+    }
+    handle, err := durableCollection(collection, options.Collection().SetReadPreference(readpref.Primary()))
+    if err != nil {
+        return DeletePlan{}, err
+    }
+    return DeletePlan{collection: handle, filter: filter}, nil
+}
+
+func (plan DeletePlan) Observe(ctx context.Context) (bool, error) {
+    if ctx == nil || plan.collection == nil {
+        return false, mutation.ErrInvalid
+    }
+    err := plan.collection.FindOne(ctx, plan.filter, options.FindOne().
+        SetProjection(bson.M{"_id": 1}).SetCollation(&options.Collation{Locale: "simple"})).Err()
+    if errors.Is(err, mongo.ErrNoDocuments) {
+        return false, nil
+    }
+    return err == nil, err
+}
+
+func (plan DeletePlan) Execute(ctx context.Context) (mutation.Result, error) {
+    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
+    if ctx == nil || plan.collection == nil {
+        return rejected, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return rejected, err
+    }
+    if mongo.SessionFromContext(ctx) != nil {
+        return rejected, mutation.ErrUnsupported
+    }
+    result, err := plan.collection.DeleteOne(ctx, plan.filter, options.Delete().
+        SetCollation(&options.Collation{Locale: "simple"}))
+    if err != nil {
+        if isWriteRejection(err) {
+            return rejected, err
+        }
+        return mutation.Result{Outcome: mutation.OutcomeUnknown}, errors.Join(mutation.ErrUnknownOutcome, err)
+    }
+    if result == nil {
+        return mutation.Result{Outcome: mutation.OutcomeUnknown}, mutation.ErrUnknownOutcome
+    }
+    return mutation.Acknowledged(result.DeletedCount, result.DeletedCount)
+}
+
+func durableCollection(collection *mongo.Collection, opts ...*options.CollectionOptions) (*mongo.Collection, error) {
+    return collection.Clone(append(opts, options.Collection().SetWriteConcern(
         writeconcern.New(writeconcern.WMajority(), writeconcern.J(true)),
-    ))
+    ))...)
+}
+
+func isWriteRejection(err error) bool {
+    var writeErr mongo.WriteException
+    return errors.As(err, &writeErr) && writeErr.WriteConcernError == nil && len(writeErr.WriteErrors) != 0
 }
 
 // classify deliberately treats every driver error after submission as unknown.

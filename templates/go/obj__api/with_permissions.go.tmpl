@@ -102,7 +102,7 @@ func (c *clientWithPermissions) actorAuthorityCheck(actor permissions.Actor) (fu
         return func() error {
             current, err := mongoReadIdentity(actor)
             if err != nil || !reflect.DeepEqual(identity, current) {
-                return coded_error.NewUnauthorizedError("read hook changed actor authority")
+                return coded_error.NewUnauthorizedError("hook changed actor authority")
             }
             return nil
         }, nil
@@ -553,31 +553,100 @@ func (c *clientWithPermissions) CanDelete(ctx context.Context, actor permissions
     return nil
 }
 
-func (c *clientWithPermissions) Delete(ctx context.Context, actor permissions.Actor, id string) error {
-    for _, hook := range c.hooks {
-        if hook.OnBeforeDelete != nil {
-            var deleteHookErr error
-            id, deleteHookErr = hook.OnBeforeDelete(ctx, actor, id)
-            if deleteHookErr != nil {
-                return deleteHookErr
-            }
+func beforeDelete(ctx context.Context, actor permissions.Actor, hooks []Hooks, id string, checkActor func() error) (string, error) {
+    for _, hook := range hooks {
+        if hook.OnBeforeDelete == nil {
+            continue
+        }
+        var err error
+        id, err = hook.OnBeforeDelete(ctx, actor, id)
+        if err != nil {
+            return "", err
+        }
+        if err := checkActor(); err != nil {
+            return "", err
         }
     }
+    return id, nil
+}
 
-    err := c.CanDelete(ctx, actor, id)
+func vetoDelete(ctx context.Context, actor permissions.Actor, hooks []Hooks, id string, observe, checkActor func() error) error {
+    for _, hook := range hooks {
+        if hook.OnDelete == nil {
+            continue
+        }
+        if err := observe(); err != nil {
+            return err
+        }
+        if err := checkActor(); err != nil {
+            return err
+        }
+        // OnDelete remains a veto. Observation never authorizes later storage.
+        if err := hook.OnDelete(ctx, actor, id, nil); err != nil {
+            return err
+        }
+        if err := checkActor(); err != nil {
+            return err
+        }
+    }
+    return nil
+}
+
+func deleteFailure(err error) error {
+    switch {
+    case errors.Is(err, mutation.ErrUnauthorized):
+        return coded_error.NewUnauthorizedError("no delete permissions")
+    case errors.Is(err, mutation.ErrInvalid):
+        return coded_error.NewInvalidRequestError("invalid delete request")
+    case errors.Is(err, mutation.ErrUnsupported):
+        return errors.Join(coded_error.NewUnexpectedError("delete operation is unsupported"), mutation.ErrUnsupported)
+    case errors.Is(err, mutation.ErrUnknownOutcome):
+        return errors.Join(coded_error.NewUnexpectedError("delete outcome is unknown"), mutation.ErrUnknownOutcome)
+    case errors.Is(err, context.Canceled):
+        return context.Canceled
+    case errors.Is(err, context.DeadlineExceeded):
+        return context.DeadlineExceeded
+    default:
+        return coded_error.NewUnexpectedError("delete failed")
+    }
+}
+
+func deleteResult(result mutation.Result, err error) error {
+    if err != nil {
+        return deleteFailure(err)
+    }
+    switch result {
+    case mutation.Result{Outcome: mutation.OutcomeNotMatched, CountsKnown: true}:
+        return coded_error.NewNotFoundError("{{ LCC $object.Name }}")
+    case mutation.Result{Outcome: mutation.OutcomeModified, CountsKnown: true, MatchedCount: 1, ModifiedCount: 1}:
+        return nil
+    default:
+        return deleteFailure(mutation.ErrUnknownOutcome)
+    }
+}
+
+func (c *clientWithPermissions) Delete(ctx context.Context, actor permissions.Actor, id string) error {
+    checkActor, err := c.actorAuthorityCheck(actor)
+    if err != nil {
+        return err
+    }
+    id, err = beforeDelete(ctx, actor, c.hooks, id, checkActor)
     if err != nil {
         return err
     }
 
-    for _, hook := range c.hooks {
-        if hook.OnDelete != nil {
-            deleteHookErr := hook.OnDelete(ctx, actor, id, err)
-            if deleteHookErr != nil {
-                return deleteHookErr
-            }
-        }
+    {{- if HasMongoCollection .Object }}
+    if client, ok := c.client.(*mongoClient); ok {
+        return client.authorizedDelete(ctx, actor, id, c.hooks, checkActor)
     }
-
+    {{- end }}
+    if err := c.CanDelete(ctx, actor, id); err != nil {
+        return err
+    }
+    // A legacy custom client retains its existing veto and storage contract.
+    if err := vetoDelete(ctx, actor, c.hooks, id, func() error { return nil }, checkActor); err != nil {
+        return err
+    }
     return c.client.Delete(ctx, id)
 }
 

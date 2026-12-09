@@ -15,7 +15,7 @@ import (
 
 var baseline = contractBaseline{notePresent: true, unchangedTrace: true}
 
-func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
+func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "mongo_contract")
 	delete(stores, "work") // The switched model now binds the Mongo database.
@@ -55,5 +55,16 @@ func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record
 		}
 		return storedWorkRecord{label: record.Label, notePresent: record.Note != nil, updater: record.Updated.ActorID}
 	}
-	return client, read, mutationErr == nil
+	moveTenant := func(id, tenant string) error {
+		key, err := primitive.ObjectIDFromHex(id)
+		if err != nil {
+			return err
+		}
+		result, err := work.Collection("records").UpdateOne(ctx, bson.M{"_id": key}, bson.M{"$set": bson.M{"tenantId": tenant}})
+		if err == nil && result.ModifiedCount != 1 {
+			t.Fatalf("fixture tenant move affected %d records", result.ModifiedCount)
+		}
+		return err
+	}
+	return client, read, moveTenant, mutationErr == nil
 }

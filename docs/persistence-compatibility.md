@@ -22,6 +22,8 @@ Generated Search and ordinary lookup hooks run through the same dispatch on both
 
 Create uses shared hook dispatch and validates the final native write selection. MongoDB acknowledges writes with durable write concern, returns only readable values, and preserves confirmed storage rejections when an observer returns nil. A failure after an acknowledged write is surfaced separately from an unknown acknowledgement, which triggers no completion observer or application retry. Explicit MongoDB session writes remain gated pending a verified transaction lifecycle. [Create lifecycle #415](https://github.com/JacobDoucet/forge/issues/415)
 
+Native Delete shares ID rewrite, veto and outcome handling across stores. A veto receives the ID of a record currently within both scopes. The storage operation enforces both scopes again. A scope change during a veto leaves the record intact and returns the same error as a missing record. The custom client constructor retains its legacy Delete contract. [Delete lifecycle #417](https://github.com/JacobDoucet/forge/issues/417)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)
