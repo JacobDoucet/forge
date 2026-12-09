@@ -34,7 +34,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	const patchPath = "generated/internal/postgres_patch/patch.go"
 	const bindingPath = "generated/internal/postgres_binding/binding.go"
 	generated := make(map[string][]byte)
-	var modelFound bool
+	var modelFound, mixedSearchFound bool
 	for _, file := range files {
 		if file.Path == "generated/api/postgres.go" {
 			t.Fatal("generated a PostgreSQL root client for an unsupported collection shape")
@@ -65,6 +65,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/collection_search_detail/") ||
 			strings.HasPrefix(file.Path, "generated/array_record/") || strings.HasPrefix(file.Path, "generated/array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/scoped_array_record/") || strings.HasPrefix(file.Path, "generated/scoped_array_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/scoped_map_record/") || strings.HasPrefix(file.Path, "generated/scoped_map_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_search_record/") || strings.HasPrefix(file.Path, "generated/document_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_list_search_record/") || strings.HasPrefix(file.Path, "generated/document_list_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/map_record/") || strings.HasPrefix(file.Path, "generated/map_record_api/") ||
@@ -85,11 +86,14 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			file.Path == "generated/document_list_search_record_api/legacy_lookup.go" || file.Path == "generated/document_list_search_record_api/legacy_update.go" {
 			t.Errorf("unexpected scalar ID or update path for non-scalar model in %s", file.Path)
 		}
-		if (file.Path == "generated/map_record_api/legacy_search.go" ||
-			file.Path == "generated/document_search_record_api/legacy_search.go" ||
-			file.Path == "generated/document_list_search_record_api/legacy_search.go") &&
+		if file.Path == "generated/mixed_collection_record_api/legacy_search.go" {
+			mixedSearchFound = bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search("))
+		}
+		if (file.Path == "generated/document_search_record_api/legacy_search.go" ||
+			file.Path == "generated/document_list_search_record_api/legacy_search.go" ||
+			file.Path == "generated/mixed_collection_record_api/legacy_search.go") &&
 			bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) SelectById(")) {
-			t.Errorf("unexpected ID lookup for non-array collection shape in %s", file.Path)
+			t.Errorf("unexpected ID lookup for unsupported collection shape in %s", file.Path)
 		}
 		if (strings.HasPrefix(file.Path, "generated/junction_owner_api/") || strings.HasPrefix(file.Path, "generated/document_group_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_collection_record_api/")) && bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) Search(")) {
@@ -138,6 +142,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		t.Fatal("logical PostgresSchema model was not emitted separately from bootstrap")
 	}
 
+	if !mixedSearchFound {
+		t.Fatal("mixed native arrays and scalar maps should retain their Search adapter")
+	}
+
 	t.Run("PostgreSQL", func(t *testing.T) {
 		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" {
 			t.Skip("run task test:postgres with the disposable database")
@@ -181,6 +189,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/map_record_api/map_search_client_test.go":                            "map_search_client_test.go",
 			"generated/array_record_api/array_where_test.go":                                "array_where_test.go",
 			"generated/scoped_array_record_api/array_lookup_test.go":                        "array_lookup_test.go",
+			"generated/scoped_map_record_api/map_lookup_test.go":                            "map_lookup_test.go",
 			"generated/internal/postgres_search_fixture/fixture.go":                         "postgres_search_fixture.go",
 		} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
@@ -562,6 +571,27 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
 	}
+	scopedMap := types.Object{
+		Name: "ScopedMapRecord",
+		Fields: []types.Field{
+			{Name: "tenantId", Type: "string", Required: true},
+			{Name: "large", Type: "KeyVal<int64>"},
+			{Name: "ranks", Type: "KeyVal<int32>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+		},
+		Collection: []types.Collection{{Name: "scoped_map_records", Store: "work"}},
+		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
+		Permissions: types.ObjectPermissions{
+			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
+		},
+	}
+	mixedCollection := types.Object{
+		Name: "MixedCollectionRecord",
+		Fields: []types.Field{
+			{Name: "texts", Type: "List<string>"},
+			{Name: "large", Type: "KeyVal<int64>"},
+		},
+		Collection: []types.Collection{{Name: "mixed_collection_records", Store: "work"}},
+	}
 	mapRecord := types.Object{
 		Name: "MapRecord",
 		Fields: []types.Field{
@@ -606,7 +636,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,7 +662,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "MapRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -641,7 +671,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, mapRecord, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}

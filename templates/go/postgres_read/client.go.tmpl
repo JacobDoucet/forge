@@ -7,7 +7,7 @@ import (
     {{- if or .SearchScalarMaps .HasPageMaps}}
     "maps"
     {{- end}}
-    {{- if or .SupportsLookup .SupportsArrayLookup}}
+    {{- if or .SupportsLookup .SupportsCollectionLookup}}
     "reflect"
     {{- end}}
     "slices"
@@ -105,7 +105,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
 
 {{- end}}
 
-{{- if .SupportsArrayLookup}}
+{{- if .SupportsCollectionLookup}}
 func (client *postgresMutationClient) SelectById(ctx context.Context, actor permissions.Actor, query model.SelectByIdQuery, projection Projection) (Model, Projection, error) {
     authority, err := record.AuthorizeSearch(ctx, client.store, actor)
     if err != nil {
@@ -142,6 +142,9 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
         observed := value
         {{- range .SearchArrays}}
         observed.{{.Accessor}} = slices.Clone(observed.{{.Accessor}})
+        {{- end}}
+        {{- range .SearchScalarMaps}}
+        observed.{{.Accessor}} = maps.Clone(observed.{{.Accessor}})
         {{- end}}
         if err := hook.OnSelectById(ctx, actor, observed, visible, nil); err != nil {
             return Model{}, Projection{}, err
@@ -226,7 +229,7 @@ func (client *postgresMutationClient) Search(ctx context.Context, actor permissi
     if err != nil {
         return QueryResult{}, Projection{}, postgresSearchError(err)
     }
-    {{- if or .UniqueLookups .SupportsArrayLookup}}
+    {{- if or .UniqueLookups .SupportsCollectionLookup}}
     return client.searchAuthorized(ctx, actor, authority, where, options, nil)
 }
 
@@ -247,7 +250,7 @@ func (client *postgresMutationClient) searchAuthorized(ctx context.Context, acto
         if !authority.SameActor(actor) {
             return QueryResult{}, Projection{}, postgresSearchError(mutation.ErrUnauthorized)
         }
-        {{- if or .UniqueLookups .SupportsArrayLookup}}
+        {{- if or .UniqueLookups .SupportsCollectionLookup}}
         if checkLookupShape != nil {
             if err := checkLookupShape(where, options); err != nil {
                 return QueryResult{}, Projection{}, err
@@ -264,10 +267,10 @@ func (client *postgresMutationClient) searchAuthorized(ctx context.Context, acto
     if err != nil {
         err = postgresSearchError(err)
     }
-    {{- if or .UniqueLookups .SupportsArrayLookup}}
+    {{- if or .UniqueLookups .SupportsCollectionLookup}}
     if err == nil && checkLookupShape != nil && result.Total > 1 {
         result, projection = QueryResult{}, Projection{}
-        err = coded_error.NewUnexpectedError("PostgreSQL {{if .SupportsArrayLookup}}ID{{else}}unique{{end}} lookup returned multiple matches")
+        err = coded_error.NewUnexpectedError("PostgreSQL {{if .SupportsCollectionLookup}}ID{{else}}unique{{end}} lookup returned multiple matches")
     }
     {{- end}}
     for _, hook := range client.readHooks {
@@ -441,7 +444,7 @@ func (page postgresSearchPage) read(ctx context.Context) (QueryResult, Projectio
     return QueryResult{Data: values, Total: int(total), Skip: page.skip}, visible, nil
 }
 
-{{- if or .SupportsLookup .SupportsArrayLookup}}
+{{- if or .SupportsLookup .SupportsCollectionLookup}}
 func postgresIDSearchShape(where model.WhereClause, options QueryOptions) error {
     if where.IdEq == nil {
         return postgresUnsupportedIDSearch()
