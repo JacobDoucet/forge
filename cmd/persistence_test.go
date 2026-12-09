@@ -24,7 +24,7 @@ func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
 		name, store, eventStore, extraModel, extraConfig, want string
 		omitGo                                                 bool
 	}{
-		{name: "PostgreSQL Event", store: "work", eventStore: "work", want: "require Event in a MongoDB store"},
+		{name: "unknown Event store", store: "work", eventStore: "missing", want: "eventStore refers to unknown store"},
 		{name: "unknown store", store: "missing", eventStore: "directory", want: "refers to unknown store"},
 		{name: "unknown configuration", store: "work", eventStore: "directory", extraConfig: "  endpoint: local\n", want: "unknown persistence field"},
 		{name: "timestamp-valued PostgreSQL map", store: "work", eventStore: "directory",

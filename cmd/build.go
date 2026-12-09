@@ -232,9 +232,6 @@ func runBuild(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("PostgreSQL named stores require Go generation")
 		}
 		for _, binding := range bindings {
-			if hasPostgres && binding.Model == "Event" && binding.Collection.Type != string(types.StoreMongo) {
-				return fmt.Errorf("PostgreSQL named stores currently require Event in a MongoDB store")
-			}
 			boundCollections[binding.Model] = binding.Collection
 		}
 	}
