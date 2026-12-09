@@ -599,7 +599,7 @@ func deleteFailure(err error) error {
     case errors.Is(err, mutation.ErrInvalid):
         return coded_error.NewInvalidRequestError("invalid delete request")
     case errors.Is(err, mutation.ErrUnsupported):
-        return errors.Join(coded_error.NewInvalidRequestError("delete operation is unsupported"), mutation.ErrUnsupported)
+        return errors.Join(coded_error.NewUnexpectedError("delete operation is unsupported"), mutation.ErrUnsupported)
     case errors.Is(err, mutation.ErrUnknownOutcome):
         return errors.Join(coded_error.NewUnexpectedError("delete outcome is unknown"), mutation.ErrUnknownOutcome)
     case errors.Is(err, context.Canceled):
