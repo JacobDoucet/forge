@@ -154,7 +154,7 @@ func TestPlanEmbeddedInt64IndexScope(t *testing.T) {
 		{"unique", types.Index{Unique: true, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
 		{"partial", types.Index{Where: yaml.Node{Kind: yaml.SequenceNode}, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
 		{"compound", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.rank"}, {Name: "id"}}}},
-		{"non-integer leaf", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.title"}}}},
+		{"timestamp leaf", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.observedAt"}}}},
 		{"missing leaf", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.missing"}}}},
 		{"invalid direction", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.rank", Order: 2}}}},
 		{"array ancestor", types.Index{Fields: []types.IndexField{{Name: "metadata.history.rank"}}}},
@@ -343,6 +343,79 @@ $assert$;
 `)
 }
 
+func TestPostgresEmbeddedStringIndexDDL(t *testing.T) {
+	registry := embeddedIndexRegistry(t,
+		types.Index{Name: "ascending_title", Fields: []types.IndexField{{Name: "metadata.nested.title"}}},
+		types.Index{Name: "descending_title", Fields: []types.IndexField{{Name: "metadata.nested.title", Order: -1}}},
+	)
+	tables, err := Plan(registry)
+	if err != nil || len(tables) != 1 || len(tables[0].Indexes) != 2 {
+		t.Fatalf("index plan = %+v, %v", tables, err)
+	}
+	asc, desc := tables[0].Indexes[0], tables[0].Indexes[1]
+	key := asc.Keys[0]
+	stores, err := RenderDDL(registry)
+	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 3 {
+		t.Fatalf("DDL = %+v, %v", stores, err)
+	}
+	runSchemaFixture(t, strings.Join(stores[0].Statements, "\n"), `
+DO $assert$
+DECLARE
+  relation oid := 'ranked_records'::regclass;
+  keys integer;
+  checks integer;
+  ascending text[];
+  descending text[];
+  rejected_by text;
+BEGIN
+  SELECT count(*) INTO keys
+    FROM pg_index ix
+    JOIN pg_class c ON c.oid = ix.indexrelid
+    JOIN pg_opclass op ON op.oid = ix.indclass[0]
+    WHERE ix.indrelid = relation AND NOT ix.indisunique AND ix.indpred IS NULL
+      AND ix.indnkeyatts = 1 AND ix.indkey[0] = 0 AND op.opcname = 'text_ops'
+      AND ix.indcollation[0] = 'pg_catalog."C"'::regcollation
+      AND ((c.relname = `+quoteText(asc.Name.name)+` AND ix.indoption[0] = 2)
+        OR (c.relname = `+quoteText(desc.Name.name)+` AND ix.indoption[0] = 1));
+  SELECT count(*) INTO checks FROM pg_constraint
+    WHERE conrelid = relation AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%nested%title%';
+  IF keys <> 2 OR checks <> 1 THEN
+    RAISE EXCEPTION 'unexpected string index keys or type checks: %, %', keys, checks;
+  END IF;
+
+  INSERT INTO ranked_records (id, metadata) VALUES
+    ('000000000000000000000001', '{"nested":{"title":"a","unindexedTitle":false}}'),
+    ('000000000000000000000002', '{"nested":{"title":"Z"}}'),
+    ('000000000000000000000003', '{"nested":{"title":""}}'),
+    ('000000000000000000000004', '{"nested":{"title":null}}'),
+    ('000000000000000000000005', '{"nested":{}}'),
+    ('000000000000000000000006', NULL);
+  SELECT array_agg(right(id, 1) ORDER BY `+key.SQL()+` ASC NULLS FIRST, id) INTO ascending FROM ranked_records;
+  SELECT array_agg(right(id, 1) ORDER BY `+key.SQL()+` DESC NULLS LAST, id) INTO descending FROM ranked_records;
+  IF ascending IS DISTINCT FROM ARRAY['4','5','6','3','2','1'] OR
+     descending IS DISTINCT FROM ARRAY['1','2','3','4','5','6'] THEN
+    RAISE EXCEPTION 'embedded string ordering changed: %, %', ascending, descending;
+  END IF;
+
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000007', '{"nested":{"title":1}}');
+    RAISE EXCEPTION 'JSON number accepted for indexed string';
+  EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS rejected_by = CONSTRAINT_NAME;
+    IF rejected_by <> `+quoteText(constraintName("ck", tables[0].Name, Identifier{name: "metadata.nested.title"}).name)+` THEN
+      RAISE EXCEPTION 'unexpected constraint: %', rejected_by;
+    END IF;
+  END;
+  BEGIN
+    UPDATE ranked_records SET metadata = '{"nested":{"title":false}}' WHERE id = '000000000000000000000001';
+    RAISE EXCEPTION 'JSON Boolean accepted for indexed string';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END
+$assert$;
+`)
+}
+
 func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry {
 	t.Helper()
 	registry := schemaRegistry(t)
@@ -352,6 +425,7 @@ func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry 
 		{Name: "IndexScore", Fields: []types.Field{
 			{Name: "rank", Type: "int64"}, {Name: "rank32", Type: "int32"},
 			{Name: "size", Type: "int"}, {Name: "title", Type: "string"}, {Name: "active", Type: "bool"},
+			{Name: "unindexedTitle", Type: "string"}, {Name: "observedAt", Type: "timestamp"},
 		}},
 		{Name: "IndexMetadata", Fields: []types.Field{
 			{Name: "nested", Type: "IndexScore"},

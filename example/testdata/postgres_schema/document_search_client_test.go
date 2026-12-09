@@ -233,10 +233,10 @@ func TestGeneratedEmbeddedScalarSearchOrdering(t *testing.T) {
 	const denied = "000000000000000000000006"
 	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
         (id,"tenantId",label,detail,"__forge_sort_0")
-        VALUES ($1,'alpha','absent',NULL,'stored'), ($2,'alpha','negative','{"count":-7,"privateCount":4,"signedRank":50,"size":20,"active":true,"privateActive":true}','stored'),
-               ($3,'alpha','first','{"count":9007199254740992,"privateCount":5,"signedRank":-2147483648,"size":9007199254740992,"active":false,"privateActive":true}','stored'),
-               ($4,'alpha','tied','{"count":9007199254740992,"privateCount":2,"signedRank":0,"size":-9,"active":false,"privateActive":true}','stored'),
-               ($5,'alpha','larger','{"count":9007199254740993,"privateCount":1,"signedRank":2147483647,"size":9007199254740993,"active":true,"privateActive":true}','stored'),
+        VALUES ($1,'alpha','absent',NULL,'stored'), ($2,'alpha','negative','{"count":-7,"privateCount":4,"signedRank":50,"size":20,"active":true,"privateActive":true,"emptyText":"a"}','stored'),
+               ($3,'alpha','first','{"count":9007199254740992,"privateCount":5,"signedRank":-2147483648,"size":9007199254740992,"active":false,"privateActive":true,"emptyText":"Z","privateText":"secret"}','stored'),
+               ($4,'alpha','tied','{"count":9007199254740992,"privateCount":2,"signedRank":0,"size":-9,"active":false,"privateActive":true,"emptyText":"Z"}','stored'),
+               ($5,'alpha','larger','{"count":9007199254740993,"privateCount":1,"signedRank":2147483647,"size":9007199254740993,"active":true,"privateActive":true,"emptyText":""}','stored'),
                ($6,'beta','other tenant','{"count":2,"privateCount":3}','stored')`, absent, negative, first, tied, larger, denied)
 	if err != nil {
 		t.Fatal(err)
@@ -274,6 +274,9 @@ func TestGeneratedEmbeddedScalarSearchOrdering(t *testing.T) {
 		{"int descending", document_search_record.SortParams{DetailSize: -1}, 5, 0, []string{larger, first, negative, tied, absent}},
 		{"bool ascending", document_search_record.SortParams{DetailActive: 1}, 5, 0, []string{absent, first, tied, negative, larger}},
 		{"bool descending", document_search_record.SortParams{DetailActive: -1}, 5, 0, []string{negative, larger, first, tied, absent}},
+		{"string ascending", document_search_record.SortParams{DetailEmptyText: 1}, 5, 0, []string{absent, larger, first, tied, negative}},
+		{"string descending", document_search_record.SortParams{DetailEmptyText: -1}, 5, 0, []string{negative, first, tied, larger, absent}},
+		{"string across tie", document_search_record.SortParams{DetailEmptyText: 1}, 2, 2, []string{first, tied}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, visible, err := client.Search(ctx, actor, document_search_record.WhereClause{}, QueryOptions{
@@ -293,6 +296,9 @@ func TestGeneratedEmbeddedScalarSearchOrdering(t *testing.T) {
 				strings.Contains(outerSelect, `"__forge_sort_1"`) || strings.Contains(outerSelect, `candidate."detail"`) {
 				t.Fatalf("Search returned %+v, %+v, %v, IDs %v, SQL %q", page, visible, err, got, trace.Statement)
 			}
+			if tc.sort.DetailEmptyText != 0 && !strings.Contains(trace.Statement, ` COLLATE pg_catalog."C"`) {
+				t.Fatalf("string sort lost its binary collation: %q", trace.Statement)
+			}
 		})
 	}
 
@@ -304,6 +310,7 @@ func TestGeneratedEmbeddedScalarSearchOrdering(t *testing.T) {
 	}{
 		{"direct protected sort", document_search_record.SortParams{DetailPrivateCount: 1}, false, 0},
 		{"direct protected bool sort", document_search_record.SortParams{DetailPrivateActive: 1}, false, 0},
+		{"direct protected string sort", document_search_record.SortParams{DetailPrivateText: 1}, false, 0},
 		{"hook protected sort", document_search_record.SortParams{DetailCount: 1}, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

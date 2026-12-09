@@ -115,6 +115,29 @@ func renderTable(table Table, pk Identifier) (string, error) {
 			constraints = append(constraints, "CONSTRAINT "+name.SQL()+" CHECK ("+check+")")
 		}
 	}
+	checkedPaths := make(map[string]bool)
+	for _, index := range table.Indexes {
+		for _, key := range index.Keys {
+			if key.jsonKind != Text {
+				continue
+			}
+			path := key.Column.name + "." + strings.Join(key.JSONPath, ".")
+			if checkedPaths[path] {
+				continue
+			}
+			checkedPaths[path] = true
+			name := constraintName("ck", table.Name, Identifier{name: path})
+			if names[name] {
+				return "", fmt.Errorf("field %q: generated check constraint name %q collides", path, name.name)
+			}
+			names[name] = true
+			// Text extraction also accepts other JSON types. Require strings
+			// while preserving explicit JSON null and missing paths.
+			check := "pg_catalog.jsonb_typeof(pg_catalog.jsonb_extract_path(" + key.jsonPathArguments() +
+				")) OPERATOR(pg_catalog.=) ANY (ARRAY['string', 'null']::pg_catalog.text[])"
+			constraints = append(constraints, "CONSTRAINT "+name.SQL()+" CHECK ("+check+")")
+		}
+	}
 	for _, junction := range table.Junctions {
 		if junction.Presence.name != "" {
 			columns = append(columns, junction.Presence.SQL()+" pg_catalog.bool NOT NULL DEFAULT false")
