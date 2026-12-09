@@ -105,7 +105,7 @@ func Plan(registry types.Registry) ([]Table, error) {
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}
-		indexes, err := planIndexes(name, columns, obj.Indexes)
+		indexes, err := planIndexes(name, columns, obj, registry)
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", obj.Name, err)
 		}

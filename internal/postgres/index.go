@@ -22,6 +22,22 @@ type Index struct {
 type IndexKey struct {
 	Column     Identifier
 	Descending bool
+	JSONPath   []string
+}
+
+// SQL renders the key expression using only planned identifiers and path literals.
+func (key IndexKey) SQL() string {
+	if len(key.JSONPath) == 0 {
+		return key.Column.SQL()
+	}
+	path := make([]string, len(key.JSONPath))
+	for i, part := range key.JSONPath {
+		path[i] = quoteText(part)
+	}
+	member := "pg_catalog.jsonb_extract_path(" + key.Column.SQL() + ", " + strings.Join(path, ", ") + ")"
+	// Cast through the JSON text representation. A JSON string and a fractional
+	// number must not silently become valid int64 index values.
+	return "(NULLIF(" + member + ", 'null'::pg_catalog.jsonb)::pg_catalog.text::pg_catalog.int8)"
 }
 
 // EqualityOnKeysImpliesPredicate reports whether a non-null equality on
@@ -37,7 +53,8 @@ func (i Index) EqualityOnKeysImpliesPredicate() bool {
 	return true
 }
 
-func planIndexes(table Identifier, columns []Column, declared []types.Index) ([]Index, error) {
+func planIndexes(table Identifier, columns []Column, model types.Object, registry types.Registry) ([]Index, error) {
+	declared := model.Indexes
 	if len(declared) == 0 {
 		return nil, nil
 	}
@@ -62,7 +79,7 @@ func planIndexes(table Identifier, columns []Column, declared []types.Index) ([]
 		if spec.Expiration || spec.IncludeNull {
 			return nil, fmt.Errorf("index %q uses unsupported MongoDB expiration or null options", spec.Name)
 		}
-		keys, err := planIndexKeys(byName, spec.Fields)
+		keys, err := planIndexKeys(byName, spec, model, registry)
 		if err != nil {
 			return nil, fmt.Errorf("index %q: %w", spec.Name, err)
 		}
@@ -79,15 +96,27 @@ func planIndexes(table Identifier, columns []Column, declared []types.Index) ([]
 	return indexes, nil
 }
 
-func planIndexKeys(columns map[string]Column, fields []types.IndexField) ([]IndexKey, error) {
+func planIndexKeys(columns map[string]Column, index types.Index, model types.Object, registry types.Registry) ([]IndexKey, error) {
+	fields := index.Fields
 	if len(fields) == 0 || len(fields) > maxIndexKeys {
 		return nil, fmt.Errorf("PostgreSQL indexes require between 1 and %d keys", maxIndexKeys)
+	}
+	if index.HasNestedFields() && (len(fields) != 1 || index.Unique || index.Where.Kind != 0) {
+		return nil, fmt.Errorf("an embedded index requires one non-unique, unconditional key")
 	}
 	keys := make([]IndexKey, 0, len(fields))
 	seen := make(map[string]bool, len(fields))
 	for _, field := range fields {
-		column, ok := columns[field.Name]
-		if !ok || column.Array || column.Kind == JSONObject || column.Kind == JSONObjectList {
+		root, rest, nested := strings.Cut(field.Name, ".")
+		column, ok := columns[root]
+		var path []string
+		if nested {
+			if leaf, err := types.ResolveIndexField(registry, model, field.Name); !ok || column.Array ||
+				column.Kind != JSONObject || err != nil || leaf.Type != string(types.FieldTypeInt64) {
+				return nil, fmt.Errorf("key %q must name a top-level scalar column or an embedded int64 leaf", field.Name)
+			}
+			path = strings.Split(rest, ".")
+		} else if !ok || column.Array || column.Kind == JSONObject || column.Kind == JSONObjectList {
 			return nil, fmt.Errorf("key %q must name a top-level scalar column", field.Name)
 		}
 		if seen[field.Name] {
@@ -97,7 +126,7 @@ func planIndexKeys(columns map[string]Column, fields []types.IndexField) ([]Inde
 			return nil, fmt.Errorf("key %q has invalid index direction %d", field.Name, field.Order)
 		}
 		seen[field.Name] = true
-		keys = append(keys, IndexKey{Column: column.Name, Descending: field.Order == -1})
+		keys = append(keys, IndexKey{Column: column.Name, Descending: field.Order == -1, JSONPath: path})
 	}
 	return keys, nil
 }
@@ -109,7 +138,14 @@ func renderIndex(table Identifier, index Index) string {
 		if key.Descending {
 			direction = " DESC"
 		}
-		keys = append(keys, key.Column.SQL()+direction)
+		if len(key.JSONPath) != 0 {
+			if key.Descending {
+				direction += " NULLS LAST"
+			} else {
+				direction += " NULLS FIRST"
+			}
+		}
+		keys = append(keys, key.SQL()+direction)
 	}
 	cmd, nulls := "CREATE INDEX ", ""
 	if index.Unique {

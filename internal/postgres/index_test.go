@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/JacobDoucet/forge/types"
+	"gopkg.in/yaml.v3"
 )
 
 func TestRenderDDLRejectsUnsupportedIndexes(t *testing.T) {
@@ -143,4 +144,124 @@ func indexedTask(model, store, table string) types.Object {
 		{Name: "by_account", Fields: []types.IndexField{{Name: "account"}}},
 	}
 	return obj
+}
+
+func TestPlanEmbeddedInt64IndexScope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec types.Index
+	}{
+		{"unique", types.Index{Unique: true, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
+		{"partial", types.Index{Where: yaml.Node{Kind: yaml.SequenceNode}, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
+		{"compound", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.rank"}, {Name: "id"}}}},
+		{"non-integer leaf", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.title"}}}},
+		{"missing leaf", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.missing"}}}},
+		{"invalid direction", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.rank", Order: 2}}}},
+		{"array ancestor", types.Index{Fields: []types.IndexField{{Name: "metadata.history.rank"}}}},
+		{"map ancestor", types.Index{Fields: []types.IndexField{{Name: "metadata.entries.rank"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.spec.Name = "by_nested"
+			if tables, err := Plan(embeddedIndexRegistry(t, tc.spec)); err == nil || tables != nil || !strings.Contains(err.Error(), `index "by_nested"`) {
+				t.Fatalf("unsupported embedded index planned: %+v, %v", tables, err)
+			}
+		})
+	}
+}
+
+func TestPostgresEmbeddedInt64IndexDDL(t *testing.T) {
+	registry := embeddedIndexRegistry(t,
+		types.Index{Name: "ascending_rank", Fields: []types.IndexField{{Name: "metadata.nested.rank", Order: 1}}},
+		types.Index{Name: "descending_rank", Fields: []types.IndexField{{Name: "metadata.nested.rank", Order: -1}}},
+	)
+	tables, err := Plan(registry)
+	if err != nil || len(tables) != 1 || len(tables[0].Indexes) != 2 {
+		t.Fatalf("index plan = %+v, %v", tables, err)
+	}
+	asc, desc := tables[0].Indexes[0], tables[0].Indexes[1]
+	key := asc.Keys[0]
+	if key.Column.name != "metadata" || !slices.Equal(key.JSONPath, []string{"nested", "rank"}) ||
+		key.Descending || !desc.Keys[0].Descending || key.SQL() != desc.Keys[0].SQL() {
+		t.Fatalf("unexpected embedded index keys: %+v, %+v", key, desc.Keys[0])
+	}
+	stores, err := RenderDDL(registry)
+	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 3 {
+		t.Fatalf("DDL = %+v, %v", stores, err)
+	}
+	if !strings.Contains(stores[0].Statements[1], key.SQL()+" ASC NULLS FIRST") ||
+		!strings.Contains(stores[0].Statements[2], key.SQL()+" DESC NULLS LAST") {
+		t.Fatalf("index direction or null ordering changed: %+v", stores[0].Statements)
+	}
+
+	runSchemaFixture(t, strings.Join(stores[0].Statements, "\n"), `
+DO $assert$
+DECLARE
+  relation oid := 'ranked_records'::regclass;
+  definitions integer;
+  ascending text[];
+  descending text[];
+BEGIN
+  SELECT count(*) INTO definitions
+    FROM pg_index ix
+    JOIN pg_class c ON c.oid = ix.indexrelid
+    JOIN pg_opclass op ON op.oid = ix.indclass[0]
+    WHERE ix.indrelid = relation AND NOT ix.indisunique AND ix.indpred IS NULL
+      AND ix.indnkeyatts = 1 AND ix.indkey[0] = 0 AND op.opcname = 'int8_ops'
+      AND pg_get_indexdef(ix.indexrelid, 1, false) LIKE '%nested%rank%'
+      AND ((c.relname = `+quoteText(asc.Name.name)+` AND ix.indoption[0] = 2)
+        OR (c.relname = `+quoteText(desc.Name.name)+` AND ix.indoption[0] = 1));
+  IF definitions <> 2 THEN
+    RAISE EXCEPTION 'unexpected embedded index definitions: %', definitions;
+  END IF;
+
+  INSERT INTO ranked_records (id, metadata) VALUES
+    ('000000000000000000000001', '{"nested":{"rank":9007199254740993}}'),
+    ('000000000000000000000002', '{"nested":{"rank":9007199254740992}}'),
+    ('000000000000000000000003', '{"nested":{"rank":-7}}'),
+    ('000000000000000000000004', '{"nested":{"rank":null}}'),
+    ('000000000000000000000005', '{"nested":{}}'),
+    ('000000000000000000000006', NULL);
+  SELECT array_agg(right(id, 1) ORDER BY `+key.SQL()+` ASC NULLS FIRST, id)
+    INTO ascending FROM ranked_records;
+  SELECT array_agg(right(id, 1) ORDER BY `+key.SQL()+` DESC NULLS LAST, id)
+    INTO descending FROM ranked_records;
+  IF ascending IS DISTINCT FROM ARRAY['4','5','6','3','2','1'] OR
+     descending IS DISTINCT FROM ARRAY['1','2','3','4','5','6'] THEN
+    RAISE EXCEPTION 'embedded integer ordering changed: %, %', ascending, descending;
+  END IF;
+
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000007', '{"nested":{"rank":"42"}}');
+    RAISE EXCEPTION 'numeric string accepted by integer index';
+  EXCEPTION WHEN invalid_text_representation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000008', '{"nested":{"rank":1.5}}');
+    RAISE EXCEPTION 'fraction accepted by integer index';
+  EXCEPTION WHEN invalid_text_representation THEN NULL;
+  END;
+END
+$assert$;
+`)
+}
+
+func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry {
+	t.Helper()
+	registry := schemaRegistry(t)
+	model := postgresModel("RankedRecord", "work", "ranked_records", []types.Field{{Name: "metadata", Type: "IndexMetadata"}})
+	model.Indexes = indexes
+	for _, object := range []types.Object{
+		{Name: "IndexScore", Fields: []types.Field{{Name: "rank", Type: "int64"}, {Name: "title", Type: "string"}}},
+		{Name: "IndexMetadata", Fields: []types.Field{
+			{Name: "nested", Type: "IndexScore"},
+			{Name: "history", Type: "List<IndexScore>"},
+			{Name: "entries", Type: "KeyVal<IndexScore>"},
+		}},
+		model,
+	} {
+		if err := registry.RegisterObject(object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return registry
 }
