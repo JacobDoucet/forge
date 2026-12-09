@@ -38,6 +38,7 @@ FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-postgres-event-
 
 if [[ -n "${FORGE_TEST_MIXED_MONGO_URI:-}" ]]; then
   FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-mixed-go-cli.sh" "$forge_build/forge"
+  FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-persistence-contract.sh" "$forge_build/forge"
   frontend_dependencies="$root/example/apps/frontend/node_modules"
   if [[ -f "$frontend_dependencies/typescript/bin/tsc" ]]; then
     FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-mixed-typescript.sh" "$forge_build/forge" "$frontend_dependencies"

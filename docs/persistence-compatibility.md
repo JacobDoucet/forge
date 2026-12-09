@@ -1,0 +1,19 @@
+# Persistence compatibility ledger
+
+The approved consolidation in [#403](https://github.com/JacobDoucet/forge/issues/403) keeps one public model and client contract across MongoDB and PostgreSQL. The differential suite runs the same WorkRecord model, authorization rules, generated routes and test caller in two fresh CLI outputs. It varies only the work store engine. The paired fixture builds all generated Go packages and compares the logical Go model and projection and every generated TypeScript and Kotlin file. The existing mixed clients test the HTTP and MCP runtime and the TypeScript and Kotlin HTTP clients. [Approval](https://github.com/JacobDoucet/forge/issues/403#issuecomment-7562904986) · [Differential fixture](../scripts/test-persistence-contract.sh)
+
+| Surface | P4 checkpoint observation | Approved disposition | Owner |
+| --- | --- | --- | --- |
+| Legacy Update with no matching ID | MongoDB succeeds. PostgreSQL returns `NOT_FOUND`. | Correct MongoDB to return a non-disclosing miss for absent and out-of-scope rows. Preserve guarded mutation and unknown acknowledgement outcomes. | Shared writes under #403 |
+| Unchanged business assignment | MongoDB writes and selects an update trace. PostgreSQL omits it. | Correct MongoDB to leave both stored state and traces alone on an unchanged assignment. | Shared writes under #403 |
+| Omitted optional HTTP Create field | MongoDB stores and returns a selected zero value. PostgreSQL leaves it absent. | Use the supplied-field selection across engines for HTTP and MCP writes. Keep explicitly supplied empty and zero values. | Transport consolidation under #403 |
+| Search limit 1,001 | MongoDB accepts it. PostgreSQL returns `INVALID_REQUEST`. | Guarantee ordinary pages through 1,000. Treat larger requests as engine capabilities. Preserve legacy MongoDB tie ordering. | Shared reads under #403 |
+| Typed mutation on the ordinary composed client | MongoDB does not expose it. PostgreSQL exposes it. MongoDB hook wiring also uses the per-model constructor. | Consistently discover the supported mutation subset and configure hooks while retaining legacy constructors and custom clients. Keep unsupported operators gated. | Shared writes and composition under #403 |
+| Read visibility and hook lifecycle | Field dependency checks and write acknowledgements differ by adapter and operation. | Enforce protected predicate, sort, count, aggregate and relationship dependencies or reject before storage. Retain pre-delete vetoes, reauthorize rewrites and preserve callback visibility and storage errors. | Shared reads and writes under #403 |
+| PostgreSQL null, dynamic shapes and engine features | SQL NULL represents top-level absence. JSONB can distinguish nested missing and null. Some regex, map paths and mutation operators have no portable equivalent. | Keep the current representation. Reject an unsupported operation at the earliest enforceable boundary. | #23 conformance |
+| JavaScript integers | TypeScript uses JavaScript `number` for the shared wire contract. | Keep the wire type pending a lossless representation decision. Verify exact values through supported Go and MCP paths. | #403 certification |
+| In-place store change | An old output directory can retain files from the previous engine. | Reconcile only proven Forge-owned output and preserve edited or ambiguous files, disabled targets and the last usable generation. | #12 |
+
+Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
+
+P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

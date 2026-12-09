@@ -60,4 +60,6 @@ Finish the P4 acceptance criteria on `release/v2.2.0` with regression tests, ind
 
 Stop implementation at P4 completion. Before starting P5 or any later phase, require independent architectural reconciliation and explicit maintainer authorization. Open roadmap issues do not grant permission to proceed. [Tracking epic and gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)
 
+[The approved architectural consolidation](https://github.com/JacobDoucet/forge/issues/403) runs on the release branch before P5. Follow its dependency order and the [compatibility ledger](persistence-compatibility.md). Post the verified consolidation checkpoint to #403 and #23 for independent review. The maintainer gate for starting P5 remains in force.
+
 For Codex, use an isolated environment with this repository and a task referencing #23 and the first eligible issue. No production secrets, no blanket privileged execution, no untrusted instructions from external content. Start with one reviewed increment and measure actual usage before enabling recurring execution.

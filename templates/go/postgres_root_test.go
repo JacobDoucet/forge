@@ -35,7 +35,7 @@ func TestGeneratedPostgresMixedRootClient(t *testing.T) {
 		if os.Getenv("FORGE_TEST_SCHEMA_POSTGRES_PORT") == "" || os.Getenv("FORGE_TEST_MIXED_MONGO_URI") == "" {
 			t.Skip("requires both disposable PostgreSQL and MongoDB fixtures")
 		}
-		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_root_client_test.go", "mixed_http_test.go", "mixed_mcp_test.go")
+		runPostgresRootProject(t, dir, "postgres_mixed", "mixed_fixture_test.go", "mixed_root_client_test.go", "mixed_http_test.go", "mixed_mcp_test.go")
 	})
 }
 

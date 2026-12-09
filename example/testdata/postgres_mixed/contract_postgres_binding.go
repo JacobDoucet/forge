@@ -1,0 +1,51 @@
+package api_test
+
+import (
+	"context"
+	"testing"
+
+	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/work_record_api"
+	"github.com/jackc/pgx/v5"
+)
+
+var baseline = contractBaseline{
+	typedMutation: true,
+	missingUpdate: coded_error.CodeNotFound,
+	oversizedPage: coded_error.CodeInvalidRequest,
+}
+
+func bindContractFixture(t *testing.T, ctx context.Context, hooks work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
+	t.Helper()
+	stores := postgres_search_fixture.Bindings(t, ctx, "work_contract")
+	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
+		t.Fatal(err)
+	}
+	client, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
+		"directory": api.BindMongoStore(fixtureMongo(t, ctx)),
+		"audit":     api.BindPostgresStore(stores["audit"]),
+		"work":      api.BindPostgresStore(stores["work"]),
+	}, api.PostgresClientOptions{
+		WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{hooks}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, mutationErr := work_record_api.AsMutationClient(client.WorkRecord())
+	binding := stores["work"]
+	table := pgx.Identifier{binding.Schema, "records"}.Sanitize()
+	read := func(id string) storedWorkRecord {
+		t.Helper()
+		var record storedWorkRecord
+		err := binding.Pool.QueryRow(ctx, "SELECT label,note IS NOT NULL,COALESCE(updated->>'actorId','') FROM "+table+" WHERE id=$1", id).
+			Scan(&record.label, &record.notePresent, &record.updater)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	return client, read, mutationErr == nil
+}
