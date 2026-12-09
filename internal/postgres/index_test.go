@@ -285,6 +285,64 @@ $assert$;
 `)
 }
 
+func TestPostgresEmbeddedBoolIndexDDL(t *testing.T) {
+	registry := embeddedIndexRegistry(t, types.Index{
+		Name: "by_active", Fields: []types.IndexField{{Name: "metadata.nested.active", Order: -1}},
+	})
+	tables, err := Plan(registry)
+	if err != nil || len(tables) != 1 || len(tables[0].Indexes) != 1 {
+		t.Fatalf("index plan = %+v, %v", tables, err)
+	}
+	index := tables[0].Indexes[0]
+	key := index.Keys[0]
+	stores, err := RenderDDL(registry)
+	if err != nil || len(stores) != 1 || len(stores[0].Statements) != 2 {
+		t.Fatalf("DDL = %+v, %v", stores, err)
+	}
+	if !strings.Contains(stores[0].Statements[1], "::pg_catalog.bool) DESC NULLS LAST") {
+		t.Fatalf("expected an ordered boolean expression index: %s", stores[0].Statements[1])
+	}
+	runSchemaFixture(t, strings.Join(stores[0].Statements, "\n"), `
+DO $assert$
+DECLARE
+  keys integer;
+  ordered text[];
+BEGIN
+  SELECT count(*) INTO keys
+    FROM pg_index ix
+    JOIN pg_class c ON c.oid = ix.indexrelid
+    JOIN pg_opclass op ON op.oid = ix.indclass[0]
+    WHERE ix.indrelid = 'ranked_records'::regclass AND c.relname = `+quoteText(index.Name.name)+`
+      AND ix.indnkeyatts = 1 AND ix.indkey[0] = 0 AND ix.indoption[0] = 1 AND op.opcname = 'bool_ops';
+  IF keys <> 1 THEN
+    RAISE EXCEPTION 'unexpected embedded Boolean index definition';
+  END IF;
+
+  INSERT INTO ranked_records (id, metadata) VALUES
+    ('000000000000000000000001', '{"nested":{"active":null}}'),
+    ('000000000000000000000002', '{"nested":{"active":false}}'),
+    ('000000000000000000000003', '{"nested":{"active":true}}'),
+    ('000000000000000000000004', '{"nested":{}}');
+  SELECT array_agg(right(id, 1) ORDER BY `+key.SQL()+` DESC NULLS LAST, id) INTO ordered FROM ranked_records;
+  IF ordered IS DISTINCT FROM ARRAY['3','2','1','4'] THEN
+    RAISE EXCEPTION 'embedded Boolean ordering changed: %', ordered;
+  END IF;
+
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000005', '{"nested":{"active":"false"}}');
+    RAISE EXCEPTION 'JSON string accepted by Boolean index';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000006', '{"nested":{"active":1}}');
+    RAISE EXCEPTION 'JSON number accepted by Boolean index';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+END
+$assert$;
+`)
+}
+
 func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry {
 	t.Helper()
 	registry := schemaRegistry(t)
@@ -293,7 +351,7 @@ func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry 
 	for _, object := range []types.Object{
 		{Name: "IndexScore", Fields: []types.Field{
 			{Name: "rank", Type: "int64"}, {Name: "rank32", Type: "int32"},
-			{Name: "size", Type: "int"}, {Name: "title", Type: "string"},
+			{Name: "size", Type: "int"}, {Name: "title", Type: "string"}, {Name: "active", Type: "bool"},
 		}},
 		{Name: "IndexMetadata", Fields: []types.Field{
 			{Name: "nested", Type: "IndexScore"},
