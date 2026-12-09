@@ -340,10 +340,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
 		supportsScalarCreate := supportsLookup && createPlan != nil
+		supportsHTTPCreate := supportsScalarCreate || createPlan != nil && len(predicatePlan.LegacyUpdateArrays) != 0
 		supportsScalarUpdate := supportsLookup && supportsUpdate
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
-				!(supportsScalarCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
+				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
 				!(supportsScalarUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
 				!(supportsLookup && strings.EqualFold(method, string(types.HttpDELETE)))
 		})
