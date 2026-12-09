@@ -18,7 +18,7 @@ var baseline = contractBaseline{
 	oversizedPage: coded_error.CodeInvalidRequest,
 }
 
-func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
+func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "work_contract")
 	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
@@ -47,5 +47,12 @@ func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record
 		}
 		return record
 	}
-	return client, read, mutationErr == nil
+	moveTenant := func(id, tenant string) error {
+		result, err := binding.Pool.Exec(ctx, "UPDATE "+table+` SET "tenantId"=$2 WHERE id=$1`, id, tenant)
+		if err == nil && result.RowsAffected() != 1 {
+			t.Fatalf("fixture tenant move affected %d records", result.RowsAffected())
+		}
+		return err
+	}
+	return client, read, moveTenant, mutationErr == nil
 }

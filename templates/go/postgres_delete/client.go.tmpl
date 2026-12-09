@@ -3,7 +3,6 @@ package {{.Package}}_api
 
 import (
     "context"
-    "errors"
 
     {{quote (print .PkgRoot "coded_error")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
@@ -14,69 +13,36 @@ import (
 func (client *postgresMutationClient) Delete(ctx context.Context, actor permissions.Actor, id string) error {
     authority, err := record.AuthorizeDelete(ctx, client.store, actor)
     if err != nil {
-        return postgresDeleteError(err)
+        return deleteFailure(err)
     }
-    for _, hook := range client.deleteHooks {
-        if hook.OnBeforeDelete != nil {
-            id, err = hook.OnBeforeDelete(ctx, actor, id)
-            if err != nil {
-                return err
-            }
-            if !authority.SameActor(actor) {
-                return postgresDeleteError(mutation.ErrUnauthorized)
-            }
+    checkActor := func() error {
+        if !authority.SameActor(actor) {
+            return deleteFailure(mutation.ErrUnauthorized)
         }
+        return nil
+    }
+    id, err = beforeDelete(ctx, actor, client.deleteHooks, id, checkActor)
+    if err != nil {
+        return err
     }
     plan, err := authority.BindID(id)
     if err != nil {
-        return postgresDeleteError(err)
+        return deleteFailure(err)
     }
-    for _, hook := range client.deleteHooks {
-        if hook.OnDelete == nil {
-            continue
-        }
+    if err := vetoDelete(ctx, actor, client.deleteHooks, plan.ID(), func() error {
         matched, err := plan.Observe(ctx)
         if err != nil {
-            return postgresDeleteError(err)
+            return deleteFailure(err)
         }
         if !matched {
             return coded_error.NewNotFoundError({{quote .Resource}})
         }
-        // OnDelete is a legacy veto hook and still runs before storage.
-        if err := hook.OnDelete(ctx, actor, plan.ID(), nil); err != nil {
-            return err
-        }
-        if !authority.SameActor(actor) {
-            return postgresDeleteError(mutation.ErrUnauthorized)
-        }
-    }
-
-    result, err := plan.Execute(ctx)
-    if err != nil {
-        return postgresDeleteError(err)
-    }
-    if result == (mutation.Result{Outcome: mutation.OutcomeNotMatched, CountsKnown: true}) {
-        return coded_error.NewNotFoundError({{quote .Resource}})
-    }
-    if result == (mutation.Result{Outcome: mutation.OutcomeModified, CountsKnown: true, MatchedCount: 1, ModifiedCount: 1}) {
         return nil
+    }, checkActor); err != nil {
+        return err
     }
-    return coded_error.NewUnexpectedError("PostgreSQL delete returned an unexpected result")
-}
-
-func postgresDeleteError(err error) error {
-    switch {
-    case errors.Is(err, mutation.ErrUnauthorized):
-        return coded_error.NewUnauthorizedError("no delete permissions")
-    case errors.Is(err, mutation.ErrInvalid):
-        return coded_error.NewInvalidRequestError("invalid PostgreSQL delete request")
-    case errors.Is(err, mutation.ErrUnknownOutcome):
-        return errors.Join(coded_error.NewUnexpectedError("PostgreSQL delete outcome is unknown"), mutation.ErrUnknownOutcome)
-    case errors.Is(err, context.Canceled):
-        return context.Canceled
-    case errors.Is(err, context.DeadlineExceeded):
-        return context.DeadlineExceeded
-    default:
-        return coded_error.NewUnexpectedError("PostgreSQL delete failed")
+    if err := checkActor(); err != nil {
+        return err
     }
+    return deleteResult(plan.Execute(ctx))
 }

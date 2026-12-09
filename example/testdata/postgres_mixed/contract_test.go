@@ -80,7 +80,7 @@ func TestStoreEngineContract(t *testing.T) {
 			return coded_error.NewUnauthorizedError("contract veto")
 		},
 	}
-	root, readStored, mutationAvailable := bindContractFixture(t, ctx, hooks)
+	root, readStored, _, mutationAvailable := bindContractFixture(t, ctx, hooks)
 	if mutationAvailable != baseline.typedMutation {
 		t.Fatalf("ordinary root typed mutation available = %t, want %t", mutationAvailable, baseline.typedMutation)
 	}
@@ -246,7 +246,7 @@ func (actor *projectReader) GetRoleMap() permissions.RoleMap {
 func TestStoreEngineContractCorrelatedReadScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	root, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{})
+	root, _, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{})
 	client := root.ScopeRecord()
 	admin := &tenantActor{super: true}
 	input := scope_record.Projection{Label: true, TenantId: true, ProjectId: true, PrivateCount: true}
@@ -362,7 +362,7 @@ func TestStoreEngineContractReadHooks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var order []string
-	root, _, _ := bindContractFixture(t, ctx,
+	root, _, _, _ := bindContractFixture(t, ctx,
 		work_record_api.Hooks{
 			OnBeforeSelectByByLabel: func(_ context.Context, _ permissions.Actor, q work_record.SelectByByLabelQuery, p work_record_api.Projection) (work_record.SelectByByLabelQuery, work_record_api.Projection, error) {
 				order = append(order, "before lookup")
@@ -443,7 +443,7 @@ func TestStoreEngineContractCreateHooks(t *testing.T) {
 	defer cancel()
 	callbackError := errors.New("create callback")
 	var succeeded, rejected int
-	root, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{
+	root, _, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{
 		OnBeforeCreate: func(_ context.Context, _ permissions.Actor, value work_record.Model, projection work_record.Projection) (work_record.Model, work_record.Projection, error) {
 			switch value.Label {
 			case "invalid rewrite":
@@ -511,6 +511,72 @@ func TestStoreEngineContractCreateHooks(t *testing.T) {
 	for _, row := range page.Data {
 		if row.Secret != "private" || row.TenantId != "alpha" || row.Created.ActorId != actor.GetActorId() {
 			t.Fatalf("authorized readback lost stored data or trace: %+v", row)
+		}
+	}
+}
+
+func TestStoreEngineContractDeleteVetoAndScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	veto := errors.New("application delete veto")
+	var allowed, vetoed, raced string
+	var observed []string
+	var moveTenant func(string, string) error
+	root, _, move, _ := bindContractFixture(t, ctx, work_record_api.Hooks{
+		OnBeforeDelete: func(_ context.Context, _ permissions.Actor, id string) (string, error) {
+			if id == "rewritten" {
+				return allowed, nil
+			}
+			return id, nil
+		},
+		OnDelete: func(_ context.Context, _ permissions.Actor, id string, err error) error {
+			if err != nil {
+				t.Fatalf("veto hook received storage error: %v", err)
+			}
+			observed = append(observed, id)
+			switch id {
+			case vetoed:
+				return veto
+			case raced:
+				return moveTenant(id, "beta")
+			}
+			return nil
+		},
+	})
+	moveTenant = move
+	client := root.WorkRecord()
+	actor := &tenantActor{}
+	admin := &tenantActor{super: true}
+	create := func(label, tenant string) string {
+		t.Helper()
+		value, _, err := client.Create(ctx, admin, work_record.Model{Label: label, TenantId: tenant}, work_record.Projection{Label: true, TenantId: true})
+		if err != nil || value.Id == "" {
+			t.Fatalf("create fixture %q: %+v, %v", label, value, err)
+		}
+		return value.Id
+	}
+	allowed = create("allowed delete", "alpha")
+	vetoed = create("vetoed delete", "alpha")
+	raced = create("raced delete", "alpha")
+	outsideScope := create("out of scope delete", "beta")
+	if err := client.Delete(ctx, actor, "rewritten"); err != nil {
+		t.Fatalf("eligible rewritten Delete: %v", err)
+	}
+	if err := client.Delete(ctx, actor, vetoed); !errors.Is(err, veto) {
+		t.Fatalf("vetoed Delete: %v", err)
+	}
+	for _, id := range []string{raced, allowed, outsideScope} {
+		if err := client.Delete(ctx, actor, id); coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+			t.Errorf("missing or out-of-scope Delete %q returned %v", id, err)
+		}
+	}
+	if !slices.Equal(observed, []string{allowed, vetoed, raced}) {
+		t.Errorf("veto hook observed %v", observed)
+	}
+	for id, tenant := range map[string]string{vetoed: "alpha", raced: "beta", outsideScope: "beta"} {
+		value, _, err := client.SelectById(ctx, admin, work_record.SelectByIdQuery{Id: id}, work_record_api.Projection{Projection: work_record.Projection{Id: true, TenantId: true}})
+		if err != nil || value.Id != id || value.TenantId != tenant {
+			t.Errorf("Delete changed retained row %q: %+v, %v", id, value, err)
 		}
 	}
 }
