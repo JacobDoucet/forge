@@ -7,6 +7,7 @@ import com.forge.readfixture.api.SearchAuditRecordsParams
 import com.forge.readfixture.api.SearchProfileRecordsParams
 import com.forge.readfixture.api.TransportResponse
 import com.forge.readfixture.api.WorkRecordApiClient
+import com.forge.readfixture.model.AuditRecord
 import com.forge.readfixture.model.AuditRecordSearchQuery
 import com.forge.readfixture.model.AuditRecordWithRefsProjection
 import com.forge.readfixture.model.ProfileRecordSearchQuery
@@ -30,10 +31,29 @@ fun main(args: Array<String>) = runBlocking {
     checkReadClients(baseUrl)
     checkAuditReadClient(baseUrl)
     checkProfileReadClient(baseUrl)
+    checkAuditCreate(baseUrl)
     val created = checkScalarCreate(baseUrl)
     checkScalarPatch(baseUrl, created)
     checkScalarDelete(baseUrl, created)
     println("Mixed Kotlin clients passed over HTTP")
+}
+
+private suspend fun checkAuditCreate(baseUrl: String) {
+    val audit = AuditRecordApiClient(baseUrl)
+    val tags = listOf("kotlin-array", "", "kotlin-array")
+    val data = AuditRecord(label = "kotlin-array-created", tenantId = "alpha", tags = tags, samples = listOf(7L))
+    val response = audit.createAuditRecord(AuditRecordApiClient.SaveAuditRecordParams(data))
+    val id = assertNotNull(response.data.id)
+    assertEquals(24, id.length)
+    assertEquals(tags, response.data.tags)
+    assertEquals("worker:mixed-fixture", response.data.created?.actorId)
+    assertNull(response.data.samples)
+
+    val projection = AuditRecordWithRefsProjection(id = true, tags = true, samples = true)
+    val selected = audit.selectAuditRecordById(AuditRecordApiClient.SelectAuditRecordByIdParams(id, projection))
+    assertEquals(tags, selected.auditRecord.tags)
+    assertNull(selected.auditRecord.samples)
+    println("Mixed Kotlin native-array Create passed over HTTP")
 }
 
 private suspend fun checkScalarCreate(baseUrl: String): String {

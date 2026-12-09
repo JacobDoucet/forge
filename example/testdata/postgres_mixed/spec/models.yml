@@ -58,7 +58,7 @@ objects:
   - name: AuditRecord
     http:
       endpoint: audit
-      methods: [GET]
+      methods: [GET, POST]
     mcp:
       methods: [GET, SEARCH]
     fields:

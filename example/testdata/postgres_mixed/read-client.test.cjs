@@ -11,6 +11,7 @@ const {
     selectDirectoryRecordById,
 } = require(process.argv[3]);
 const {
+    createAuditRecord,
     searchAuditRecords,
     selectAuditRecordById,
 } = require(process.argv[4]);
@@ -79,10 +80,28 @@ async function main() {
     await checkAdapter(searchDirectoryRecords, selectDirectoryRecordById, '/directory', 'directoryRecord');
     await checkAuditAdapter();
     await checkProfileAdapter();
+    await checkAuditCreate();
     const created = await checkScalarCreate();
     await checkScalarUpdate(created);
     await checkScalarDelete(created);
     process.stdout.write(serviceUrl ? 'Mixed TypeScript clients passed over HTTP\n' : 'Mixed TypeScript read contracts verified\n');
+}
+
+async function checkAuditCreate() {
+    const data = { label: 'typescript-array-created', tenantId: 'alpha', tags: ['typescript-array', '', 'typescript-array'], samples: [7] };
+    const projection = { id: true, tags: true, samples: true };
+    const created = { id: first, label: data.label, tenantId: data.tenantId, tags: data.tags, created: { actorId: 'worker:mixed-fixture' } };
+    mockPost('/audit/create', { data }, { data: created, metadata: {} });
+    const response = await createAuditRecord({ baseUrl, data });
+    assert.match(response.data.id, /^[0-9a-f]{24}$/);
+    assert.deepEqual(response.data.tags, data.tags);
+    assert.equal(response.data.created.actorId, 'worker:mixed-fixture');
+    assert.equal(Object.hasOwn(response.data, 'samples'), false);
+    mockPost('/audit/id/' + response.data.id, { projection }, { auditRecord: { id: response.data.id, tags: data.tags } });
+    const selected = await selectAuditRecordById({ baseUrl, id: response.data.id, projection });
+    assert.deepEqual(selected.auditRecord.tags, data.tags);
+    assert.equal(Object.hasOwn(selected.auditRecord, 'samples'), false);
+    if (serviceUrl) process.stdout.write('Mixed TypeScript native-array Create passed over HTTP\n');
 }
 
 async function checkScalarCreate() {

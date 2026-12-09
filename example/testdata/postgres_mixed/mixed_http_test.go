@@ -243,8 +243,8 @@ func TestMixedHTTPReads(t *testing.T) {
 				t.Fatalf("%s returned %d %s", failure.path, got.Code, got.Body.String())
 			}
 		}
-		if response := request(http.MethodPost, "/audit/create", "{}"); response.Code != http.StatusNotFound {
-			t.Fatalf("unexpected audit write route response: %d", response.Code)
+		if response := request(http.MethodPatch, "/audit/update", "{}"); response.Code != http.StatusNotFound {
+			t.Fatalf("unexpected audit update route response: %d", response.Code)
 		}
 	})
 	t.Run("profileRecord scalar maps", func(t *testing.T) {
@@ -307,6 +307,74 @@ func TestMixedHTTPReads(t *testing.T) {
 		}
 		if response := request(http.MethodPost, "/profiles/create", "{}"); response.Code != http.StatusNotFound {
 			t.Fatalf("unexpected profile write route response: %d", response.Code)
+		}
+	})
+	t.Run("auditRecord native-array Create", func(t *testing.T) {
+		audit := stores["audit"]
+		table := pgx.Identifier{audit.Schema, "records"}.Sanitize()
+		for _, tc := range []struct {
+			name, arrayField string
+			tags             []string
+		}{
+			{name: "omitted"},
+			{name: "empty", arrayField: `,"tags":[]`, tags: []string{}},
+			{name: "populated", arrayField: `,"tags":["http-array","","http-array"]`, tags: []string{"http-array", "", "http-array"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				const sample = int64(9007199254740993)
+				label := "http-array-create-" + tc.name
+				body := fmt.Sprintf(`{"data":{"label":%q,"tenantId":"alpha","samples":[%d]%s}}`, label, sample, tc.arrayField)
+				response := request(http.MethodPost, "/audit/create", body)
+				var payload struct {
+					Data struct {
+						Id, Label, TenantId string
+						Tags                *[]string
+						Samples             json.RawMessage
+						Created             struct{ ActorId string }
+					}
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil || response.Code != http.StatusOK ||
+					response.Header().Get("Content-Type") != "application/json" || len(payload.Data.Id) != 24 ||
+					payload.Data.Label != label || payload.Data.TenantId != "alpha" || len(payload.Data.Samples) != 0 ||
+					payload.Data.Created.ActorId != (&tenantActor{}).GetActorId() {
+					t.Fatalf("native-array HTTP Create returned %d %s, decode error %v", response.Code, response.Body, err)
+				}
+				if tc.tags == nil && payload.Data.Tags != nil ||
+					tc.tags != nil && (payload.Data.Tags == nil || !reflect.DeepEqual(*payload.Data.Tags, tc.tags)) {
+					t.Fatalf("native-array HTTP Create returned unexpected tags: %s", response.Body)
+				}
+				var storedTags []string
+				var storedSamples []int64
+				err := audit.Pool.QueryRow(ctx, "SELECT tags,samples FROM "+table+" WHERE id=$1", payload.Data.Id).Scan(&storedTags, &storedSamples)
+				if err != nil || !reflect.DeepEqual(storedTags, tc.tags) || !reflect.DeepEqual(storedSamples, []int64{sample}) {
+					t.Fatalf("stored arrays = %#v, %#v, error %v", storedTags, storedSamples, err)
+				}
+				selected := request(http.MethodPost, "/audit/id/"+payload.Data.Id, `{"projection":{"id":true,"tags":true,"samples":true}}`)
+				var readback struct {
+					AuditRecord struct {
+						Id      string
+						Tags    []string
+						Samples json.RawMessage
+					}
+				}
+				wantTags := tc.tags
+				if wantTags == nil {
+					wantTags = []string{}
+				}
+				if err := json.Unmarshal(selected.Body.Bytes(), &readback); err != nil || selected.Code != http.StatusOK ||
+					readback.AuditRecord.Id != payload.Data.Id || !reflect.DeepEqual(readback.AuditRecord.Tags, wantTags) ||
+					len(readback.AuditRecord.Samples) != 0 {
+					t.Fatalf("native-array readback returned %d %s, decode error %v", selected.Code, selected.Body, err)
+				}
+			})
+		}
+		denied := request(http.MethodPost, "/audit/create", `{"data":{"label":"http-array-denied","tenantId":"beta","tags":["foreign"]}}`)
+		if denied.Code != http.StatusUnauthorized || strings.TrimSpace(denied.Body.String()) != "UNAUTHORIZED" {
+			t.Fatalf("cross-tenant native-array HTTP Create returned %d %s", denied.Code, denied.Body)
+		}
+		var deniedRows int
+		if err := audit.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE label=$1", "http-array-denied").Scan(&deniedRows); err != nil || deniedRows != 0 {
+			t.Fatalf("after denied native-array Create found %d matching rows, error %v", deniedRows, err)
 		}
 	})
 	t.Run("workRecord scalar Create", func(t *testing.T) {
