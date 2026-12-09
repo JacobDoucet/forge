@@ -4,6 +4,9 @@ package {{ .Package }}
 import (
     "context"
     "errors"
+    {{- if .HasArrays }}
+    "slices"
+    {{- end }}
 
     {{quote (print .PkgRoot "actor_trace")}}
     {{ quote (print .PkgRoot "coded_error") }}
@@ -64,7 +67,7 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
         if hook.OnBeforeCreate == nil {
             continue
         }
-        obj, projection, err = hook.OnBeforeCreate(ctx, actor, obj, projection)
+        obj, projection, err = hook.OnBeforeCreate(ctx, actor, {{if .HasArrays}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
         if err != nil {
             return model.Model{}, model.Projection{}, err
         }
@@ -96,7 +99,7 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
         if hook.OnCreate == nil {
             continue
         }
-        hookErr := hook.OnCreate(ctx, actor, result.Value, result.Projection, err)
+        hookErr := hook.OnCreate(ctx, actor, {{if .HasArrays}}postgresReadHookModel(Model{Model: result.Value}).Model{{else}}result.Value{{end}}, result.Projection, err)
         if !snapshot.SameActor(actor) {
             if err != nil {
                 return model.Model{}, model.Projection{}, errors.Join(err, hookErr, coded_error.NewUnauthorizedError("actor changed after creation"))
@@ -207,7 +210,20 @@ func preparePostgresCreateRow(obj model.Model, selection model.Projection) (post
     var result model.Model
     {{- range .Fields }}
     if selection.{{ .GoName }} {
-        {{- if .Timestamp }}
+        {{- if .Array }}
+        value := slices.Clone(obj.{{ .GoName }})
+        result.{{ .GoName }} = value
+        {{- if .Int }}
+        if value != nil {
+            row.{{ .GoName }} = make([]int64, len(value))
+            for i, element := range value {
+                row.{{ .GoName }}[i] = int64(element)
+            }
+        }
+        {{- else }}
+        row.{{ .GoName }} = value
+        {{- end }}
+        {{- else if .Timestamp }}
         value, err := postgres_value.Timestamp(&obj.{{ .GoName }})
         if err != nil {
             return postgres_record.FullRow{}, model.Model{}, coded_error.NewInvalidRequestError({{ quote (print "invalid timestamp in field " .LogicalName) }})

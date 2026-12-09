@@ -16,31 +16,36 @@ var postgresBatchCreateTemplate string
 var postgresCreateTemplate string
 
 type postgresCreateField struct {
-	GoName, LogicalName string
-	Int, Timestamp      bool
+	GoName, LogicalName   string
+	Array, Int, Timestamp bool
 }
 
 type postgresCreatePlan struct {
 	Package, Model, PkgRoot string
 	Fields                  []postgresCreateField
 	ScopeFields             []string
-	HasRequired             bool
+	HasArrays, HasRequired  bool
 }
 
 func renderPostgresCreate(params GenParams, table postgres.Table, record postgresRecordPlan) ([]byte, error) {
-	if !record.SupportsInsert || record.HasArrays || record.HasMaps || record.HasDocuments {
+	if !record.SupportsInsert || record.HasMaps || record.HasDocuments {
 		return nil, nil
 	}
 	obj, ok := params.Registry.Get(table.Model)
 	if !ok {
 		return nil, fmt.Errorf("missing model in registry")
 	}
+	if record.HasArrays && len(obj.ListRefFields()) != 0 {
+		return nil, nil
+	}
 	// The shared read predicate combines role scopes by field. Evaluate only
 	// single-field scopes until combinations can be checked role by role.
 	if len(obj.Abac) > 1 {
 		return nil, nil
 	}
-	plan := postgresCreatePlan{Package: record.Package + "_api", Model: record.Package, PkgRoot: params.PkgRoot}
+	plan := postgresCreatePlan{
+		Package: record.Package + "_api", Model: record.Package, PkgRoot: params.PkgRoot, HasArrays: record.HasArrays,
+	}
 	for _, rule := range obj.Abac {
 		field, found := obj.GetField(rule.Field)
 		if !found || rule.Field == "id" || field.Type != string(types.FieldTypeString) {
@@ -53,9 +58,13 @@ func renderPostgresCreate(params GenParams, table postgres.Table, record postgre
 		if !found {
 			return nil, fmt.Errorf("missing logical field %q", stored.Name)
 		}
+		valueType := field.Type
+		if stored.Array {
+			valueType, _ = field.ParseList()
+		}
 		plan.Fields = append(plan.Fields, postgresCreateField{
-			GoName: stored.GoName, LogicalName: stored.Name,
-			Int: field.Type == string(types.FieldTypeInt), Timestamp: field.Type == string(types.FieldTypeTimestamp),
+			GoName: stored.GoName, LogicalName: stored.Name, Array: stored.Array,
+			Int: valueType == string(types.FieldTypeInt), Timestamp: valueType == string(types.FieldTypeTimestamp),
 		})
 		plan.HasRequired = plan.HasRequired || field.Required
 	}

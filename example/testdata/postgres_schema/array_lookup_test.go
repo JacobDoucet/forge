@@ -31,6 +31,42 @@ func (actor *arrayLookupActor) GetRoleMap() permissions.RoleMap {
 	return permissions.BuildRoleMap(actor.GetActorRoles())
 }
 
+func TestGeneratedNativeArrayCreateScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "array_create_scope", trace)[record.StoreName]
+	actor := &arrayLookupActor{tenant: "alpha"}
+	client, err := newPostgresMutationClient(store, MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := model.Projection{TenantId: true, Texts: true, Ranks: true}
+	value := model.Model{TenantId: "beta", Texts: []string{"written"}, Ranks: []int32{42}}
+	trace.Statement = ""
+	if _, _, err := client.Create(ctx, actor, value, selected); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || trace.Statement != "" {
+		t.Fatalf("cross-tenant Create returned %v and SQL %q", err, trace.Statement)
+	}
+	value.TenantId = "alpha"
+	result, visible, err := client.Create(ctx, actor, value, selected)
+	if err != nil || result.Id == "" || result.TenantId != "alpha" || !slices.Equal(result.Texts, value.Texts) ||
+		!visible.Texts || visible.Ranks || result.Ranks != nil || result.Created.ActorId != actor.GetActorId() {
+		t.Fatalf("scoped Create returned %+v, %+v and %v", result, visible, err)
+	}
+	actor.tenant = "beta"
+	if _, _, err := client.SelectById(ctx, actor, model.SelectByIdQuery{Id: result.Id}, NewProjection(true)); coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+		t.Fatalf("other tenant could read the created row: %v", err)
+	}
+	var tenant string
+	var texts []string
+	var ranks []int32
+	err = store.Executor().QueryRow(ctx, "SELECT \"tenantId\",texts,ranks FROM "+store.Table(record.TableName)+" WHERE id=$1", result.Id).
+		Scan(&tenant, &texts, &ranks)
+	if err != nil || tenant != "alpha" || !slices.Equal(texts, value.Texts) || ranks != nil {
+		t.Fatalf("stored tenant and arrays = %q, %v, %v and %v", tenant, texts, ranks, err)
+	}
+}
+
 func TestGeneratedLegacyNativeArrayUpdateScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

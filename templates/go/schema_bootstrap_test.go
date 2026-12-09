@@ -94,6 +94,12 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			file.Path == "generated/document_list_search_record_api/legacy_lookup.go" || file.Path == "generated/document_list_search_record_api/legacy_update.go" {
 			t.Errorf("unexpected scalar ID or update path for non-scalar model in %s", file.Path)
 		}
+		if strings.HasSuffix(file.Path, "/postgres_create.go") &&
+			(strings.HasPrefix(file.Path, "generated/map_record_api/") ||
+				strings.HasPrefix(file.Path, "generated/mixed_collection_record_api/") ||
+				strings.HasPrefix(file.Path, "generated/document_search_record_api/")) {
+			t.Errorf("unexpected PostgreSQL Create for unsupported collection shape in %s", file.Path)
+		}
 		if strings.HasPrefix(file.Path, "generated/document_group_api/") &&
 			bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) SelectById(")) {
 			t.Errorf("unexpected ID lookup for unsupported collection shape in %s", file.Path)
@@ -134,6 +140,11 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated["generated/create_record_api/postgres_create.go"]) == 0 {
 		t.Fatal("Go generator did not emit the authorized scalar create backend")
+	}
+	if len(generated["generated/array_record_api/postgres_create.go"]) == 0 ||
+		len(generated["generated/array_record_api/batch_create.go"]) == 0 ||
+		len(generated["generated/scoped_array_record_api/postgres_create.go"]) == 0 {
+		t.Fatal("Go generator did not emit authorized single and batch Create for native-array models")
 	}
 	for _, model := range []string{"actor_trace", "nested_settings", "unreferenced_leaf"} {
 		if len(generated[embeddedPath+model+"/scalar.go"]) != 0 {
@@ -206,6 +217,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/map_record_api/map_search_client_test.go":                            "map_search_client_test.go",
 			"generated/array_record_api/array_where_test.go":                                "array_where_test.go",
 			"generated/array_record_api/array_update_test.go":                               "array_update_test.go",
+			"generated/array_record_api/array_create_test.go":                               "array_create_test.go",
 			"generated/scoped_array_record_api/array_lookup_test.go":                        "array_lookup_test.go",
 			"generated/scoped_map_record_api/map_lookup_test.go":                            "map_lookup_test.go",
 			"generated/mixed_collection_record_api/mixed_collection_lookup_test.go":         "mixed_collection_lookup_test.go",
@@ -608,7 +620,8 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			{Name: "ranks", Type: "List<int32>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			{Name: "texts", Type: "List<string>"},
 		},
-		Collection: []types.Collection{{Name: "array_records", Store: "work"}},
+		Collection:  []types.Collection{{Name: "array_records", Store: "work"}},
+		Permissions: types.ObjectPermissions{Write: []types.ObjectPermissionsDef{{Rbac: "User"}}},
 	}
 	scopedArray := types.Object{
 		Name: "ScopedArrayRecord",
