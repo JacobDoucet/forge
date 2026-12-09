@@ -53,7 +53,7 @@ func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Ac
 }
 
 func (c *clientWithPermissions) search(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions, lookupShape func({{ $modelPkg }}.WhereClause, QueryOptions) error) (QueryResult, Projection, error) {
-    checkActor, err := c.readActorCheck(actor)
+    checkActor, err := c.actorAuthorityCheck(actor)
     if err != nil {
         return QueryResult{}, Projection{}, err
     }
@@ -92,7 +92,7 @@ func (c *clientWithPermissions) search(ctx context.Context, actor permissions.Ac
     return result, projection, nil
 }
 
-func (c *clientWithPermissions) readActorCheck(actor permissions.Actor) (func() error, error) {
+func (c *clientWithPermissions) actorAuthorityCheck(actor permissions.Actor) (func() error, error) {
     {{- if HasMongoCollection .Object }}
     if _, ok := c.client.(*mongoClient); ok {
         identity, err := mongoReadIdentity(actor)
@@ -142,7 +142,7 @@ func (c *clientWithPermissions) readSearch(ctx context.Context, actor permission
 {{ range ListIndexes .Object }}
 {{- if .Unique }}
 func (c *clientWithPermissions) SelectBy{{ .Name | UCC }}(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.SelectBy{{ .Name | UCC }}Query, projection Projection) (Model, Projection, error) {
-    checkActor, err := c.readActorCheck(actor)
+    checkActor, err := c.actorAuthorityCheck(actor)
     if err != nil {
         return Model{}, Projection{}, err
     }
@@ -368,7 +368,7 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
     if err := ctx.Err(); err != nil {
         return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
     }
-    checkActor, err := c.readActorCheck(actor)
+    checkActor, err := c.actorAuthorityCheck(actor)
     if err != nil {
         return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
     }
@@ -420,6 +420,7 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
 
 {{- if HasMongoCollection .Object }}
 func (c *clientWithPermissions) createdReadback(ctx context.Context, actor permissions.Actor, id string, written {{ $modelPkg }}.Projection) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
+    requestedID := written.Id
     written.Id = true
     projection := Projection{Projection: {{ $modelPkg }}.ProjectSearchReadPermissions(written, actor.GetRoleMap())}
     page, visible, err := c.readSearch(ctx, actor, {{ $modelPkg }}.WhereClause{IdEq: &id}, QueryOptions{Limit: 1}, projection)
@@ -429,6 +430,7 @@ func (c *clientWithPermissions) createdReadback(ctx context.Context, actor permi
     if err != nil {
         return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, &mutation.PostCommitError{Err: err}
     }
+    visible.Id = requestedID
     return page.Data[0].Model, visible.Projection, nil
 }
 {{- end }}
