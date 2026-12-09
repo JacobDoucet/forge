@@ -18,13 +18,16 @@ objects:
     mcp:
       methods: [GET, SEARCH]
     fields: &recordFields
-      - name: label
+      - &recordLabel
+        name: label
         type: string
         required: true
-      - name: tenantId
+      - &recordTenant
+        name: tenantId
         type: string
         required: true
-      - name: secret
+      - &recordSecret
+        name: secret
         type: string
         permissions:
           read:
@@ -51,7 +54,17 @@ objects:
         fields:
           - name: secret
   - name: AuditRecord
-    fields: *recordFields
+    fields:
+      - *recordLabel
+      - *recordTenant
+      - *recordSecret
+      - name: tags
+        type: List<string>
+      - name: samples
+        type: List<int64>
+        permissions:
+          read:
+            - rbac: Super
     abac: *tenantId
     permissions: *tenantAccess
     collection:
