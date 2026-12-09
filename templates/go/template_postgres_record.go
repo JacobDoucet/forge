@@ -341,11 +341,10 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		supportsScalarCreate := supportsLookup && createPlan != nil
 		supportsScalarUpdate := supportsLookup && supportsUpdate
-		supportsNativeArrayWrite := len(predicatePlan.LegacyUpdateArrays) != 0
-		supportsHTTPCreate := supportsScalarCreate || createPlan != nil && supportsNativeArrayWrite
-		supportsHTTPUpdate := supportsScalarUpdate || supportsNativeArrayWrite
-		supportsHTTPDelete := supportsLookup ||
-			supportsSearchIDLookup && (supportsNativeArrayWrite || len(predicatePlan.LegacyUpdateMaps) != 0)
+		supportsHTTPCollectionWrite := len(predicatePlan.LegacyUpdateArrays) != 0 || len(predicatePlan.LegacyUpdateMaps) != 0
+		supportsHTTPCreate := supportsScalarCreate || createPlan != nil && supportsHTTPCollectionWrite
+		supportsHTTPUpdate := supportsScalarUpdate || supportsHTTPCollectionWrite
+		supportsHTTPDelete := supportsLookup || supportsSearchIDLookup && supportsHTTPCollectionWrite
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
 				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST))) &&

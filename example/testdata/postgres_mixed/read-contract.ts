@@ -1,6 +1,6 @@
 import { createAuditRecord, deleteAuditRecord, searchAuditRecords, selectAuditRecordById, updateAuditRecord } from './generated/api/audit-record-endpoints';
 import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
-import { deleteProfileRecord, searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById } from './generated/api/profile-record-endpoints';
+import { createProfileRecord, deleteProfileRecord, searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById, updateProfileRecord } from './generated/api/profile-record-endpoints';
 import { createWorkRecord, deleteWorkRecord, searchWorkRecords, selectWorkRecordById, updateWorkRecord } from './generated/api/work-record-endpoints';
 
 type Equal<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
@@ -23,6 +23,8 @@ type AuditUpdate = Parameters<typeof updateAuditRecord>[0];
 type AuditDelete = Parameters<typeof deleteAuditRecord>[0];
 type AuditLookupRow = Awaited<ReturnType<typeof selectAuditRecordById>>['auditRecord'];
 type ProfileSearch = Parameters<typeof searchProfileRecords>[0];
+type ProfileCreate = Parameters<typeof createProfileRecord>[0];
+type ProfileUpdate = Parameters<typeof updateProfileRecord>[0];
 type ProfileDelete = Parameters<typeof deleteProfileRecord>[0];
 type ProfileLookupRow = Awaited<ReturnType<typeof selectProfileRecordById>>['profileRecord'];
 type ProfileUniqueRow = Awaited<ReturnType<typeof selectProfileRecordByByCode>>['profileRecord'];
@@ -69,6 +71,16 @@ export const mapSearch = {
     projection: { id: true, labels: true, counts: true },
     limit: 1,
 } satisfies ProfileSearch;
+
+export const mapCreate = {
+    baseUrl: 'https://forge-fixture.invalid',
+    data: { label: 'typed map create', tenantId: 'alpha', labels: { 'literal.key': '', '$literal': 'kept' } },
+} satisfies ProfileCreate;
+
+export const mapUpdate = {
+    baseUrl: 'https://forge-fixture.invalid',
+    data: { id: '000000000000000000000001', labels: {} },
+} satisfies ProfileUpdate;
 
 export const scalarCreate = {
     baseUrl: 'https://forge-fixture.invalid',

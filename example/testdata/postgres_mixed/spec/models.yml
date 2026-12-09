@@ -100,7 +100,7 @@ objects:
   - name: ProfileRecord
     http:
       endpoint: profiles
-      methods: [GET, DELETE]
+      methods: [GET, POST, PATCH, DELETE]
     mcp:
       methods: [GET, SEARCH]
     fields:
