@@ -51,6 +51,7 @@ type postgresPredicatePlan struct {
 	AuditFields             []postgresAuditField
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
+	LegacyUpdateArrays      []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
 	SearchDocumentMaps      []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
@@ -183,6 +184,10 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			plan.SearchArrayText = plan.SearchArrayText || column.Kind == postgres.Text
 			plan.HasSearchIntLists = plan.HasSearchIntLists || field.GoType == string(types.FieldTypeInt)
 			plan.SearchArrays = append(plan.SearchArrays, field)
+			if record.SupportsInsert && !record.HasMaps && !record.HasDocuments &&
+				len(obj.ListRefFields()) == 0 && !mutationProtected(obj, logical) {
+				plan.LegacyUpdateArrays = append(plan.LegacyUpdateArrays, field)
+			}
 			continue
 		}
 		logical, found := obj.GetField(name)

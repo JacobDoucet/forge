@@ -3,6 +3,9 @@ package {{.Package}}
 
 import (
     "context"
+    {{- if .LegacyUpdateArrays }}
+    "maps"
+    {{- end }}
 
     {{quote (print .PkgRoot "actor_trace")}}
     {{quote (print .PkgRoot "internal/postgres_binding")}}
@@ -52,6 +55,31 @@ var patchTable = postgres_patch.Table{
         {{- end}}
     },
 }
+
+{{- if .LegacyUpdateArrays }}
+
+// Native arrays are complete SQL values in legacy Update. Keep their assignment
+// descriptors out of the scalar guard and typed mutation schemas.
+var legacyPatchTable = func() postgres_patch.Table {
+    table := patchTable
+    table.Columns = maps.Clone(table.Columns)
+    {{- range .LegacyUpdateArrays }}
+    table.Columns[{{quote .Name}}] = postgres_predicate.Column{
+        SQL: {{quote .SQL}},
+        Type: {{quote (print .Type "[]")}},
+        Spec: mutation.FieldSpec{
+            Model: {{quote $.Model}},
+            Name: {{quote .Name}},
+            Path: {{quote .Name}},
+            Writable: true,
+            Required: {{.Required}},
+            Encode: postgres_patch.EncodeArrayValue[{{.GoType}}, {{.ArrayStorageType}}]({{.Encode}}),
+        },
+    }
+    {{- end }}
+    return table
+}()
+{{- end }}
 
 // ApplyPatch executes a scalar write with a mandatory trusted scope.
 func ApplyPatch(ctx context.Context, store postgres_binding.Store, request mutation.Request, scope mutation.Predicate, trace actor_trace.Model) (mutation.Result, error) {

@@ -85,8 +85,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
 			t.Errorf("unexpected pgx dependency in %s", file.Path)
 		}
-		if file.Path == "generated/array_record_api/legacy_lookup.go" || file.Path == "generated/array_record_api/legacy_update.go" ||
+		if file.Path == "generated/array_record_api/legacy_lookup.go" ||
 			file.Path == "generated/map_record_api/legacy_lookup.go" || file.Path == "generated/map_record_api/legacy_update.go" ||
+			file.Path == "generated/mixed_collection_record_api/legacy_update.go" ||
 			file.Path == "generated/document_search_record_api/legacy_lookup.go" || file.Path == "generated/document_search_record_api/legacy_update.go" ||
 			file.Path == "generated/nested_record_api/legacy_lookup.go" || file.Path == "generated/nested_record_api/legacy_update.go" ||
 			file.Path == "generated/collection_search_record_api/legacy_lookup.go" || file.Path == "generated/collection_search_record_api/legacy_update.go" ||
@@ -111,6 +112,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 	}
 	if len(generated[arrayPath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL array codec")
+	}
+	if len(generated["generated/array_record_api/legacy_update.go"]) == 0 ||
+		len(generated["generated/scoped_array_record_api/legacy_update.go"]) == 0 {
+		t.Fatal("Go generator did not emit authorized legacy Update for native-array models")
 	}
 	if len(generated[mapPath]) == 0 {
 		t.Fatal("Go generator did not emit the PostgreSQL JSONB map codec")
@@ -200,6 +205,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/document_search_record_api/document_search_client_test.go":           "document_search_client_test.go",
 			"generated/map_record_api/map_search_client_test.go":                            "map_search_client_test.go",
 			"generated/array_record_api/array_where_test.go":                                "array_where_test.go",
+			"generated/array_record_api/array_update_test.go":                               "array_update_test.go",
 			"generated/scoped_array_record_api/array_lookup_test.go":                        "array_lookup_test.go",
 			"generated/scoped_map_record_api/map_lookup_test.go":                            "map_lookup_test.go",
 			"generated/mixed_collection_record_api/mixed_collection_lookup_test.go":         "mixed_collection_lookup_test.go",
@@ -609,12 +615,16 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields: []types.Field{
 			{Name: "tenantId", Type: "string", Required: true},
 			{Name: "texts", Type: "List<string>"},
-			{Name: "ranks", Type: "List<int32>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+			{Name: "ranks", Type: "List<int32>", Permissions: types.ObjectPermissions{
+				Read:  []types.ObjectPermissionsDef{{Rbac: "Super"}},
+				Write: []types.ObjectPermissionsDef{{Rbac: "Super"}},
+			}},
 		},
 		Collection: []types.Collection{{Name: "scoped_array_records", Store: "work"}},
 		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		Permissions: types.ObjectPermissions{
-			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
+			Read:  []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
+			Write: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
 	}
 	scopedMap := types.Object{
