@@ -31,10 +31,12 @@ cd "$root"
 FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" go test -count=1 ./internal/postgres
 FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" go test -count=1 -v -run '^TestGeneratedPostgres(SchemaBootstrap|RootClient|MixedRootClient)$' ./templates/go
 
+forge_build="$(mktemp -d)"
+trap 'rm -rf -- "$forge_build"' EXIT
+go build -o "$forge_build/forge" .
+FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-postgres-event-cli.sh" "$forge_build/forge"
+
 if [[ -n "${FORGE_TEST_MIXED_MONGO_URI:-}" ]]; then
-  forge_build="$(mktemp -d)"
-  trap 'rm -rf -- "$forge_build"' EXIT
-  go build -o "$forge_build/forge" .
   FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-mixed-go-cli.sh" "$forge_build/forge"
   frontend_dependencies="$root/example/apps/frontend/node_modules"
   if [[ -f "$frontend_dependencies/typescript/bin/tsc" ]]; then

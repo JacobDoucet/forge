@@ -1,0 +1,30 @@
+permissions:
+  rbac:
+    - name: EventReader
+events:
+  - RecordCreated
+eventPermissions:
+  read:
+    - rbac: EventReader
+  write:
+    - rbac: Super
+objects:
+  - name: WorkRecord
+    collection:
+      - name: records
+        store: work
+    fields:
+      - name: label
+        type: string
+        required: true
+  - name: Worker
+    actor:
+      id: id
+      username: "{label}"
+    collection:
+      - name: workers
+        type: custom
+    fields:
+      - name: label
+        type: string
+        required: true

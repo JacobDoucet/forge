@@ -341,7 +341,8 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 				!(supportsLookup && strings.EqualFold(method, string(types.MCPDelete)))
 		})
 		supportsRootLookup := supportsLookup ||
-			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0)
+			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0 ||
+				len(predicatePlan.LegacyUpdateDocuments) != 0)
 		if supportsRootLookup && supportsSearch && createPlan != nil && supportsUpdate &&
 			!model.HasAggregation() && !hasUnsupportedHTTPMethods && !hasUnsupportedMCPMethods &&
 			hasPostgresRootLookups(model, uniqueLookups) {
