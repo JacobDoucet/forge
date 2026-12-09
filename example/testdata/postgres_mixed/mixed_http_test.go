@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/audit_record_api"
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/http_server"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/profile_record_api"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
 	"github.com/jackc/pgx/v5"
 	"go.mongodb.org/mongo-driver/bson"
@@ -93,18 +95,23 @@ func TestMixedHTTPReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	workSearches := 0
-	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
-		OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
-			workSearches++
-			return err
-		},
-		OnDelete: func(_ context.Context, _ permissions.Actor, id string, err error) error {
-			if id == mixedReadSecondID {
-				return coded_error.NewUnauthorizedError("fixture veto")
-			}
-			return err
-		},
-	}}}})
+	vetoDelete := func(_ context.Context, _ permissions.Actor, id string, err error) error {
+		if id == mixedReadSecondID {
+			return coded_error.NewUnauthorizedError("fixture veto")
+		}
+		return err
+	}
+	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{
+		WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
+			OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
+				workSearches++
+				return err
+			},
+			OnDelete: vetoDelete,
+		}}},
+		AuditRecord:   audit_record_api.PostgresClientOptions{Hooks: []audit_record_api.Hooks{{OnDelete: vetoDelete}}},
+		ProfileRecord: profile_record_api.PostgresClientOptions{Hooks: []profile_record_api.Hooks{{OnDelete: vetoDelete}}},
+	})
 	handler, err := http_server.ServeMux(root, http_server.ServeMuxProps{
 		ResolveActor: func(*http.Request) (permissions.Actor, error) { return &tenantActor{}, nil },
 	})
@@ -242,9 +249,6 @@ func TestMixedHTTPReads(t *testing.T) {
 			if got.Code != failure.status || strings.TrimSpace(got.Body.String()) != failure.code {
 				t.Fatalf("%s returned %d %s", failure.path, got.Code, got.Body.String())
 			}
-		}
-		if response := request(http.MethodDelete, "/audit/delete/"+mixedReadFirstID, ""); response.Code != http.StatusNotFound {
-			t.Fatalf("unexpected audit delete route response: %d", response.Code)
 		}
 	})
 	t.Run("profileRecord scalar maps", func(t *testing.T) {
@@ -464,6 +468,64 @@ func TestMixedHTTPReads(t *testing.T) {
 			if checkStored(id, revised, tc.tags) != trace {
 				t.Fatal("unchanged array PATCH updated the stored trace")
 			}
+		}
+	})
+	t.Run("collection DELETE", func(t *testing.T) {
+		const target = "000000000000000000000008"
+		const missing = "000000000000000000000009"
+		for _, tc := range []struct {
+			path, table, fixture string
+		}{
+			{"/audit", "records", ` (id,label,"tenantId",tags) VALUES ($1,'delete array','alpha',ARRAY['kept','kept'])`},
+			{"/profiles", "profile_records", ` (id,label,"tenantId",labels) VALUES ($1,'delete map','alpha','{"literal.key":"kept"}')`},
+		} {
+			t.Run(tc.table, func(t *testing.T) {
+				audit := stores["audit"]
+				table := pgx.Identifier{audit.Schema, tc.table}.Sanitize()
+				if _, err := audit.Pool.Exec(ctx, "INSERT INTO "+table+tc.fixture, target); err != nil {
+					t.Fatal(err)
+				}
+				deletePath := tc.path + "/delete/"
+				lookupPath := tc.path + "/id/"
+				for _, failure := range []struct {
+					id, code string
+					status   int
+				}{
+					{mixedReadForeignID, "NOT_FOUND", http.StatusNotFound},
+					{missing, "NOT_FOUND", http.StatusNotFound},
+					{mixedReadSecondID, "UNAUTHORIZED", http.StatusUnauthorized},
+					{"invalid-id", "INVALID_REQUEST", http.StatusBadRequest},
+				} {
+					response := request(http.MethodDelete, deletePath+failure.id, "")
+					if response.Code != failure.status || strings.TrimSpace(response.Body.String()) != failure.code {
+						t.Fatalf("collection HTTP DELETE %s returned %d %s", failure.id, response.Code, response.Body)
+					}
+				}
+				if response := request(http.MethodPost, lookupPath+target, `{"projection":{"id":true}}`); response.Code != http.StatusOK {
+					t.Fatalf("collection DELETE fixture read returned %d %s", response.Code, response.Body)
+				}
+				response := request(http.MethodDelete, deletePath+target, "")
+				var receipt struct{ Id string }
+				if err := json.Unmarshal(response.Body.Bytes(), &receipt); err != nil || response.Code != http.StatusOK ||
+					response.Header().Get("Content-Type") != "application/json" || receipt.Id != target {
+					t.Fatalf("collection HTTP DELETE returned %d %s, decode error %v", response.Code, response.Body, err)
+				}
+				if response := request(http.MethodPost, lookupPath+target, `{"projection":{"id":true}}`); response.Code != http.StatusNotFound || strings.TrimSpace(response.Body.String()) != "NOT_FOUND" {
+					t.Fatalf("collection lookup after DELETE returned %d %s", response.Code, response.Body)
+				}
+				if response := request(http.MethodDelete, deletePath+target, ""); response.Code != http.StatusNotFound || strings.TrimSpace(response.Body.String()) != "NOT_FOUND" {
+					t.Fatalf("collection DELETE retry returned %d %s", response.Code, response.Body)
+				}
+				var deleted, preserved int
+				err := audit.Pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE id=$1), count(*) FILTER (WHERE id IN ($2,$3)) FROM "+table,
+					target, mixedReadForeignID, mixedReadSecondID).Scan(&deleted, &preserved)
+				if err != nil || deleted != 0 || preserved != 2 {
+					t.Fatalf("collection DELETE storage has target=%d and preserved=%d, error %v", deleted, preserved, err)
+				}
+			})
+		}
+		if response := request(http.MethodDelete, "/directory/delete/"+mixedReadFirstID, ""); response.Code != http.StatusNotFound {
+			t.Fatalf("unexpected GET-only directory delete route response: %d", response.Code)
 		}
 	})
 	t.Run("workRecord scalar Create", func(t *testing.T) {

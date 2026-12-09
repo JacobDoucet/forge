@@ -1,6 +1,6 @@
-import { createAuditRecord, searchAuditRecords, selectAuditRecordById, updateAuditRecord } from './generated/api/audit-record-endpoints';
+import { createAuditRecord, deleteAuditRecord, searchAuditRecords, selectAuditRecordById, updateAuditRecord } from './generated/api/audit-record-endpoints';
 import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
-import { searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById } from './generated/api/profile-record-endpoints';
+import { deleteProfileRecord, searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById } from './generated/api/profile-record-endpoints';
 import { createWorkRecord, deleteWorkRecord, searchWorkRecords, selectWorkRecordById, updateWorkRecord } from './generated/api/work-record-endpoints';
 
 type Equal<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
@@ -20,8 +20,10 @@ type DirectoryLookupRow = Awaited<ReturnType<typeof selectDirectoryRecordById>>[
 type AuditSearch = Parameters<typeof searchAuditRecords>[0];
 type AuditCreate = Parameters<typeof createAuditRecord>[0];
 type AuditUpdate = Parameters<typeof updateAuditRecord>[0];
+type AuditDelete = Parameters<typeof deleteAuditRecord>[0];
 type AuditLookupRow = Awaited<ReturnType<typeof selectAuditRecordById>>['auditRecord'];
 type ProfileSearch = Parameters<typeof searchProfileRecords>[0];
+type ProfileDelete = Parameters<typeof deleteProfileRecord>[0];
 type ProfileLookupRow = Awaited<ReturnType<typeof selectProfileRecordById>>['profileRecord'];
 type ProfileUniqueRow = Awaited<ReturnType<typeof selectProfileRecordByByCode>>['profileRecord'];
 
@@ -82,3 +84,8 @@ export const scalarDelete = {
     baseUrl: 'https://forge-fixture.invalid',
     id: '000000000000000000000001',
 } satisfies WorkDelete;
+
+export const collectionDelete = {
+    baseUrl: 'https://forge-fixture.invalid',
+    id: '000000000000000000000004',
+} satisfies AuditDelete & ProfileDelete;

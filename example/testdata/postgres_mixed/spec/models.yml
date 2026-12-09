@@ -58,7 +58,7 @@ objects:
   - name: AuditRecord
     http:
       endpoint: audit
-      methods: [GET, POST, PATCH]
+      methods: [GET, POST, PATCH, DELETE]
     mcp:
       methods: [GET, SEARCH]
     fields:
@@ -100,7 +100,7 @@ objects:
   - name: ProfileRecord
     http:
       endpoint: profiles
-      methods: [GET]
+      methods: [GET, DELETE]
     mcp:
       methods: [GET, SEARCH]
     fields:
