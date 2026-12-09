@@ -15,7 +15,6 @@ import (
 type postgresMutationClient struct {
     Client
     store postgres_binding.Store
-    mutationHooks MutationHooks
     deleteHooks []Hooks
     {{- if or .SupportsLookup .SupportsSearch }}
     readHooks []Hooks
@@ -25,16 +24,29 @@ type postgresMutationClient struct {
     {{- end }}
 }
 
-var _ MutationClient = (*postgresMutationClient)(nil)
+type postgresTypedMutationClient struct {
+    *postgresMutationClient
+    mutationHooks MutationHooks
+}
+
+var _ MutationClient = (*postgresTypedMutationClient)(nil)
 
 // This constructor stays internal to generated composition until PostgreSQL
 // app generation is enabled.
 func newPostgresMutationClient(store postgres_binding.Store, config MutationHooks, hooks ...Hooks) (MutationClient, error) {
-    if store.Name() != record.StoreName {
-        return nil, fmt.Errorf("%w: PostgreSQL mutation requires store %q", mutation.ErrInvalid, record.StoreName)
+    client, err := newPostgresClient(store, hooks...)
+    if err != nil {
+        return nil, err
     }
     if err := validateMutationHooks(config, hooks); err != nil {
         return nil, err
+    }
+    return &postgresTypedMutationClient{postgresMutationClient: client, mutationHooks: config}, nil
+}
+
+func newPostgresClient(store postgres_binding.Store, hooks ...Hooks) (*postgresMutationClient, error) {
+    if store.Name() != record.StoreName {
+        return nil, fmt.Errorf("%w: PostgreSQL client requires store %q", mutation.ErrInvalid, record.StoreName)
     }
     deleteHooks := make([]Hooks, 0, len(hooks))
     {{- if or .SupportsLookup .SupportsSearch }}
@@ -77,7 +89,7 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     base := New(&UnimplementedClient{})
     {{- end }}
     return &postgresMutationClient{
-        Client: base, store: store, mutationHooks: config, deleteHooks: deleteHooks,
+        Client: base, store: store, deleteHooks: deleteHooks,
         {{- if or .SupportsLookup .SupportsSearch }}
         readHooks: readHooks,
         {{- end }}
@@ -87,7 +99,7 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     }, nil
 }
 
-func (client *postgresMutationClient) Mutate(ctx context.Context, actor permissions.Actor, request MutationRequest) (mutation.Result, error) {
+func (client *postgresTypedMutationClient) Mutate(ctx context.Context, actor permissions.Actor, request MutationRequest) (mutation.Result, error) {
     var original postgres_patch.AuthorizedPatch
     initialized := false
     return runMutation(ctx, actor, request, client.mutationHooks, func(request MutationRequest) (func() (mutation.Result, error), error) {

@@ -36,6 +36,12 @@ type MutationHooks struct {
     AcknowledgeLegacyUpdateHooks bool
 }
 
+// ClientOptions configures ordinary hooks and optionally enables typed mutations.
+type ClientOptions struct {
+    Hooks []Hooks
+    Mutation *MutationHooks
+}
+
 func AsMutationClient(client Client) (MutationClient, error) {
     if capable, ok := client.(MutationClient); ok && capable != nil {
         value := reflect.ValueOf(capable)

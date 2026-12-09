@@ -40,6 +40,18 @@ func NewMongoBackedClient(db *mongo.Database, hooks ...Hooks) Client {
     return New(&mongoClient{db: db}, hooks...)
 }
 
+// NewBoundMongoClient configures a client for an application-owned database.
+func NewBoundMongoClient(db *mongo.Database, options ClientOptions) (Client, error) {
+    if db == nil {
+        return nil, coded_error.NewInvalidRequestError("MongoDB client requires a database")
+    }
+    hooks := append([]Hooks(nil), options.Hooks...)
+    if options.Mutation == nil {
+        return NewMongoBackedClient(db, hooks...), nil
+    }
+    return NewMongoMutationClient(db, *options.Mutation, hooks...)
+}
+
 type mongoClient struct {
     db *mongo.Database
 }

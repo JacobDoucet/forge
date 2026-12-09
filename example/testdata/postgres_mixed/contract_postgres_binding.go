@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/audit_record_api"
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
@@ -19,28 +20,34 @@ var baseline = contractBaseline{
 
 func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
-	return bindContractTypedFixture(t, ctx, nil, hooks...)
+	return bindContractOptionsFixture(t, ctx, nil, hooks...)
 }
 
-func bindContractTypedFixture(t *testing.T, ctx context.Context, typed *work_record_api.MutationHooks, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
+func bindContractOptionsFixture(t *testing.T, ctx context.Context, options *api.ClientOptions, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "work_contract")
 	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
 		t.Fatal(err)
 	}
-	options := work_record_api.PostgresClientOptions{Hooks: hooks, Mutation: work_record_api.MutationHooks{AcknowledgeLegacyUpdateHooks: true}}
-	if typed != nil {
-		options.Mutation = *typed
-	}
-	client, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
+	bindings := api.StoreBindings{
 		"directory": api.BindMongoStore(fixtureMongo(t, ctx)),
 		"audit":     api.BindPostgresStore(stores["audit"]),
 		"work":      api.BindPostgresStore(stores["work"]),
-	}, api.PostgresClientOptions{
-		WorkRecord: options,
-	})
+	}
+	var client *api.CustomClient
+	var err error
+	if options == nil {
+		client, err = api.NewMixedStoreBackedClient(ctx, bindings, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: hooks, Mutation: work_record_api.MutationHooks{AcknowledgeLegacyUpdateHooks: true}}})
+	} else {
+		client, err = api.NewMixedStoreBackedClientWithOptions(ctx, bindings, *options)
+	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if options != nil {
+		if _, err := audit_record_api.AsBatchCreateClient(client.AuditRecord()); err != nil {
+			t.Fatalf("ordinary PostgreSQL batch capability was lost: %v", err)
+		}
 	}
 	_, mutationErr := work_record_api.AsMutationClient(client.WorkRecord())
 	binding := stores["work"]

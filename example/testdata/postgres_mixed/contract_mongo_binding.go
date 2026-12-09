@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/audit_record_api"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
@@ -17,10 +18,10 @@ var baseline = contractBaseline{}
 
 func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
-	return bindContractTypedFixture(t, ctx, nil, hooks...)
+	return bindContractOptionsFixture(t, ctx, nil, hooks...)
 }
 
-func bindContractTypedFixture(t *testing.T, ctx context.Context, typed *work_record_api.MutationHooks, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
+func bindContractOptionsFixture(t *testing.T, ctx context.Context, options *api.ClientOptions, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "mongo_contract")
 	delete(stores, "work") // The switched model now binds the Mongo database.
@@ -31,24 +32,30 @@ func bindContractTypedFixture(t *testing.T, ctx context.Context, typed *work_rec
 	if err := work_record_mongo.CreateIndexes(ctx, work); err != nil {
 		t.Fatal(err)
 	}
-	client, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
+	bindings := api.StoreBindings{
 		"directory": api.BindMongoStore(directory),
 		"audit":     api.BindPostgresStore(stores["audit"]),
 		"work":      api.BindMongoStore(work),
-	}, api.PostgresClientOptions{})
+	}
+	var client *api.CustomClient
+	var err error
+	if options == nil {
+		client, err = api.NewMixedStoreBackedClient(ctx, bindings, api.PostgresClientOptions{})
+	} else {
+		client, err = api.NewMixedStoreBackedClientWithOptions(ctx, bindings, *options)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, mutationErr := work_record_api.AsMutationClient(client.WorkRecord())
-	// The ordinary root currently has no way to supply Mongo hooks.
-	if typed == nil {
-		client.UseWorkRecordClient(work_record_api.NewMongoBackedClient(work, hooks...))
-	} else {
-		capable, err := work_record_api.NewMongoMutationClient(work, *typed, hooks...)
-		if err != nil {
-			t.Fatal(err)
+	if options != nil {
+		if _, err := audit_record_api.AsBatchCreateClient(client.AuditRecord()); err != nil {
+			t.Fatalf("ordinary PostgreSQL batch capability was lost: %v", err)
 		}
-		client.UseWorkRecordClient(capable)
+	}
+	_, mutationErr := work_record_api.AsMutationClient(client.WorkRecord())
+	// Retain the legacy per-model wiring when explicitly testing it.
+	if options == nil {
+		client.UseWorkRecordClient(work_record_api.NewMongoBackedClient(work, hooks...))
 	}
 	read := func(id string) storedWorkRecord {
 		t.Helper()

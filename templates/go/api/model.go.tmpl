@@ -1,3 +1,10 @@
+// ClientOptions configures generated model clients in any named-store binding.
+type ClientOptions struct {
+    {{- range ListObjects }}
+    {{ UCC .Name }} {{ GetApiPackageName . }}.ClientOptions
+    {{- end }}
+}
+
 type Client interface {
     {{- range ListObjects }}
     {{ UCC .Name }}() {{ GetApiPackageName . }}.Client

@@ -12,3 +12,12 @@ type PostgresClientOptions struct {
 func NewBoundPostgresClient(store postgres_binding.Store, options PostgresClientOptions) (MutationClient, error) {
     return newPostgresMutationClient(store, options.Mutation, options.Hooks...)
 }
+
+// NewBoundPostgresClientWithOptions uses the optional typed capability of the
+// common configuration while retaining ordinary operations and hooks.
+func NewBoundPostgresClientWithOptions(store postgres_binding.Store, options ClientOptions) (Client, error) {
+    if options.Mutation != nil {
+        return newPostgresMutationClient(store, *options.Mutation, options.Hooks...)
+    }
+    return newPostgresClient(store, options.Hooks...)
+}

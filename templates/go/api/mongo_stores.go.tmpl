@@ -46,24 +46,33 @@ func resolveMongoStoreBindings(bindings StoreBindings) (map[string]*mongo.Databa
 
 // NewStoreBackedClient validates all declared bindings before wiring model clients.
 func NewStoreBackedClient(bindings StoreBindings) (*CustomClient, error) {
-    {{- if HasPostgres}}
-    return nil, fmt.Errorf("mixed persistence requires a mixed-store client constructor")
+    return NewStoreBackedClientWithOptions(bindings, ClientOptions{})
 }
 
-func composeMongoStoreClients(databases map[string]*mongo.Database) *CustomClient {
-    {{- else}}
+// NewStoreBackedClientWithOptions configures model clients for named MongoDB stores.
+func NewStoreBackedClientWithOptions(bindings StoreBindings, options ClientOptions) (*CustomClient, error) {
+    {{- if HasPostgres }}
+    return nil, fmt.Errorf("mixed persistence requires a mixed-store client constructor")
+    {{- else }}
     databases, err := resolveMongoStoreBindings(bindings)
     if err != nil {
         return nil, err
     }
-    {{- end}}
-    client := NewUnimplementedClient()
-    {{- range ListMongoObjects }}
-    client.Use{{ UCC .Name }}Client({{ GetApiPackageName . }}.NewMongoBackedClient(databases[{{ printf "%q" (GetCollectionStore .) }}]))
+    return composeMongoStoreClients(databases, options)
     {{- end }}
-    return &client{{if not HasPostgres}}, nil{{end}}
 }
 
+func composeMongoStoreClients(databases map[string]*mongo.Database, options ClientOptions) (*CustomClient, error) {
+    client := NewUnimplementedClient()
+    {{- range ListMongoObjects }}
+    {{ LCC .Name }}Client, err := {{ GetApiPackageName . }}.NewBoundMongoClient(databases[{{ printf "%q" (GetCollectionStore .) }}], options.{{ UCC .Name }})
+    if err != nil {
+        return nil, fmt.Errorf("configure MongoDB model %q: %w", {{ printf "%q" .Name }}, err)
+    }
+    client.Use{{ UCC .Name }}Client({{ LCC .Name }}Client)
+    {{- end }}
+    return &client, nil
+}
 
 // CreateStoreIndexes validates all bindings before creating each model's indexes.
 func CreateStoreIndexes(ctx context.Context, bindings StoreBindings) error {
