@@ -7,7 +7,7 @@ import (
     {{- if .HasMaps }}
     "maps"
     {{- end }}
-    {{- if .HasArrays }}
+    {{- if or .HasArrays .HasDocuments }}
     "slices"
     {{- end }}
 
@@ -15,6 +15,12 @@ import (
     {{ quote (print .PkgRoot "coded_error") }}
     {{quote (print .PkgRoot "internal/postgres_auth")}}
     {{ quote (print .PkgRoot "internal/postgres_binding") }}
+    {{- if .HasDocuments }}
+    {{ quote (print .PkgRoot "internal/postgres_document") }}
+    {{- range .DocumentImports }}
+    {{ quote . }}
+    {{- end }}
+    {{- end }}
     {{- if .HasMaps }}
     {{ quote (print .PkgRoot "internal/postgres_json_map") }}
     {{- end }}
@@ -73,7 +79,7 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
         if hook.OnBeforeCreate == nil {
             continue
         }
-        obj, projection, err = hook.OnBeforeCreate(ctx, actor, {{if or .HasArrays .HasMaps}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
+        obj, projection, err = hook.OnBeforeCreate(ctx, actor, {{if .HasDocuments}}postgresCreateHookModel(obj){{else if or .HasArrays .HasMaps}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
         if err != nil {
             return model.Model{}, model.Projection{}, err
         }
@@ -105,7 +111,7 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
         if hook.OnCreate == nil {
             continue
         }
-        hookErr := hook.OnCreate(ctx, actor, {{if or .HasArrays .HasMaps}}postgresReadHookModel(Model{Model: result.Value}).Model{{else}}result.Value{{end}}, result.Projection, err)
+        hookErr := hook.OnCreate(ctx, actor, {{if .HasDocuments}}postgresCreateHookModel(result.Value){{else if or .HasArrays .HasMaps}}postgresReadHookModel(Model{Model: result.Value}).Model{{else}}result.Value{{end}}, result.Projection, err)
         if !snapshot.SameActor(actor) {
             if err != nil {
                 return model.Model{}, model.Projection{}, errors.Join(err, hookErr, coded_error.NewUnauthorizedError("actor changed after creation"))
@@ -121,6 +127,19 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
     }
     return result.Value, result.Projection, err
 }
+
+{{- if .HasDocuments }}
+
+func postgresCreateHookModel(value model.Model) model.Model {
+    {{- range .Fields }}
+    {{- if .Document }}
+    value.{{ .GoName }} = slices.Clone(value.{{ .GoName }})
+    {{- end }}
+    {{- end }}
+    return value
+}
+
+{{- end }}
 
 type preparedPostgresCreate struct {
     row postgres_record.FullRow
@@ -157,12 +176,22 @@ func prepareAuthorizedPostgresCreate(ctx context.Context, actor permissions.Acto
 }
 
 func postgresCreateWriteProjection(selection model.Projection) model.Projection {
+    {{- range .Fields }}
+    {{- if .Document }}
+    if !selection.{{ .GoName }} {
+        selection.{{ .GoName }}Fields = {{ .Element }}.NewProjection(false)
+    }
+    {{- end }}
+    {{- end }}
     return model.Projection{
         Id: selection.Id,
         Created: true,
         CreatedFields: actor_trace.NewProjection(true),
         {{- range .Fields }}
         {{.GoName}}: selection.{{.GoName}},
+        {{- if .Document }}
+        {{.GoName}}Fields: selection.{{.GoName}}Fields,
+        {{- end }}
         {{- end}}
     }
 }
@@ -216,7 +245,22 @@ func preparePostgresCreateRow(obj model.Model, selection model.Projection) (post
     var result model.Model
     {{- range .Fields }}
     if selection.{{ .GoName }} {
-        {{- if .MapValue }}
+        {{- if .Document }}
+        if obj.{{ .GoName }} != nil {
+            row.{{ .GoName }} = make([]{{ .Document }}.Record, len(obj.{{ .GoName }}))
+            result.{{ .GoName }} = make([]{{ .Element }}.Model, len(obj.{{ .GoName }}))
+            for index, item := range obj.{{ .GoName }} {
+                {{- $field := . }}
+                {{- range .Members }}
+                if selection.{{ $field.GoName }}Fields.{{ . }} {
+                    value := item.{{ . }}
+                    row.{{ $field.GoName }}[index].{{ . }} = postgres_document.Present(&value)
+                    result.{{ $field.GoName }}[index].{{ . }} = value
+                }
+                {{- end }}
+            }
+        }
+        {{- else if .MapValue }}
         value := maps.Clone(obj.{{ .GoName }})
         result.{{ .GoName }} = value
         row.{{ .GoName }} = postgres_json_map.ScalarEntries(value, func(element {{.MapValue}}) {{.MapStorage}} {
