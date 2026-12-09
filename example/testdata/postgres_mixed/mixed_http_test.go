@@ -243,8 +243,8 @@ func TestMixedHTTPReads(t *testing.T) {
 				t.Fatalf("%s returned %d %s", failure.path, got.Code, got.Body.String())
 			}
 		}
-		if response := request(http.MethodPatch, "/audit/update", "{}"); response.Code != http.StatusNotFound {
-			t.Fatalf("unexpected audit update route response: %d", response.Code)
+		if response := request(http.MethodDelete, "/audit/delete/"+mixedReadFirstID, ""); response.Code != http.StatusNotFound {
+			t.Fatalf("unexpected audit delete route response: %d", response.Code)
 		}
 	})
 	t.Run("profileRecord scalar maps", func(t *testing.T) {
@@ -375,6 +375,95 @@ func TestMixedHTTPReads(t *testing.T) {
 		var deniedRows int
 		if err := audit.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE label=$1", "http-array-denied").Scan(&deniedRows); err != nil || deniedRows != 0 {
 			t.Fatalf("after denied native-array Create found %d matching rows, error %v", deniedRows, err)
+		}
+	})
+	t.Run("auditRecord native-array PATCH", func(t *testing.T) {
+		const label = "http-array-to-update"
+		created := request(http.MethodPost, "/audit/create",
+			`{"data":{"label":"http-array-to-update","tenantId":"alpha","tags":["original"],"samples":[7]}}`)
+		var insert struct{ Data struct{ Id string } }
+		if err := json.Unmarshal(created.Body.Bytes(), &insert); err != nil || created.Code != http.StatusOK || len(insert.Data.Id) != 24 {
+			t.Fatalf("native-array PATCH fixture Create returned %d %s, decode error %v", created.Code, created.Body, err)
+		}
+		id := insert.Data.Id
+		audit := stores["audit"]
+		table := pgx.Identifier{audit.Schema, "records"}.Sanitize()
+		checkStored := func(id, wantLabel string, tags []string) string {
+			t.Helper()
+			var persistedLabel, tenant, trace string
+			var persistedTags []string
+			var samples []int64
+			err := audit.Pool.QueryRow(ctx, `SELECT label,"tenantId",tags,samples,COALESCE(updated::text,'') FROM `+table+" WHERE id=$1", id).
+				Scan(&persistedLabel, &tenant, &persistedTags, &samples, &trace)
+			wantTenant := "alpha"
+			if id == mixedReadForeignID {
+				wantTenant = "beta"
+			}
+			if err != nil || tenant != wantTenant || persistedLabel != wantLabel || !reflect.DeepEqual(persistedTags, tags) ||
+				!reflect.DeepEqual(samples, []int64{7}) {
+				t.Fatalf("stored PATCH row = %q %q %#v %#v, error %v", persistedLabel, tenant, persistedTags, samples, err)
+			}
+			return trace
+		}
+		for _, tc := range []struct {
+			body   string
+			status int
+			code   string
+		}{
+			{fmt.Sprintf(`{"data":{"id":%q,"tenantId":"beta"}}`, id), http.StatusBadRequest, "INVALID_REQUEST"},
+			{fmt.Sprintf(`{"data":{"id":%q,"samples":[8]}}`, id), http.StatusUnauthorized, "UNAUTHORIZED"},
+			{fmt.Sprintf(`{"data":{"id":%q,"tags":["foreign"]}}`, mixedReadForeignID), http.StatusNotFound, "NOT_FOUND"},
+		} {
+			response := request(http.MethodPatch, "/audit/update", tc.body)
+			if response.Code != tc.status || strings.TrimSpace(response.Body.String()) != tc.code {
+				t.Fatalf("native-array HTTP PATCH %s returned %d %s", tc.body, response.Code, response.Body)
+			}
+		}
+		if checkStored(id, label, []string{"original"}) != "" || checkStored(mixedReadForeignID, "foreign", []string{"kept"}) != "" {
+			t.Fatal("rejected native-array PATCH changed an audit trace")
+		}
+		type patchData struct {
+			Id       string
+			Label    string
+			Tags     *[]string
+			TenantId json.RawMessage
+			Samples  json.RawMessage
+			Updated  *struct{ ActorId string }
+		}
+		patch := func(fields string, modified bool) patchData {
+			t.Helper()
+			response := request(http.MethodPatch, "/audit/update", fmt.Sprintf(`{"data":{"id":%q%s}}`, id, fields))
+			var payload struct{ Data patchData }
+			if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil || response.Code != http.StatusOK ||
+				payload.Data.Id != id || len(payload.Data.TenantId) != 0 || len(payload.Data.Samples) != 0 ||
+				(payload.Data.Updated != nil) != modified ||
+				modified && payload.Data.Updated.ActorId != (&tenantActor{}).GetActorId() {
+				t.Fatalf("native-array HTTP PATCH returned %d %s, decode error %v", response.Code, response.Body, err)
+			}
+			return payload.Data
+		}
+		const revised = "http-array-patched"
+		if result := patch(`,"label":"http-array-patched","tenantId":"beta"`, true); result.Label != revised || result.Tags != nil {
+			t.Fatalf("label-only PATCH included an array or lost the label: %+v", result)
+		}
+		checkStored(id, revised, []string{"original"})
+		for _, tc := range []struct {
+			input string
+			tags  []string
+		}{
+			{`,"tags":[]`, []string{}},
+			{`,"tags":["http-patch","","http-patch"]`, []string{"http-patch", "", "http-patch"}},
+		} {
+			if result := patch(tc.input, true); result.Tags == nil || !reflect.DeepEqual(*result.Tags, tc.tags) {
+				t.Fatalf("array PATCH did not return %#v: %+v", tc.tags, result)
+			}
+			trace := checkStored(id, revised, tc.tags)
+			if result := patch(tc.input, false); result.Tags == nil || !reflect.DeepEqual(*result.Tags, tc.tags) {
+				t.Fatalf("unchanged array PATCH did not return %#v: %+v", tc.tags, result)
+			}
+			if checkStored(id, revised, tc.tags) != trace {
+				t.Fatal("unchanged array PATCH updated the stored trace")
+			}
 		}
 	})
 	t.Run("workRecord scalar Create", func(t *testing.T) {
@@ -623,7 +712,7 @@ func TestMixedHTTPReads(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if (r.URL.Path == "/work/create" || r.URL.Path == "/work/update") &&
+				if (r.URL.Path == "/work/create" || r.URL.Path == "/work/update" || r.URL.Path == "/audit/update") &&
 					r.Header.Get("Authorization") != "Bearer forge-kotlin-fixture" {
 					http.Error(w, "UNAUTHORIZED", http.StatusUnauthorized)
 					return

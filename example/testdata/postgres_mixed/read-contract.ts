@@ -1,4 +1,4 @@
-import { createAuditRecord, searchAuditRecords, selectAuditRecordById } from './generated/api/audit-record-endpoints';
+import { createAuditRecord, searchAuditRecords, selectAuditRecordById, updateAuditRecord } from './generated/api/audit-record-endpoints';
 import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
 import { searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById } from './generated/api/profile-record-endpoints';
 import { createWorkRecord, deleteWorkRecord, searchWorkRecords, selectWorkRecordById, updateWorkRecord } from './generated/api/work-record-endpoints';
@@ -19,6 +19,7 @@ type WorkLookupRow = Awaited<ReturnType<typeof selectWorkRecordById>>['workRecor
 type DirectoryLookupRow = Awaited<ReturnType<typeof selectDirectoryRecordById>>['directoryRecord'];
 type AuditSearch = Parameters<typeof searchAuditRecords>[0];
 type AuditCreate = Parameters<typeof createAuditRecord>[0];
+type AuditUpdate = Parameters<typeof updateAuditRecord>[0];
 type AuditLookupRow = Awaited<ReturnType<typeof selectAuditRecordById>>['auditRecord'];
 type ProfileSearch = Parameters<typeof searchProfileRecords>[0];
 type ProfileLookupRow = Awaited<ReturnType<typeof selectProfileRecordById>>['profileRecord'];
@@ -54,6 +55,11 @@ export const arrayCreate = {
     baseUrl: 'https://forge-fixture.invalid',
     data: { label: 'typed array create', tenantId: 'alpha', tags: ['one', '', 'one'] },
 } satisfies AuditCreate;
+
+export const arrayUpdate = {
+    baseUrl: 'https://forge-fixture.invalid',
+    data: { id: '000000000000000000000001', tags: [] },
+} satisfies AuditUpdate;
 
 export const mapSearch = {
     baseUrl: 'https://forge-fixture.invalid',
