@@ -157,9 +157,13 @@ func (client *postgresMutationClient) prepareLegacyUpdate(ctx context.Context, a
     if permitted.{{.Accessor}} {
         {{- $field := . }}
         if !({{range $index, $member := .DocumentMembers}}{{if $index}} && {{end}}permitted.{{$field.Accessor}}Fields.{{$member}}{{end}}) {
-            return legacyPostgresUpdate{}, errors.Join(mutation.ErrInvalid, errors.New("PostgreSQL document-list replacement requires full member selection"))
+            return legacyPostgresUpdate{}, errors.Join(mutation.ErrInvalid, errors.New("PostgreSQL document replacement requires full member selection"))
         }
+        {{- if .DocumentList }}
         stored, selected := postgres{{.Accessor}}DocumentList(obj.{{.Accessor}}, permitted.{{.Accessor}}Fields)
+        {{- else }}
+        stored, selected := postgres{{.Accessor}}Document(obj.{{.Accessor}}, permitted.{{.Accessor}}Fields)
+        {{- end }}
         request.Operations = append(request.Operations, postgresLegacyCollectionAssignment({{quote $.Model}}, {{quote .Name}}, stored, stored == nil))
         value.{{.Accessor}} = selected
         visible.{{.Accessor}} = true

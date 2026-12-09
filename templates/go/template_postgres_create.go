@@ -18,18 +18,18 @@ var postgresBatchCreateTemplate string
 var postgresCreateTemplate string
 
 type postgresCreateField struct {
-	GoName, LogicalName   string
-	MapValue, MapStorage  string
-	Document, Element     string
-	Members               []string
-	Array, Int, Timestamp bool
+	GoName, LogicalName                 string
+	MapValue, MapStorage                string
+	Document, Element                   string
+	Members                             []string
+	Array, Int, Timestamp, DocumentList bool
 }
 
 type postgresCreatePlan struct {
-	Package, Model, PkgRoot                       string
-	Fields                                        []postgresCreateField
-	ScopeFields, DocumentImports                  []string
-	HasArrays, HasMaps, HasDocuments, HasRequired bool
+	Package, Model, PkgRoot                                         string
+	Fields                                                          []postgresCreateField
+	ScopeFields, DocumentImports                                    []string
+	HasArrays, HasMaps, HasDocuments, HasDocumentLists, HasRequired bool
 }
 
 func planPostgresCreate(params GenParams, table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan) (*postgresCreatePlan, error) {
@@ -67,10 +67,14 @@ func planPostgresCreate(params GenParams, table postgres.Table, record postgresR
 		}
 		plan.HasRequired = plan.HasRequired || field.Required
 		if stored.DocumentPackage != "" {
-			if !stored.DocumentList {
+			if stored.Map {
 				return nil, nil
 			}
-			shape, _ := field.ParseList()
+			shape := field.Type
+			if stored.DocumentList {
+				shape, _ = field.ParseList()
+				plan.HasDocumentLists = true
+			}
 			document := documents[shape]
 			members, supported := postgresCreateTextMembers(params.Registry, shape)
 			if document.Package == "" || !supported {
@@ -78,7 +82,7 @@ func planPostgresCreate(params GenParams, table postgres.Table, record postgresR
 			}
 			plan.Fields = append(plan.Fields, postgresCreateField{
 				GoName: stored.GoName, LogicalName: stored.Name,
-				Document: document.Package, Element: document.Directory, Members: members,
+				Document: document.Package, Element: document.Directory, Members: members, DocumentList: stored.DocumentList,
 			})
 			documentImports[params.PkgRoot+"internal/postgres_embedded/"+document.Directory] = true
 			documentImports[params.PkgRoot+document.Directory] = true

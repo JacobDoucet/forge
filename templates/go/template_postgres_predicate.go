@@ -22,10 +22,10 @@ var postgresPatchTemplate string
 var postgresPredicateModelTemplate string
 
 type postgresPredicateField struct {
-	Name, SQL, Type, Encode, GoType, EnumPackage, Accessor string
-	ArrayStorageType, Document                             string
-	DocumentMembers                                        []string
-	Ordered, Writable, Required, RequiredText              bool
+	Name, SQL, Type, Encode, GoType, EnumPackage, Accessor  string
+	ArrayStorageType, Document                              string
+	DocumentMembers                                         []string
+	Ordered, Writable, Required, RequiredText, DocumentList bool
 }
 
 type postgresPageParent struct {
@@ -108,18 +108,32 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 		plan.UpdatedBy[actorType] = column
 	}
 	imports := make(map[string]bool)
-	var documentLists map[string]postgresCreateField
+	var documents map[string]postgresCreateField
 	if create != nil && create.HasDocuments {
-		documentLists = make(map[string]postgresCreateField)
+		documents = make(map[string]postgresCreateField)
 		for _, field := range create.Fields {
 			if field.Document != "" {
-				documentLists[field.LogicalName] = field
+				documents[field.LogicalName] = field
 			}
 		}
 	}
 	for _, column := range table.Columns {
 		name := column.Name.String()
 		field := postgresPredicateField{Name: name, SQL: column.Name.SQL(), Required: column.Required, Accessor: utils.UCC(name)}
+		if document, supported := documents[name]; supported {
+			logical, _ := obj.GetField(name)
+			if !mutationProtected(obj, logical) {
+				replacement := field
+				replacement.Document = document.Document
+				replacement.DocumentMembers = document.Members
+				replacement.DocumentList = document.DocumentList
+				plan.LegacyUpdateDocuments = append(plan.LegacyUpdateDocuments, replacement)
+				imports[params.PkgRoot+"internal/postgres_embedded/"+document.Element] = true
+				if document.DocumentList {
+					imports[params.PkgRoot+"internal/postgres_document"] = true
+				}
+			}
+		}
 		switch column.Kind {
 		case postgres.CanonicalID:
 			field.Type = "pg_catalog.text"
@@ -164,15 +178,6 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			if storedField.DocumentList && !storedField.Map && storedField.DocumentPackage != "" {
 				plan.SearchDocumentLists = append(plan.SearchDocumentLists, field)
 				plan.PageJSONFields = append(plan.PageJSONFields, field)
-			}
-			if document, supported := documentLists[name]; supported {
-				logical, _ := obj.GetField(name)
-				if !mutationProtected(obj, logical) {
-					field.Document, field.DocumentMembers = document.Document, document.Members
-					plan.LegacyUpdateDocuments = append(plan.LegacyUpdateDocuments, field)
-					imports[params.PkgRoot+"internal/postgres_document"] = true
-					imports[params.PkgRoot+"internal/postgres_embedded/"+document.Element] = true
-				}
 			}
 			continue
 		case postgres.JSONObject:

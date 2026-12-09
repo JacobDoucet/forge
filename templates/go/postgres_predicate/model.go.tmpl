@@ -105,11 +105,19 @@ var legacyPatchTable = func() postgres_patch.Table {
             Writable: true,
             Required: {{.Required}},
             Encode: func(raw any) (any, error) {
+                {{- if .DocumentList }}
                 values, ok := raw.([]{{.Document}}.Record)
                 if !ok || values == nil {
                     return nil, mutation.ErrInvalid
                 }
                 encoded, err := postgres_document.EncodeList(values, {{.Document}}.Encode)
+                {{- else }}
+                value, ok := raw.(*{{.Document}}.Record)
+                if !ok || value == nil {
+                    return nil, mutation.ErrInvalid
+                }
+                encoded, err := {{.Document}}.Encode(value)
+                {{- end }}
                 if err != nil {
                     return nil, err
                 }

@@ -31,6 +31,8 @@ func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
 			extraModel: "      - name: timestamps\n        type: KeyVal<timestamp>\n", want: "require supported Go model shapes"},
 		{name: "combined PostgreSQL array and map", store: "work", eventStore: "directory",
 			extraModel: "      - name: tags\n        type: List<string>\n      - name: labels\n        type: KeyVal<string>\n", want: "require supported Go model shapes"},
+		{name: "PostgreSQL embedded object with a protected member", store: "work", eventStore: "directory",
+			extraModel: "      - name: detail\n        type: NoteDetail\n  - name: NoteDetail\n    fields:\n      - name: text\n        type: string\n        permissions:\n          read:\n            - rbac: Super\n", want: "require supported Go model shapes"},
 		{name: "scalar-map model with incompatible partial unique lookup", store: "work", eventStore: "directory",
 			extraModel: "      - name: labels\n        type: KeyVal<string>\n    indexes:\n      - name: by_label\n        unique: true\n        fields:\n          - name: label\n        where: [{field: label, op: eq, value: fixed}]\n", want: "require supported Go model shapes"},
 		{name: "native-array model with incompatible partial unique lookup", store: "work", eventStore: "directory",

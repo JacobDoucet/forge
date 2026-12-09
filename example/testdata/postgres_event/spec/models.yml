@@ -10,6 +10,14 @@ eventPermissions:
     - rbac: Super
 objects:
   - name: WorkRecord
+    http:
+      endpoint: work
+      methods: [GET]
+    permissions:
+      read:
+        - rbac: EventReader
+      write:
+        - rbac: Super
     collection:
       - name: records
         store: work
@@ -17,6 +25,14 @@ objects:
       - name: label
         type: string
         required: true
+      - name: detail
+        type: WorkDetail
+  - name: WorkDetail
+    fields:
+      - name: note
+        type: string
+      - name: eventType
+        type: EventType
   - name: Worker
     actor:
       id: id
