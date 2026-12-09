@@ -59,6 +59,8 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/coded_error/") || strings.HasPrefix(file.Path, "generated/event_subject/") ||
 			strings.HasPrefix(file.Path, "generated/create_record/") || strings.HasPrefix(file.Path, "generated/create_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/nested_record/") || strings.HasPrefix(file.Path, "generated/nested_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/nested_unique_record/") || strings.HasPrefix(file.Path, "generated/nested_unique_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/nested_unique_detail/") ||
 			strings.HasPrefix(file.Path, "generated/nested_collection_record/") || file.Path == "generated/nested_collection_record_api/postgres_search_filter.go" ||
 			strings.HasPrefix(file.Path, "generated/collection_members/") || strings.HasPrefix(file.Path, "generated/collection_branch/") ||
 			strings.HasPrefix(file.Path, "generated/collection_search_record/") || strings.HasPrefix(file.Path, "generated/collection_search_record_api/") ||
@@ -216,6 +218,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/nested_collection_record_api/nested_map_presence_test.go":            "nested_map_presence_test.go",
 			"generated/nested_record_api/nested_search_client_test.go":                      "nested_search_client_test.go",
 			"generated/nested_record_api/nested_where_test.go":                              "nested_where_test.go",
+			"generated/nested_unique_record_api/nested_unique_lookup_test.go":               "nested_unique_lookup_test.go",
 			"generated/internal/postgres_read/document_map_expression_test.go":              "document_map_expression_test.go",
 			"generated/internal/postgres_read/document_list_expression_test.go":             "document_list_expression_test.go",
 			"generated/document_list_search_record_api/document_list_search_client_test.go": "document_list_search_client_test.go",
@@ -780,7 +783,28 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
+	nestedUniqueDetail := types.Object{Name: "NestedUniqueDetail", Fields: []types.Field{
+		{Name: "code", Type: "string"}, {Name: "rank", Type: "int64"}, {Name: "note", Type: "string"},
+		{Name: "privateCode", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+	}}
+	nestedUnique := types.Object{
+		Name: "NestedUniqueRecord",
+		Fields: []types.Field{
+			{Name: "tenantId", Type: "string", Required: true},
+			{Name: "details", Type: "NestedUniqueDetail"},
+		},
+		Abac:       []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
+		Collection: []types.Collection{{Name: "nested_unique_records", Store: "work"}},
+		Indexes: []types.Index{
+			{Name: "by_code", Unique: true, Fields: []types.IndexField{{Name: "details.code"}}},
+			{Name: "by_rank", Unique: true, Fields: []types.IndexField{{Name: "details.rank"}}},
+			{Name: "by_private_code", Unique: true, Fields: []types.IndexField{{Name: "details.privateCode"}}},
+		},
+		Permissions: types.ObjectPermissions{
+			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
+		},
+	}
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch, nestedUnique})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +830,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentMapRecord", "NestedListReadRecord", "NestedMapReadRecord", "ListCollectionReadRecord", "MapCollectionReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentMapRecord", "NestedListReadRecord", "NestedMapReadRecord", "ListCollectionReadRecord", "MapCollectionReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord", "NestedUniqueRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -815,7 +839,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, nestedUnique, nestedUniqueDetail, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
