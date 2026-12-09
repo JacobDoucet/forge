@@ -27,6 +27,7 @@ func NewObjModelApiWithPermissionsGoGenerator(registry types.Registry) (template
 					imports := []string{
 						packageContext,
 						packageErrors,
+						"fmt",
 						"slices",
 						"reflect",
 						registry.GetGoPkgRoot() + "mutation",

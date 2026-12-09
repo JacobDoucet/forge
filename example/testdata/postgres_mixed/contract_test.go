@@ -17,6 +17,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/http_server"
 	"example.com/forge-bootstrap-fixture/generated/mcp_register"
 	"example.com/forge-bootstrap-fixture/generated/mutation"
+	workFields "example.com/forge-bootstrap-fixture/generated/mutation/fields/work_record"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/scope_link"
 	"example.com/forge-bootstrap-fixture/generated/scope_link_api"
@@ -693,5 +694,84 @@ func TestStoreEngineContractUpdateLifecycle(t *testing.T) {
 	if len(observed) != 5 || observed[0] != coded_error.CodeNotFound || observed[1] != coded_error.CodeNotFound ||
 		observed[2] != "" || observed[3] == "" || observed[4] != "" {
 		t.Errorf("observer outcomes: %v", observed)
+	}
+}
+
+func TestStoreEngineContractTypedMutationLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	callbackErr := errors.New("typed observer failed")
+	var mode string
+	var observed []mutation.Outcome
+	root, readStored, _, _ := bindContractTypedFixture(t, ctx, &work_record_api.MutationHooks{
+		Before: func(_ context.Context, actor permissions.Actor, request work_record_api.MutationRequest) (work_record_api.MutationRequest, error) {
+			switch mode {
+			case "reject rewritten field":
+				request.Operations[0] = workFields.Field_Secret().Set("protected")
+			case "reject actor change":
+				actor.(*tenantActor).super = true
+			}
+			return request, nil
+		},
+		After: func(_ context.Context, _ permissions.Actor, request work_record_api.MutationRequest, result mutation.Result, err error) error {
+			if !result.CountsKnown || err != nil {
+				t.Errorf("observer received unacknowledged outcome: %+v %v", result, err)
+			}
+			observed = append(observed, result.Outcome)
+			if mode == "fail after commit" {
+				request.Operations[0] = workFields.Field_Secret().Set("observer attempted rewrite")
+				return callbackErr
+			}
+			return nil
+		},
+	})
+	client, err := work_record_api.AsMutationClient(root.WorkRecord())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, actor := &tenantActor{super: true}, &tenantActor{}
+	create := func(label, tenant string) string {
+		t.Helper()
+		value, _, err := client.Create(ctx, admin, work_record.Model{Label: label, TenantId: tenant}, work_record.Projection{Label: true, TenantId: true})
+		if err != nil || value.Id == "" {
+			t.Fatalf("create %q: %+v, %v", label, value, err)
+		}
+		return value.Id
+	}
+	visible, foreign := create("before mutation", "alpha"), create("outside mutation", "beta")
+	request := work_record_api.MutationRequest{ID: visible, Operations: mutation.New(workFields.Field_Label().Set("after mutation"))}
+	mode = "reject rewritten field"
+	if result, err := client.Mutate(ctx, actor, request); result.Outcome != mutation.OutcomeRejected || !errors.Is(err, mutation.ErrUnauthorized) {
+		t.Fatalf("protected rewrite returned %+v %v", result, err)
+	}
+	mode = "reject actor change"
+	if result, err := client.Mutate(ctx, actor, request); result.Outcome != mutation.OutcomeRejected || !errors.Is(err, mutation.ErrUnauthorized) {
+		t.Fatalf("actor rewrite returned %+v %v", result, err)
+	}
+	actor.super = false
+	mode = ""
+	outside := request
+	outside.ID = foreign
+	if result, err := client.Mutate(ctx, actor, outside); result != (mutation.Result{Outcome: mutation.OutcomeNotMatched, CountsKnown: true}) || err != nil {
+		t.Fatalf("atomic scope miss returned %+v %v", result, err)
+	}
+	mode = "fail after commit"
+	var postCommit *mutation.PostCommitError
+	if result, err := client.Mutate(ctx, actor, request); result != (mutation.Result{Outcome: mutation.OutcomeModified, CountsKnown: true, MatchedCount: 1, ModifiedCount: 1}) ||
+		!errors.As(err, &postCommit) || !errors.Is(err, callbackErr) {
+		t.Fatalf("acknowledged mutation and callback returned %+v %v", result, err)
+	}
+	mode = ""
+	if result, err := client.Mutate(ctx, actor, request); result != (mutation.Result{Outcome: mutation.OutcomeUnchanged, CountsKnown: true, MatchedCount: 1}) || err != nil {
+		t.Fatalf("unchanged mutation returned %+v %v", result, err)
+	}
+	if got := readStored(visible); got.label != "after mutation" || got.updater != actor.GetActorId() {
+		t.Errorf("acknowledged typed mutation left %+v", got)
+	}
+	if got := readStored(foreign); got.label != "outside mutation" || got.updater != "" {
+		t.Errorf("scoped typed mutation changed foreign row: %+v", got)
+	}
+	if !slices.Equal(observed, []mutation.Outcome{mutation.OutcomeNotMatched, mutation.OutcomeModified, mutation.OutcomeUnchanged}) {
+		t.Errorf("typed observers saw %v", observed)
 	}
 }

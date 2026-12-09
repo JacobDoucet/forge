@@ -26,6 +26,8 @@ Native Delete shares ID rewrite, veto and outcome handling across stores. A veto
 
 Native legacy Update applies the same rewrite and completion rules on both stores. The final MongoDB update matches the immutable ID and both correlated record scopes, and only records an audit trace for changed business values. An absent or out-of-scope match returns `NOT_FOUND`. The assignment requires read and write access to the target and its protected descendants because the result and trace can reveal whether a value changed. Ownership, generated role and audit fields stay outside ordinary assignments. Acknowledged MongoDB results read the current authorized view from the primary. This read can observe a later concurrent write. [Legacy Update #419](https://github.com/JacobDoucet/forge/issues/419)
 
+Optional typed mutations share initial authorization, rewrite verification and acknowledged completion dispatch. Hooks receive their own operation slice. Native plans remain engine-specific, and a missing or out-of-scope match retains the typed non-match result. An unknown acknowledgement reaches the caller without an application retry or completion hook. [Typed mutation lifecycle #421](https://github.com/JacobDoucet/forge/issues/421)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)
