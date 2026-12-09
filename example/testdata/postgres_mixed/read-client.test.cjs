@@ -3,6 +3,7 @@ const {
     createWorkRecord,
     searchWorkRecords,
     selectWorkRecordById,
+    updateWorkRecord,
 } = require(process.argv[2]);
 const {
     searchDirectoryRecords,
@@ -77,7 +78,8 @@ async function main() {
     await checkAdapter(searchDirectoryRecords, selectDirectoryRecordById, '/directory', 'directoryRecord');
     await checkAuditAdapter();
     await checkProfileAdapter();
-    await checkScalarCreate();
+    const created = await checkScalarCreate();
+    await checkScalarUpdate(created);
     process.stdout.write(serviceUrl ? 'Mixed TypeScript clients passed over HTTP\n' : 'Mixed TypeScript read contracts verified\n');
 }
 
@@ -101,13 +103,40 @@ async function checkScalarCreate() {
         createWorkRecord({ baseUrl, data: { label: 'outside scope', tenantId: 'beta' } }),
         { name: 'ApiError', code: 'UNAUTHORIZED' },
     );
+    return response.data.id;
+}
+
+async function checkScalarUpdate(id) {
+    const data = { id, label: 'typescript-patched' };
+    mockRequest('PATCH', '/work/update', { data }, {
+        data: { ...data, updated: { actorId: 'worker:mixed-fixture' } },
+        metadata: {},
+    });
+    const response = await updateWorkRecord({ baseUrl, data });
+    assert.equal(response.data.id, id);
+    assert.equal(response.data.label, data.label);
+    assert.equal(response.data.updated.actorId, 'worker:mixed-fixture');
+    assert.equal(Object.hasOwn(response.data, 'tenantId'), false);
+    assert.equal(Object.hasOwn(response.data, 'secret'), false);
+
+    if (!serviceUrl) {
+        global.fetch = async () => new Response('NOT_FOUND\n', { status: 404 });
+    }
+    await assert.rejects(
+        updateWorkRecord({ baseUrl, data: { id: '000000000000000000000003', label: data.label } }),
+        { name: 'ApiError', code: 'NOT_FOUND' },
+    );
 }
 
 function mockPost(path, body, payload) {
+    mockRequest('POST', path, body, payload);
+}
+
+function mockRequest(method, path, body, payload) {
     if (serviceUrl) return;
     global.fetch = async (url, options) => {
         assert.equal(url, baseUrl + path);
-        assert.equal(options.method, 'POST');
+        assert.equal(options.method, method);
         assert.deepEqual(JSON.parse(options.body), body);
         return Response.json(payload);
     };

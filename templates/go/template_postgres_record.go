@@ -313,9 +313,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
 		supportsHTTPCreate := supportsLookup && create != nil
+		supportsHTTPUpdate := supportsLookup && supportsUpdate
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
-				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST)))
+				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
+				!(supportsHTTPUpdate && strings.EqualFold(method, string(types.HttpPATCH)))
 		})
 		hasMCPWrites := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.MCPGet)) && !strings.EqualFold(method, string(types.MCPSearch))
