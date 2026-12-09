@@ -68,9 +68,6 @@ func NewObjHTTPHandlersGoGenerator(registry types.Registry) (templates.GoGenerat
 				"HasHTTPMethod": func(obj types.Object, method types.HttpMethod) bool {
 					return obj.HasHTTPMethod(method)
 				},
-				"HasPostgresCollection": func(obj types.Object) bool {
-					return obj.HasCollectionType(types.CollectionTypePostgres)
-				},
 				"ListQueryStringFields": func(obj types.Object) []types.Field {
 					fields := []types.Field{{Name: "id", Type: "string"}}
 					for _, field := range obj.Fields {

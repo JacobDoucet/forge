@@ -114,7 +114,15 @@ func handleCreate(props HandlerProps) func(ctx context.Context, req *mcp.CallToo
         if err != nil {
             return nil, nil, err
         }
+        {{ if HasPostgresCollection $object -}}
+        projection, err := input.Data.ToProjection()
+        if err != nil {
+            return nil, nil, err
+        }
+        projection.Id = false
+        {{ else -}}
         projection := {{ $modelPkg }}.NewProjection(true)
+        {{ end -}}
         model, resultProjection, err := props.Api.Create(ctx, actor, obj, projection)
         if err != nil {
             if props.OnError != nil { props.OnError("{{ GetMCPToolName $object "CREATE" }}", err) }
