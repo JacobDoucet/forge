@@ -76,9 +76,9 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
             deleteHooks = append(deleteHooks, Hooks{OnBeforeDelete: hook.OnBeforeDelete, OnDelete: hook.OnDelete})
         }
         {{- if or .SupportsLookup .SupportsSearch }}
-        if {{if or .SupportsLookup .SupportsArrayLookup}}hook.OnBeforeSelectById != nil || hook.OnSelectById != nil || {{end}}hook.OnBeforeSearch != nil || hook.OnSearch != nil{{range .UniqueLookups}} || hook.OnBefore{{.Method}} != nil || hook.On{{.Method}} != nil{{end}} {
+        if {{if or .SupportsLookup .SupportsCollectionLookup}}hook.OnBeforeSelectById != nil || hook.OnSelectById != nil || {{end}}hook.OnBeforeSearch != nil || hook.OnSearch != nil{{range .UniqueLookups}} || hook.OnBefore{{.Method}} != nil || hook.On{{.Method}} != nil{{end}} {
             readHooks = append(readHooks, Hooks{
-                {{- if or .SupportsLookup .SupportsArrayLookup}}
+                {{- if or .SupportsLookup .SupportsCollectionLookup}}
                 OnBeforeSelectById: hook.OnBeforeSelectById, OnSelectById: hook.OnSelectById,
                 {{- end}}
                 OnBeforeSearch: hook.OnBeforeSearch, OnSearch: hook.OnSearch,
