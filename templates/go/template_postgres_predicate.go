@@ -226,12 +226,8 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 func planPostgresLegacyUpdateMaps(obj types.Object, candidates []postgresPredicateField) []postgresPredicateField {
 	var fields []postgresPredicateField
 	for _, field := range candidates {
-		normalize := "nil"
-		switch types.FieldType(field.GoType) {
-		case types.FieldTypeString:
-			normalize = "postgres_value.Text"
-		case types.FieldTypeBool, types.FieldTypeInt32, types.FieldTypeInt64, types.FieldTypeInt:
-		default:
+		normalize, supported := plainPostgresMapNormalizer(field.GoType)
+		if !supported {
 			return nil
 		}
 		logical, _ := obj.GetField(field.Name)
@@ -242,4 +238,15 @@ func planPostgresLegacyUpdateMaps(obj types.Object, candidates []postgresPredica
 		fields = append(fields, field)
 	}
 	return fields
+}
+
+func plainPostgresMapNormalizer(valueType string) (string, bool) {
+	switch types.FieldType(valueType) {
+	case types.FieldTypeString:
+		return "postgres_value.Text", true
+	case types.FieldTypeBool, types.FieldTypeInt32, types.FieldTypeInt64, types.FieldTypeInt:
+		return "nil", true
+	default:
+		return "", false
+	}
 }
