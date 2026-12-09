@@ -211,6 +211,27 @@ func TestGeneratedOutputRejectsUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestGeneratedOutputRetainsInterruptedJournal(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	putOutputTestFile(t, filepath.Join(root, "stable.go"), "last usable output")
+	putOutputTestFile(t, filepath.Join(root, outputLockName, "journal.json"), "interrupted")
+	before := outputTestSnapshot(t, root)
+	targets := []generatedTarget{
+		{name: "typescript", dir: other},
+		{name: "go", dir: root, files: []templates.OutFile{{Path: filepath.Join(root, "stable.go"), Data: []byte("unpublished")}}},
+	}
+	if err := reconcileGeneratedOutputs(targets, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "generation is active or was interrupted") {
+		t.Fatalf("interrupted publish returned %v", err)
+	}
+	if !maps.Equal(before, outputTestSnapshot(t, root)) || len(outputTestSnapshot(t, other)) != 0 {
+		t.Fatal("existing journal or another target changed during recovery check")
+	}
+	if _, err := os.Stat(filepath.Join(other, outputLockName)); !os.IsNotExist(err) {
+		t.Fatalf("temporary lock was not released: %v", err)
+	}
+}
+
 func putOutputTestFile(t *testing.T, name, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
