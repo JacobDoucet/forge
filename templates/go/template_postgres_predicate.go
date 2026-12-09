@@ -51,6 +51,7 @@ type postgresPredicatePlan struct {
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
+	SearchDocumentMaps      []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
 	SearchScalarMaps        []postgresPredicateField
 	HasPlainSearchMaps      bool
@@ -150,6 +151,9 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			storedField := stored[name]
 			if storedField.Map || storedField.DocumentPackage != "" {
 				plan.PageJSONFields = append(plan.PageJSONFields, field)
+			}
+			if storedField.Map && storedField.DocumentPackage != "" {
+				plan.SearchDocumentMaps = append(plan.SearchDocumentMaps, field)
 			}
 			if storedField.Map && storedField.DocumentPackage == "" {
 				logical, _ := obj.GetField(name)
