@@ -102,7 +102,10 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL actor snapshot: %w", err)
 		}
-		read, err := renderPostgresTemplate("postgres_read", postgresReadTemplate, params.PkgRoot)
+		read, err := renderPostgresTemplate("postgres_read", postgresReadTemplate, struct {
+			PkgRoot     string
+			TestSupport bool
+		}{PkgRoot: params.PkgRoot, TestSupport: params.postgresTestSupport})
 		if err != nil {
 			return nil, fmt.Errorf("render PostgreSQL record lookup: %w", err)
 		}
@@ -169,6 +172,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("plan %q predicates: %w", table.Model, err)
 		}
+		predicatePlan.TestSupport = params.postgresTestSupport
 		predicatePlan.AuditFields = plannedAudit.Fields
 		predicatePlan.SearchDocuments = planPostgresSearchDocuments(table, record, embedded, params.Registry)
 		predicatePlan.SearchDocumentNormalize = slices.ContainsFunc(predicatePlan.SearchDocuments, func(field postgresSearchDocumentField) bool {
@@ -353,21 +357,20 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			transportCreate: supportsTransportCreate, transportUpdate: supportsTransportUpdate, transportDelete: supportsTransportDelete,
 			uniqueLookups: uniqueLookups,
 		}
-		if err := operations.validate(model, record); err != nil {
-			compositionErrors = append(compositionErrors, err)
+		compositionErr := operations.validate(model, record)
+		if compositionErr != nil {
+			compositionErrors = append(compositionErrors, compositionErr)
 		} else {
 			rootModels = append(rootModels, postgresRootModel{
 				Model: utils.UCC(table.Model), Package: record.Package, Store: table.Store,
 			})
 		}
 		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
-			Package, PkgRoot                                                                       string
-			SupportsCreate, SupportsLookup, SupportsSearchIDLookup, SupportsSearch, SupportsUpdate bool
-			UniqueLookups                                                                          []postgresUniqueLookup
+			Package, PkgRoot, ModelPackage string
+			SupportsCreate, CompleteClient bool
 		}{
-			Package: record.Package, PkgRoot: params.PkgRoot,
-			SupportsCreate: createPlan != nil, SupportsLookup: supportsLookup, SupportsSearchIDLookup: supportsSearchIDLookup,
-			SupportsSearch: supportsSearch, SupportsUpdate: supportsUpdate, UniqueLookups: uniqueLookups,
+			Package: record.Package, PkgRoot: params.PkgRoot, ModelPackage: templates.GetModelPackageName(model),
+			SupportsCreate: createPlan != nil, CompleteClient: compositionErr == nil,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("model %q mutation client: %w", table.Model, err)

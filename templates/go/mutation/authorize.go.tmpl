@@ -7,73 +7,19 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 )
 
-type RoleGrant struct {
-	Role string
-	Attributes map[string]string
-}
-type Identity struct {
-	ID string
-	Type string
-	Name string
-	Roles []RoleGrant
-}
-type AttributeRule struct {
-	Attribute string
-	Field string
-}
-type PermissionRule struct {
-	Role string
-	Attributes []AttributeRule
-	Unsupported bool
-}
-type FieldPolicy struct {
-	// Each group is an independent required permission check. Within a
-	// group any explicitly allowed unscoped role is sufficient.
-	Read,Write [][]string
-	Protected bool
-}
-type Policy struct {
-	Model string
-	Read,Write []PermissionRule
-	// An empty permission list is open only on non-ABAC objects.
-	HasABAC bool
-	Fields map[string]FieldPolicy
-}
+type RoleGrant = mutation.RoleGrant
+type Identity = mutation.Identity
+type AttributeRule = mutation.AttributeRule
+type PermissionRule = mutation.PermissionRule
+type FieldPolicy = mutation.FieldPolicy
+type Policy = mutation.AccessPolicy
 
-func denied() error {return fmt.Errorf("%w: mutation access denied",mutation.ErrUnauthorized)}
-
-func (i Identity) core() mutation.Identity {
-    roles := make([]mutation.RoleGrant, 0, len(i.Roles))
-    for _, role := range i.Roles {
-        roles = append(roles, mutation.RoleGrant(role))
-    }
-    return mutation.Identity{ID: i.ID, Type: i.Type, Name: i.Name, Roles: roles}
-}
-
-func (p Policy) core() mutation.AccessPolicy {
-    fields := make(map[string]mutation.FieldPolicy, len(p.Fields))
-    for name, field := range p.Fields {
-        fields[name] = mutation.FieldPolicy(field)
-    }
-    return mutation.AccessPolicy{Model: p.Model, Read: coreRules(p.Read), Write: coreRules(p.Write), HasABAC: p.HasABAC, Fields: fields}
-}
-
-func coreRules(rules []PermissionRule) []mutation.PermissionRule {
-    result := make([]mutation.PermissionRule, 0, len(rules))
-    for _, rule := range rules {
-        attributes := make([]mutation.AttributeRule, 0, len(rule.Attributes))
-        for _, attribute := range rule.Attributes {
-            attributes = append(attributes, mutation.AttributeRule(attribute))
-        }
-        result = append(result, mutation.PermissionRule{Role: rule.Role, Attributes: attributes, Unsupported: rule.Unsupported})
-    }
-    return result
-}
+func denied() error { return fmt.Errorf("%w: mutation access denied", mutation.ErrUnauthorized) }
 
 // Authorize requires independent root read and write grants and field
 // dependencies. It never uses a pre-read, nor unions attributes across roles.
 func Authorize(schema mutation.Schema, policy Policy, identity Identity, request mutation.Request) (bson.D, error) {
-    read, write, err := mutation.AuthorizeMutation(schema, policy.core(), identity.core(), request, encodeScope)
+    read, write, err := mutation.AuthorizeMutation(schema, policy, identity, request, encodeScope)
     if err != nil {
         return nil, err
     }
@@ -87,8 +33,8 @@ type ReadScope struct {
 }
 
 func ResolveReadScope(schema mutation.Schema, policy Policy, identity Identity) (ReadScope, error) {
-    access := policy.core()
-    read, err := mutation.ResolveScope(schema, access, identity.core(), access.Read, encodeScope)
+    access := policy
+    read, err := mutation.ResolveScope(schema, access, identity, access.Read, encodeScope)
     if err != nil {
         return ReadScope{}, err
     }

@@ -24,9 +24,10 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	}
 	plan := struct {
 		Package, Model, PkgRoot string
+		TestSupport             bool
 		Options                 []searchOption
 		SortOptions             []sortOption
-	}{Package: predicate.Package, Model: model.Name, PkgRoot: params.PkgRoot}
+	}{Package: predicate.Package, Model: model.Name, PkgRoot: params.PkgRoot, TestSupport: params.postgresTestSupport}
 	scalar := make(map[string]bool, len(predicate.Fields))
 	for _, field := range predicate.Fields {
 		scalar[field.Name] = true

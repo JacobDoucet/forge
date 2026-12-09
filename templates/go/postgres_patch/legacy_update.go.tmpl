@@ -32,7 +32,7 @@ type legacyPostgresUpdate struct {
 func (client *postgresMutationClient) Update(ctx context.Context, actor permissions.Actor, obj model.Model, projection model.Projection) (model.Model, model.Projection, error) {
     var prepared legacyPostgresUpdate
     initialized := false
-    if err := beforeUpdate(ctx, actor, client.updateHooks, obj, projection, func(value model.Model, selected model.Projection) error {
+    if err := beforeUpdate(ctx, actor, client.hooks, obj, projection, func(value model.Model, selected model.Projection) error {
         revised, err := client.prepareLegacyUpdate(ctx, actor, value, selected)
         if err != nil {
             return legacyUpdateFailure(err)
@@ -82,7 +82,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         err = coded_error.NewUnexpectedError("PostgreSQL update returned an unexpected result")
     }
 
-    observerErr, actorChanged := observeUpdate(ctx, actor, client.updateHooks, value, visible, err, checkActor, committed)
+    observerErr, actorChanged := observeUpdate(ctx, actor, client.hooks, value, visible, err, checkActor, committed)
     if actorChanged {
         return model.Model{}, model.Projection{}, observerErr
     }

@@ -22,8 +22,8 @@ type LookupKey struct {
 func LookupUnique(ctx context.Context, collection *mongo.Collection, schema mutation.Schema, policy Policy, identity Identity, keys []LookupKey, projection bson.M, result any) error {
 	if ctx==nil||collection==nil||len(keys)==0||len(projection)==0{return mutation.ErrInvalid}
 	if mongo.SessionFromContext(ctx)!=nil{return mutation.ErrUnsupported}
-	actor:=identity.core()
-	access:=policy.core()
+	actor:=identity
+	access:=policy
 	read,err:=mutation.ResolveScope(schema,access,actor,access.Read,encodeScope)
 	if err!=nil{return err}
 	// A projected nested array leaf may be covered by its whole-array

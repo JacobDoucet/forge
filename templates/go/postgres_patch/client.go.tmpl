@@ -4,25 +4,30 @@ package {{.Package}}_api
 import (
     "context"
     "fmt"
+    "slices"
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
     {{quote (print .PkgRoot "internal/postgres_patch")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
     {{quote (print .PkgRoot "mutation")}}
     {{quote (print .PkgRoot "permissions")}}
+    {{- if .SupportsCreate }}
+    model {{quote (print .PkgRoot .ModelPackage)}}
+    {{- end }}
 )
 
 type postgresMutationClient struct {
+    {{- if not .CompleteClient }}
     Client
-    store postgres_binding.Store
-    deleteHooks []Hooks
-    {{- if or .SupportsLookup .SupportsSearch }}
-    readHooks []Hooks
     {{- end }}
-    {{- if .SupportsUpdate }}
-    updateHooks []Hooks
+    store postgres_binding.Store
+    hooks []Hooks
+    {{- if .SupportsCreate }}
+    creator *postgresCreateClient
     {{- end }}
 }
+
+var _ Client = (*postgresMutationClient)(nil)
 
 type postgresTypedMutationClient struct {
     *postgresMutationClient
@@ -48,56 +53,22 @@ func newPostgresClient(store postgres_binding.Store, hooks ...Hooks) (*postgresM
     if store.Name() != record.StoreName {
         return nil, fmt.Errorf("%w: PostgreSQL client requires store %q", mutation.ErrInvalid, record.StoreName)
     }
-    deleteHooks := make([]Hooks, 0, len(hooks))
-    {{- if or .SupportsLookup .SupportsSearch }}
-    readHooks := make([]Hooks, 0, len(hooks))
-    {{- end }}
-    {{- if .SupportsUpdate }}
-    updateHooks := make([]Hooks, 0, len(hooks))
-    {{- end }}
-    for _, hook := range hooks {
-        if hook.OnBeforeDelete != nil || hook.OnDelete != nil {
-            deleteHooks = append(deleteHooks, Hooks{OnBeforeDelete: hook.OnBeforeDelete, OnDelete: hook.OnDelete})
-        }
-        {{- if or .SupportsLookup .SupportsSearch }}
-        if {{if or .SupportsLookup .SupportsSearchIDLookup}}hook.OnBeforeSelectById != nil || hook.OnSelectById != nil || {{end}}hook.OnBeforeSearch != nil || hook.OnSearch != nil{{range .UniqueLookups}} || hook.OnBefore{{.Method}} != nil || hook.On{{.Method}} != nil{{end}} {
-            readHooks = append(readHooks, Hooks{
-                {{- if or .SupportsLookup .SupportsSearchIDLookup}}
-                OnBeforeSelectById: hook.OnBeforeSelectById, OnSelectById: hook.OnSelectById,
-                {{- end}}
-                OnBeforeSearch: hook.OnBeforeSearch, OnSearch: hook.OnSearch,
-                {{- range .UniqueLookups}}
-                OnBefore{{.Method}}: hook.OnBefore{{.Method}}, On{{.Method}}: hook.On{{.Method}},
-                {{- end}}
-            })
-        }
-        {{- end }}
-        {{- if .SupportsUpdate }}
-        if hook.OnBeforeUpdate != nil || hook.OnUpdate != nil {
-            updateHooks = append(updateHooks, Hooks{OnBeforeUpdate: hook.OnBeforeUpdate, OnUpdate: hook.OnUpdate})
-        }
-        {{- end }}
-    }
-    {{- if .SupportsCreate }}
-    // Forward hooks only for legacy operations this composition supports.
-    createHooks := make([]Hooks, 0, len(hooks))
-    for _, hook := range hooks {
-        createHooks = append(createHooks, Hooks{OnBeforeCreate: hook.OnBeforeCreate, OnCreate: hook.OnCreate})
-    }
-    base := newPostgresCreateClient(store, createHooks...)
-    {{- else }}
-    base := New(&UnimplementedClient{})
-    {{- end }}
     return &postgresMutationClient{
-        Client: base, store: store, deleteHooks: deleteHooks,
-        {{- if or .SupportsLookup .SupportsSearch }}
-        readHooks: readHooks,
+        {{- if not .CompleteClient }}
+        Client: New(&UnimplementedClient{}),
         {{- end }}
-        {{- if .SupportsUpdate }}
-        updateHooks: updateHooks,
+        {{- if .SupportsCreate }}
+        creator: newPostgresCreateClient(store, hooks...),
         {{- end }}
+        store: store, hooks: slices.Clone(hooks),
     }, nil
 }
+
+{{- if .SupportsCreate }}
+func (client *postgresMutationClient) Create(ctx context.Context, actor permissions.Actor, value model.Model, projection model.Projection) (model.Model, model.Projection, error) {
+    return client.creator.Create(ctx, actor, value, projection)
+}
+{{- end }}
 
 func (client *postgresTypedMutationClient) Mutate(ctx context.Context, actor permissions.Actor, request MutationRequest) (mutation.Result, error) {
     var original postgres_patch.AuthorizedPatch

@@ -91,7 +91,7 @@ func CompileLegacySet(schema mutation.Schema, policy Policy, identity Identity, 
     if err != nil {
         return Plan{}, nil, bad("invalid document ID")
     }
-    access, actor := policy.core(), identity.core()
+    access, actor := policy, identity
     read, err := mutation.ResolveScope(schema, access, actor, access.Read, encodeScope)
     if err != nil {
         return Plan{}, nil, err

@@ -32,19 +32,18 @@ import (
 )
 
 type postgresCreateClient struct {
-    Client
     store postgres_binding.Store
     hooks []Hooks
 }
 
-func newPostgresCreateClient(store postgres_binding.Store, hooks ...Hooks) Client {
+func newPostgresCreateClient(store postgres_binding.Store, hooks ...Hooks) *postgresCreateClient {
     createHooks := make([]Hooks, 0, len(hooks))
     for _, hook := range hooks {
         if hook.OnBeforeCreate != nil || hook.OnCreate != nil {
             createHooks = append(createHooks, Hooks{OnBeforeCreate: hook.OnBeforeCreate, OnCreate: hook.OnCreate})
         }
     }
-    return &postgresCreateClient{Client: New(&UnimplementedClient{}), store: store, hooks: createHooks}
+    return &postgresCreateClient{store: store, hooks: createHooks}
 }
 
 func postgresCreatePreflight(ctx context.Context, actor permissions.Actor, obj model.Model, selection model.Projection) (model.Model, model.Projection, error) {

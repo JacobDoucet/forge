@@ -11,7 +11,9 @@ import (
 
     {{quote (print .PkgRoot "actor_trace")}}
     {{quote (print .PkgRoot "coded_error")}}
+    {{- if .TestSupport }}
     {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{- end }}
     {{quote (print .PkgRoot "internal/postgres_read")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
     model {{quote (print .PkgRoot .Package)}}
@@ -26,7 +28,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
         return Model{}, Projection{}, postgresLookupError(err)
     }
     checkActor := checkReadAuthority(actor, authority.SameActor, postgresLookupError(mutation.ErrUnauthorized))
-    query, projection, err = beforeReadLookup(ctx, actor, client.readHooks, query, projection, func(h Hooks) lookupBefore[model.SelectByIdQuery] {
+    query, projection, err = beforeReadLookup(ctx, actor, client.hooks, query, projection, func(h Hooks) lookupBefore[model.SelectByIdQuery] {
         return lookupBefore[model.SelectByIdQuery](h.OnBeforeSelectById)
     }, checkActor)
     if err != nil {
@@ -35,7 +37,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
 
     where := model.WhereClause{IdEq: &query.Id}
     options := QueryOptions{Projection: &projection, Limit: 1}
-    where, options, err = beforeReadSearch(ctx, actor, client.readHooks, where, options, func(query model.WhereClause, options QueryOptions) error {
+    where, options, err = beforeReadSearch(ctx, actor, client.hooks, where, options, func(query model.WhereClause, options QueryOptions) error {
         if err := checkActor(); err != nil {
             return err
         }
@@ -60,14 +62,14 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
     if err == nil && !missing {
         observed = QueryResult{Data: []Model{value}, Total: 1}
     }
-    if err := observeSearch(ctx, actor, client.readHooks, observed, visible, err, checkActor); err != nil {
+    if err := observeSearch(ctx, actor, client.hooks, observed, visible, err, checkActor); err != nil {
         return Model{}, Projection{}, err
     }
     if missing {
         return Model{}, Projection{}, coded_error.NewNotFoundError({{quote .Resource}})
     }
 
-    if err := observeLookup(ctx, actor, client.readHooks, value, visible, func(h Hooks) lookupAfter {
+    if err := observeLookup(ctx, actor, client.hooks, value, visible, func(h Hooks) lookupAfter {
         return lookupAfter(h.OnSelectById)
     }, checkActor); err != nil {
         return Model{}, Projection{}, err
@@ -85,7 +87,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
         return Model{}, Projection{}, postgresSearchError(err)
     }
     checkActor := checkReadAuthority(actor, authority.SameActor, postgresSearchError(mutation.ErrUnauthorized))
-    query, projection, err = beforeReadLookup(ctx, actor, client.readHooks, query, projection, func(h Hooks) lookupBefore[model.SelectByIdQuery] {
+    query, projection, err = beforeReadLookup(ctx, actor, client.hooks, query, projection, func(h Hooks) lookupBefore[model.SelectByIdQuery] {
         return lookupBefore[model.SelectByIdQuery](h.OnBeforeSelectById)
     }, checkActor)
     if err != nil {
@@ -103,7 +105,7 @@ func (client *postgresMutationClient) SelectById(ctx context.Context, actor perm
     }
 
     value := result.Data[0]
-    if err := observeLookup(ctx, actor, client.readHooks, value, visible, func(h Hooks) lookupAfter {
+    if err := observeLookup(ctx, actor, client.hooks, value, visible, func(h Hooks) lookupAfter {
         return lookupAfter(h.OnSelectById)
     }, checkActor); err != nil {
         return Model{}, Projection{}, err
@@ -122,7 +124,7 @@ func (client *postgresMutationClient) {{.Method}}(ctx context.Context, actor per
         return Model{}, Projection{}, postgresSearchError(err)
     }
     checkActor := checkReadAuthority(actor, authority.SameActor, postgresSearchError(mutation.ErrUnauthorized))
-    query, projection, err = beforeReadLookup(ctx, actor, client.readHooks, query, projection, func(h Hooks) lookupBefore[model.{{.Method}}Query] {
+    query, projection, err = beforeReadLookup(ctx, actor, client.hooks, query, projection, func(h Hooks) lookupBefore[model.{{.Method}}Query] {
         return lookupBefore[model.{{.Method}}Query](h.OnBefore{{.Method}})
     }, checkActor)
     if err != nil {
@@ -144,7 +146,7 @@ func (client *postgresMutationClient) {{.Method}}(ctx context.Context, actor per
     }
 
     value := result.Data[0]
-    if err := observeLookup(ctx, actor, client.readHooks, value, visible, func(h Hooks) lookupAfter {
+    if err := observeLookup(ctx, actor, client.hooks, value, visible, func(h Hooks) lookupAfter {
         return lookupAfter(h.On{{.Method}})
     }, checkActor); err != nil {
         return Model{}, Projection{}, err
@@ -181,7 +183,7 @@ func (client *postgresMutationClient) searchAuthorized(ctx context.Context, acto
         return QueryResult{}, Projection{}, postgresSearchError(err)
     }
     checkActor := checkReadAuthority(actor, authority.SameActor, postgresSearchError(mutation.ErrUnauthorized))
-    _, _, err = beforeReadSearch(ctx, actor, client.readHooks, where, options, func(query model.WhereClause, options QueryOptions) error {
+    _, _, err = beforeReadSearch(ctx, actor, client.hooks, where, options, func(query model.WhereClause, options QueryOptions) error {
         if err := checkActor(); err != nil {
             return err
         }
@@ -213,7 +215,7 @@ func (client *postgresMutationClient) searchAuthorized(ctx context.Context, acto
         err = coded_error.NewUnexpectedError("PostgreSQL {{if .SupportsSearchIDLookup}}ID{{else}}unique{{end}} lookup returned multiple matches")
     }
     {{- end}}
-    if err := observeSearch(ctx, actor, client.readHooks, result, projection, err, checkActor); err != nil {
+    if err := observeSearch(ctx, actor, client.hooks, result, projection, err, checkActor); err != nil {
         return QueryResult{}, Projection{}, err
     }
     return result, projection, nil
@@ -254,6 +256,7 @@ func preparePostgresSearchOptions(ctx context.Context, authority record.SearchAu
     return page, err
 }
 
+{{- if .TestSupport }}
 func readPostgresSearchOptions(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, where model.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
     authority, err := record.AuthorizeSearch(ctx, store, actor)
     if err != nil {
@@ -277,6 +280,8 @@ func readPostgresSearchPage(ctx context.Context, store postgres_binding.Store, a
     }
     return page.read(ctx)
 }
+
+{{- end }}
 
 func preparePostgresSearchPage(ctx context.Context, authority record.SearchAuthority, where model.WhereClause, projection Projection, sort model.SortParams, bounds postgres_read.PageBounds) (postgresSearchPage, error) {
     predicate, err := postgresSearchPredicate(where)
