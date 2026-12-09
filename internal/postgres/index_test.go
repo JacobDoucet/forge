@@ -151,7 +151,8 @@ func TestPlanEmbeddedInt64IndexScope(t *testing.T) {
 		name string
 		spec types.Index
 	}{
-		{"unique", types.Index{Unique: true, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
+		{"compound unique", types.Index{Unique: true, Fields: []types.IndexField{{Name: "metadata.nested.rank"}, {Name: "id"}}}},
+		{"partial unique", types.Index{Unique: true, Where: yaml.Node{Kind: yaml.SequenceNode}, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
 		{"partial", types.Index{Where: yaml.Node{Kind: yaml.SequenceNode}, Fields: []types.IndexField{{Name: "metadata.nested.rank"}}}},
 		{"compound", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.rank"}, {Name: "id"}}}},
 		{"timestamp leaf", types.Index{Fields: []types.IndexField{{Name: "metadata.nested.observedAt"}}}},
@@ -414,6 +415,86 @@ BEGIN
 END
 $assert$;
 `)
+}
+
+func TestPostgresEmbeddedUniqueIndexDDL(t *testing.T) {
+	for _, tc := range []struct {
+		leaf, opclass, first, second, operand, malformed, rejection string
+	}{
+		{"rank", "int8_ops", `9007199254740993`, `9007199254740992`, `9007199254740993::pg_catalog.int8`, `"42"`, "invalid_text_representation"},
+		{"title", "text_ops", `"Title"`, `"title"`, `'Title'::pg_catalog.text`, `42`, "check_violation"},
+		{"active", "bool_ops", `true`, `false`, `true::pg_catalog.bool`, `"true"`, "invalid_parameter_value"},
+	} {
+		t.Run(tc.leaf, func(t *testing.T) {
+			registry := embeddedIndexRegistry(t, types.Index{
+				Name: "by_nested", Unique: true,
+				Fields: []types.IndexField{{Name: "metadata.nested." + tc.leaf}},
+			})
+			tables, err := Plan(registry)
+			if err != nil || len(tables) != 1 || len(tables[0].Indexes) != 1 {
+				t.Fatalf("embedded unique plan = %+v, %v", tables, err)
+			}
+			index := tables[0].Indexes[0]
+			if !index.Unique || len(index.Keys) != 1 || !slices.Equal(index.Keys[0].JSONPath, []string{"nested", tc.leaf}) {
+				t.Fatalf("embedded unique index = %+v", index)
+			}
+			stores, err := RenderDDL(registry)
+			if err != nil || len(stores) != 1 || len(stores[0].Statements) != 2 ||
+				!strings.Contains(stores[0].Statements[1], "CREATE UNIQUE INDEX ") || !strings.HasSuffix(stores[0].Statements[1], " NULLS DISTINCT;") {
+				t.Fatalf("embedded unique DDL = %+v, %v", stores, err)
+			}
+			jsonValue := func(value string) string {
+				return quoteText(`{"nested":{"` + tc.leaf + `":` + value + `}}`)
+			}
+			runSchemaFixture(t, strings.Join(stores[0].Statements, "\n"), `
+DO $assert$
+DECLARE
+  indexes integer;
+  matched text[];
+  rejected_by text;
+BEGIN
+  SELECT count(*) INTO indexes
+    FROM pg_index ix
+    JOIN pg_class c ON c.oid = ix.indexrelid
+    JOIN pg_opclass op ON op.oid = ix.indclass[0]
+    WHERE ix.indrelid = 'ranked_records'::regclass AND c.relname = `+quoteText(index.Name.name)+`
+      AND ix.indisunique AND NOT ix.indnullsnotdistinct AND ix.indpred IS NULL
+      AND ix.indnkeyatts = 1 AND ix.indkey[0] = 0 AND op.opcname = `+quoteText(tc.opclass)+`;
+  IF indexes <> 1 THEN
+    RAISE EXCEPTION 'unexpected embedded unique index definition';
+  END IF;
+
+  INSERT INTO ranked_records (id, metadata) VALUES
+    ('000000000000000000000001', `+jsonValue(tc.first)+`),
+    ('000000000000000000000002', `+jsonValue(tc.second)+`),
+    ('000000000000000000000003', `+jsonValue("null")+`),
+    ('000000000000000000000004', `+jsonValue("null")+`),
+    ('000000000000000000000005', '{"nested":{}}'),
+    ('000000000000000000000006', NULL);
+  SELECT array_agg(id ORDER BY id) INTO matched FROM ranked_records WHERE `+index.Keys[0].SQL()+` = `+tc.operand+`;
+  IF matched IS DISTINCT FROM ARRAY['000000000000000000000001'] THEN
+    RAISE EXCEPTION 'embedded unique expression matched %', matched;
+  END IF;
+
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000007', `+jsonValue(tc.first)+`);
+    RAISE EXCEPTION 'embedded unique index accepted a duplicate';
+  EXCEPTION WHEN unique_violation THEN
+    GET STACKED DIAGNOSTICS rejected_by = CONSTRAINT_NAME;
+    IF rejected_by <> `+quoteText(index.Name.name)+` THEN
+      RAISE EXCEPTION 'unexpected unique index: %', rejected_by;
+    END IF;
+  END;
+  BEGIN
+    INSERT INTO ranked_records (id, metadata) VALUES ('000000000000000000000008', `+jsonValue(tc.malformed)+`);
+    RAISE EXCEPTION 'embedded unique index accepted a malformed value';
+  EXCEPTION WHEN `+tc.rejection+` THEN NULL;
+  END;
+END
+$assert$;
+`)
+		})
+	}
 }
 
 func embeddedIndexRegistry(t *testing.T, indexes ...types.Index) types.Registry {

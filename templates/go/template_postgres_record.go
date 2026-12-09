@@ -534,7 +534,7 @@ func planPostgresUniqueLookups(indexes []postgres.Index, fields []postgresPredic
 		accessors := make([]string, 0, len(index.Keys))
 		for _, key := range index.Keys {
 			accessor, supported := byColumn[key.Column.String()]
-			if !supported {
+			if !supported || len(key.JSONPath) != 0 {
 				break
 			}
 			accessors = append(accessors, accessor)
