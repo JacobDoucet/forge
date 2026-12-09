@@ -1,19 +1,29 @@
 import com.forge.readfixture.api.ApiError
 import com.forge.readfixture.api.AuditRecordApiClient
 import com.forge.readfixture.api.ProfileRecordApiClient
+import com.forge.readfixture.api.RequestInterceptor
+import com.forge.readfixture.api.RequestTransport
 import com.forge.readfixture.api.SearchAuditRecordsParams
 import com.forge.readfixture.api.SearchProfileRecordsParams
+import com.forge.readfixture.api.TransportResponse
 import com.forge.readfixture.api.WorkRecordApiClient
 import com.forge.readfixture.model.AuditRecordSearchQuery
 import com.forge.readfixture.model.AuditRecordWithRefsProjection
 import com.forge.readfixture.model.ProfileRecordSearchQuery
 import com.forge.readfixture.model.ProfileRecordWithRefsProjection
 import com.forge.readfixture.model.WorkRecord
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import kotlinx.coroutines.runBlocking
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+
+private const val fixtureAuthorization = "Bearer forge-kotlin-fixture"
 
 fun main(args: Array<String>) = runBlocking {
     val baseUrl = args.single()
@@ -21,12 +31,19 @@ fun main(args: Array<String>) = runBlocking {
     checkAuditReadClient(baseUrl)
     checkProfileReadClient(baseUrl)
     val created = checkScalarCreate(baseUrl)
+    checkScalarPatch(baseUrl, created)
     checkScalarDelete(baseUrl, created)
     println("Mixed Kotlin clients passed over HTTP")
 }
 
 private suspend fun checkScalarCreate(baseUrl: String): String {
-    val work = WorkRecordApiClient(baseUrl)
+    val interceptor = object : RequestInterceptor {
+        override fun intercept(request: HttpURLConnection) {
+            assertEquals("POST", request.requestMethod)
+            request.setRequestProperty("Authorization", fixtureAuthorization)
+        }
+    }
+    val work = WorkRecordApiClient(baseUrl, requestInterceptors = listOf(interceptor))
     val data = WorkRecord(label = "kotlin-created", tenantId = "alpha", secret = "private")
     val response = work.createWorkRecord(WorkRecordApiClient.SaveWorkRecordParams(data))
     val id = assertNotNull(response.data.id)
@@ -41,6 +58,42 @@ private suspend fun checkScalarCreate(baseUrl: String): String {
     }
     assertEquals("UNAUTHORIZED", denied.message?.trim())
     return id
+}
+
+private suspend fun checkScalarPatch(baseUrl: String, id: String) {
+    val http = HttpClient.newHttpClient()
+    fun client(authorization: String?) = WorkRecordApiClient.withTransport(baseUrl, RequestTransport { url, method, headers, body ->
+        assertEquals("PATCH", method)
+        val request = HttpRequest.newBuilder(URI.create(url))
+        headers.forEach { (name, value) -> request.header(name, value) }
+        if (authorization != null) request.header("Authorization", authorization)
+        val publisher = body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
+        val response = http.send(request.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString())
+        TransportResponse(response.statusCode(), response.body())
+    })
+
+    val data = WorkRecord(id = id, label = "kotlin-patched")
+    val params = WorkRecordApiClient.SaveWorkRecordParams(data)
+    val unauthenticated = assertFailsWith<ApiError> { client(null).updateWorkRecord(params) }
+    assertEquals("UNAUTHORIZED", unauthenticated.message?.trim())
+
+    val work = client(fixtureAuthorization)
+    val updated = work.updateWorkRecord(params)
+    assertEquals(id, updated.data.id)
+    assertEquals(data.label, updated.data.label)
+    assertEquals("worker:mixed-fixture", updated.data.updated?.actorId)
+    assertNull(updated.data.tenantId)
+    assertNull(updated.data.secret)
+    assertNull(work.updateWorkRecord(params).data.updated)
+
+    val foreign = assertFailsWith<ApiError> {
+        work.updateWorkRecord(WorkRecordApiClient.SaveWorkRecordParams(data.copy(id = "000000000000000000000003")))
+    }
+    assertEquals("NOT_FOUND", foreign.message?.trim())
+    val selected = WorkRecordApiClient(baseUrl).selectWorkRecordById(WorkRecordApiClient.SelectWorkRecordByIdParams(id))
+    assertEquals(data.label, selected.workRecord.label)
+    assertEquals("alpha", selected.workRecord.tenantId)
+    println("Mixed Kotlin PATCH passed over HTTP")
 }
 
 private suspend fun checkScalarDelete(baseUrl: String, id: String) {

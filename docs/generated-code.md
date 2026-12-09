@@ -665,3 +665,23 @@ data class UserSearchQuery(
     // ... filters
 )
 ```
+
+### Kotlin HTTP transport
+
+The standard client constructor uses `HttpURLConnection` and accepts `RequestInterceptor` instances. On OpenJDK, use the generated client's `withTransport` factory for PATCH. The supplied transport handles all of that client's requests and owns authentication, TLS and timeouts. Forge supplies the URL, HTTP method, JSON content type and serialized body. Return the status and raw response body so the generated client can decode the result or raise `ApiError`.
+
+This JVM example uses `java.net.http.HttpClient`. Import `RequestTransport` and `TransportResponse` from the generated API package. On mobile, supply the same interface with your application's HTTP client.
+
+```kotlin
+val http = HttpClient.newHttpClient()
+val work = WorkRecordApiClient.withTransport(baseUrl, RequestTransport { url, method, headers, body ->
+    val request = HttpRequest.newBuilder(URI.create(url))
+    headers.forEach { (name, value) -> request.header(name, value) }
+    request.header("Authorization", "Bearer $token")
+    val publisher = body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
+    val response = http.send(request.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString())
+    TransportResponse(response.statusCode(), response.body())
+})
+```
+
+The generated client invokes the transport on `Dispatchers.IO`. The application chooses the HTTP client's redirect and retry policies. [Live mixed PostgreSQL and MongoDB fixture](../example/apps/kotlin/read-tests/src/test/kotlin/MixedReadProbe.kt)
