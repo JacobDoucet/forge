@@ -28,6 +28,8 @@ Native legacy Update applies the same rewrite and completion rules on both store
 
 Optional typed mutations share initial authorization, rewrite verification and acknowledged completion dispatch. Hooks receive their own operation slice. Native plans remain engine-specific, and a missing or out-of-scope match retains the typed non-match result. An unknown acknowledgement reaches the caller without an application retry or completion hook. [Typed mutation lifecycle #421](https://github.com/JacobDoucet/forge/issues/421)
 
+HTTP and MCP write handlers now use the fields actually supplied by the caller. Omitted optional fields stay absent on Create or keep their stored value on Update. A supplied zero or empty value remains selected. Both stores use the same MCP decoder for exact integer arguments, including integer-equivalent exponent spellings. The existing TypeScript wire type remains JavaScript `number`. The full signed `int64` range is available only through clients that preserve the original digits. [Sparse transport decoding #424](https://github.com/JacobDoucet/forge/issues/424)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

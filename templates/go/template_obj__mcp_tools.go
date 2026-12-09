@@ -13,14 +13,13 @@ import (
 //go:embed obj__mcp/tools.go.tmpl
 var objMcpToolsTemplate string
 
-//go:embed postgres_mcp/tool.go.tmpl
-var postgresMCPToolTemplate string
+//go:embed mcp_tool/tool.go.tmpl
+var mcpToolTemplate string
 
 const packageMcpSdk = "github.com/modelcontextprotocol/go-sdk/mcp"
 
 func usesOriginalMCPArguments(obj types.Object) bool {
-	return obj.HasCollectionType(types.CollectionTypePostgres) &&
-		(obj.HasMCPMethod(types.MCPSearch) || obj.HasMCPMethod(types.MCPCreate) || obj.HasMCPMethod(types.MCPUpdate))
+	return obj.HasMCPMethod(types.MCPSearch) || obj.HasMCPMethod(types.MCPCreate) || obj.HasMCPMethod(types.MCPUpdate)
 }
 
 func NewObjMCPToolsGoGenerator(registry types.Registry) (templates.GoGeneratorFunc, error) {
@@ -31,7 +30,6 @@ func NewObjMCPToolsGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 				"GetPackageName": func(obj types.Object) string {
 					return templates.GetMCPPackageName(obj)
 				},
-				"UsesOriginalMCPArguments": usesOriginalMCPArguments,
 				"GetImports": func(obj types.Object) []string {
 					imports := []string{
 						packageContext,
@@ -42,7 +40,7 @@ func NewObjMCPToolsGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 						registry.GetGoPkgRoot() + templates.GetApiPackageName(obj),
 					}
 					if usesOriginalMCPArguments(obj) {
-						imports = append(imports, registry.GetGoPkgRoot()+"internal/postgres_mcp")
+						imports = append(imports, registry.GetGoPkgRoot()+"internal/mcp_tool")
 					}
 					return imports
 				},
