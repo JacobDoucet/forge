@@ -246,7 +246,7 @@ func getObjMongoLookupFileImports(obj types.Object, registry types.Registry) []s
 		imports = append(imports, packageContext)
 		imports = append(imports, packageErrors)
 		imports = append(imports, packageBson)
-		imports = append(imports, packageMongo)
+		imports = append(imports, packageMongo, registry.GetGoPkgRoot()+"mutation/mongocompiler")
 	}
 
 	imports = append(imports, registry.GetGoPkgRoot()+templates.GetModelPackageName(obj))
@@ -283,7 +283,7 @@ func getObjMongoSearchFileImports(obj types.Object, registry types.Registry) []s
 	var imports []string
 
 	imports = append(imports, packageContext)
-	imports = append(imports, packageMongo)
+	imports = append(imports, packageMongo, registry.GetGoPkgRoot()+"mutation/mongocompiler")
 
 	sort.Slice(imports, func(i, j int) bool {
 		return imports[i] < imports[j]
@@ -296,7 +296,7 @@ func getObjMongoAggregateFileImports(obj types.Object, registry types.Registry) 
 
 	if obj.HasAggregation() {
 		imports = append(imports, packageContext)
-		imports = append(imports, packageMongo)
+		imports = append(imports, packageMongo, registry.GetGoPkgRoot()+"mutation/mongocompiler")
 		imports = append(imports, packageBson)
 
 		// Check if we need primitive or time imports based on group-by field types

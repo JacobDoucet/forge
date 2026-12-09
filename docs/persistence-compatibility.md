@@ -16,6 +16,8 @@ The approved consolidation in [#403](https://github.com/JacobDoucet/forge/issues
 
 Shared pagination uses the authorized Search path for each page. It stops on an empty page or an exhausted scoped total and rejects a rewritten page offset. MongoDB Search checks read access on top-level predicates and sort fields after before-hooks. The live fixture covers callers with and without permission, including an ID-only response, and default pagination on populated and empty results. Broader read authorization and hook consolidation stay tracked under [#407](https://github.com/JacobDoucet/forge/issues/407). [Verification scope #408](https://github.com/JacobDoucet/forge/issues/408)
 
+MongoDB uses the shared grant-tuple evaluator for record scope. Search results and totals use the same scope, and forward and reverse joins enforce the target scope before projecting values. An explicit search outside the actor's allowed records returns an empty page. Protected aggregation inputs and group keys require read access. Aggregation reference projections are rejected pending a verified grouped relationship contract. [Correlated read verification #410](https://github.com/JacobDoucet/forge/issues/410)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

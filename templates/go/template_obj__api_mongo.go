@@ -8,6 +8,7 @@ import (
 
 	"github.com/JacobDoucet/forge/templates"
 	"github.com/JacobDoucet/forge/types"
+	"github.com/JacobDoucet/forge/utils"
 )
 
 //go:embed obj__api/mongo.go.tmpl
@@ -21,10 +22,28 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 				"GetPackageName": func(obj types.Object) string {
 					return templates.GetApiPackageName(obj)
 				},
+				"MongoReadScopeImports": func(obj types.Object) map[string]string {
+					imports := make(map[string]string)
+					add := func(model types.Object) {
+						imports["readFields"+utils.UCC(model.Name)] = registry.GetGoPkgRoot() + "mutation/fields/" + templates.GetGoPackageDirname(model)
+					}
+					add(obj)
+					for _, field := range obj.ListRefFields() {
+						rootType, _, _ := field.ResolveRootType(registry)
+						target, ok := registry.Get(rootType)
+						if ok && target.HasCollectionType(types.CollectionTypeMongo) {
+							add(target)
+						}
+					}
+					return imports
+				},
 				"GetImports": func(obj types.Object) []string {
 					imports := []string{
 						registry.GetGoPkgRoot() + templates.GetModelPackageName(obj),
 						registry.GetGoPkgRoot() + templates.GetMongoPackageName(obj),
+						registry.GetGoPkgRoot() + "coded_error",
+						registry.GetGoPkgRoot() + "permissions",
+						registry.GetGoPkgRoot() + "mutation/mongocompiler",
 						packageErrors,
 						packageMongo,
 						packageContext,

@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/api"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/coded_error"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/enum_task_status"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_comment"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/user"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/user_api"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -138,4 +141,24 @@ func TestMongoClientProjectedReadBaseline(t *testing.T) {
 	if got.Id != created.Id || got.Title != "baseline" || got.LatestComment.Text != "visible" || got.LatestComment.AuthorId != "" {
 		t.Fatalf("unexpected projected result: %+v", got)
 	}
+
+	t.Run("direct actor self-read with no role grants", func(t *testing.T) {
+		own, foreign := primitive.NewObjectID(), primitive.NewObjectID()
+		if _, err := db.Collection("users").InsertMany(ctx, []any{
+			bson.M{"_id": own, "email": "own@example.test"},
+			bson.M{"_id": foreign, "email": "foreign@example.test"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		actor := &user.Model{Id: own.Hex()}
+		projection := user_api.NewProjection(false)
+		projection.Id, projection.Email = true, true
+		found, _, err := root.User().SelectById(ctx, actor, user.SelectByIdQuery{Id: own.Hex()}, projection)
+		if err != nil || found.Id != own.Hex() || found.Email != "own@example.test" {
+			t.Fatalf("self-read returned %+v, error=%v", found, err)
+		}
+		if _, _, err := root.User().SelectById(ctx, actor, user.SelectByIdQuery{Id: foreign.Hex()}, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+			t.Fatalf("foreign actor read returned %v", err)
+		}
+	})
 }

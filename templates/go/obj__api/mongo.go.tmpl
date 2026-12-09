@@ -1,5 +1,41 @@
 {{ $object := .Object }}{{ $modelPkg := .Object | GetModelPackageName }}{{ $mongoPkg := .Object | GetMongoPackageName }}
 
+import (
+    {{- range $alias, $path := MongoReadScopeImports $object }}
+    {{ $alias }} "{{ $path }}"
+    {{- end }}
+)
+
+func mongoReadIdentity(actor permissions.Actor) (mongocompiler.Identity, error) {
+    identity, err := readFields{{ UCC $object.Name }}.Identity(actor)
+    if err != nil {
+        return mongocompiler.Identity{}, coded_error.NewUnauthorizedError("no read permissions")
+    }
+    return identity, nil
+}
+
+func mongoReadScope(identity mongocompiler.Identity, query {{ $modelPkg }}.WhereClause) (mongocompiler.ReadScope, error) {
+    schema := readFields{{ UCC $object.Name }}.Schema()
+    policy := readFields{{ UCC $object.Name }}.Policy()
+    scope, err := mongocompiler.ResolveReadScope(schema, policy, identity)
+    {{- if $object.IsActor }}
+    {{- $actorID := $object.Actor.Id | UCC }}
+    // Preserve the direct self-read when a matching actor has no role grant.
+    if err != nil && identity.Type == string(permissions.ActorType{{ UCC $object.Name }}) && query.{{ $actorID }}Eq != nil && *query.{{ $actorID }}Eq == identity.ID {
+        policy.Read = []mongocompiler.PermissionRule{
+            {Attributes: []mongocompiler.AttributeRule{
+                {Attribute: "ActorId", Field: "{{ $object.Actor.Id }}"},
+            }},
+        }
+        scope, err = mongocompiler.ResolveReadScope(schema, policy, identity)
+    }
+    {{- end }}
+    if err != nil {
+        return mongocompiler.ReadScope{}, coded_error.NewUnauthorizedError("no read permissions")
+    }
+    return scope, nil
+}
+
 func NewMongoBackedClient(db *mongo.Database, hooks ...Hooks) Client {
     return New(&mongoClient{db: db}, hooks...)
 }
@@ -9,6 +45,64 @@ type mongoClient struct {
 }
 
 func (m *mongoClient) Search(ctx context.Context, where WhereClause, options QueryOptions) (QueryResult, error) {
+    return m.search(ctx, where, options, mongocompiler.ReadScope{}, nil)
+}
+
+func (m *mongoClient) authorizedSearch(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions, projection Projection) (QueryResult, Projection, error) {
+    identity, err := mongoReadIdentity(actor)
+    if err != nil {
+        return QueryResult{}, Projection{}, err
+    }
+    root, err := mongoReadScope(identity, query)
+    if err != nil {
+        return QueryResult{}, Projection{}, err
+    }
+
+    var references map[string]mongocompiler.ReadScope
+    {{- if ListRefFields $object }}
+    references = make(map[string]mongocompiler.ReadScope)
+    {{- range ListToOneRefFields $object }}
+    {{- $name := .Name | UCC | TrimIdSuffix }}
+    {{- $target := GetRefFieldObj . }}
+    if projection.{{ $name }} != nil {
+        {{- if HasMongoCollection $target }}
+        allowed := {{ $modelPkg }}.CanReadSearchField("{{ .Name }}", actor.GetRoleMap())
+        target, err := mongocompiler.ResolveReadScope(readFields{{ UCC $target.Name }}.Schema(), readFields{{ UCC $target.Name }}.Policy(), identity)
+        if !allowed || err != nil {
+            projection.{{ $name }} = nil
+        } else {
+            references["{{ $name }}"] = target
+        }
+        {{- else }}
+        projection.{{ $name }} = nil
+        {{- end }}
+    }
+    {{- end }}
+    {{- range ListToManyRefFields $object }}
+    {{- $name := .Name | UCC }}
+    {{- $target := GetRefFieldObj . }}
+    if projection.{{ $name }} != nil {
+        {{- if HasMongoCollection $target }}
+        allowed := {{ $target | GetModelPackageName }}.CanReadSearchField("{{ .ReferencingField }}", actor.GetRoleMap())
+        target, err := mongocompiler.ResolveReadScope(readFields{{ UCC $target.Name }}.Schema(), readFields{{ UCC $target.Name }}.Policy(), identity)
+        if !allowed || err != nil {
+            projection.{{ $name }} = nil
+        } else {
+            references["{{ $name }}"] = target
+        }
+        {{- else }}
+        projection.{{ $name }} = nil
+        {{- end }}
+    }
+    {{- end }}
+    {{- end }}
+
+    options.Projection = &projection
+    result, err := m.search(ctx, WhereClause{ {{ UCC $object.Name }}: query }, options, root, references)
+    return result, projection, err
+}
+
+func (m *mongoClient) search(ctx context.Context, where WhereClause, options QueryOptions, scope mongocompiler.ReadScope, references map[string]mongocompiler.ReadScope) (QueryResult, error) {
     projection := options.GetProjection()
     mongoWhereClause, err := where.{{ UCC $object.Name }}.ToMongoWhereClause()
     if err != nil {
@@ -22,7 +116,7 @@ func (m *mongoClient) Search(ctx context.Context, where WhereClause, options Que
     }
     {{- end }}
 
-    searchResult, err := {{ $mongoPkg }}.Search(
+    searchResult, err := {{ $mongoPkg }}.SearchWithScope(
         ctx,
         m.db,
         {{ $mongoPkg }}.WhereClause{
@@ -40,6 +134,7 @@ func (m *mongoClient) Search(ctx context.Context, where WhereClause, options Que
             Limit: options.searchLimit(),
             Skip: options.Skip,
         },
+        scope, references,
     )
     if err != nil {
         return QueryResult{}, err
@@ -131,6 +226,22 @@ func FromMongoQueryResultDataList(dbRecords []{{ $mongoPkg }}.Model) ([]Model, e
 
 {{ if HasAggregation .Object }}
 func (m *mongoClient) Aggregate(ctx context.Context, where WhereClause, options AggregateOptions) (AggregateResult, error) {
+    return m.aggregate(ctx, where, options, mongocompiler.ReadScope{})
+}
+
+func (m *mongoClient) authorizedAggregate(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options AggregateOptions) (AggregateResult, error) {
+    identity, err := mongoReadIdentity(actor)
+    if err != nil {
+        return AggregateResult{}, err
+    }
+    scope, err := mongoReadScope(identity, query)
+    if err != nil {
+        return AggregateResult{}, err
+    }
+    return m.aggregate(ctx, WhereClause{ {{ UCC $object.Name }}: query }, options, scope)
+}
+
+func (m *mongoClient) aggregate(ctx context.Context, where WhereClause, options AggregateOptions, scope mongocompiler.ReadScope) (AggregateResult, error) {
     mongoWhereClause, err := where.{{ UCC $object.Name }}.ToMongoWhereClause()
     if err != nil {
         return AggregateResult{}, err
@@ -160,13 +271,14 @@ func (m *mongoClient) Aggregate(ctx context.Context, where WhereClause, options 
 {{- end }}
     }
 
-    result, err := {{ $mongoPkg }}.Aggregate(
+    result, err := {{ $mongoPkg }}.AggregateWithScope(
         ctx,
         m.db,
         {{ $mongoPkg }}.WhereClause{
             {{ UCC $object.Name }}: mongoWhereClause,
         },
         mongoAggOptions,
+        scope,
     )
     if err != nil {
         return AggregateResult{}, err
