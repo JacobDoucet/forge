@@ -34,6 +34,30 @@ func RequireText(value any) error {
     return nil
 }
 
+// EncodeArrayValue validates each element and produces a typed PostgreSQL
+// argument. Legacy Update represents an absent optional array with Unset.
+func EncodeArrayValue[T, Storage any](encode func(any) (any, error)) func(any) (any, error) {
+    return func(raw any) (any, error) {
+        value, ok := raw.([]T)
+        if !ok || value == nil {
+            return nil, errors.New("expected a non-nil native array")
+        }
+        result := make([]Storage, len(value))
+        for i, element := range value {
+            encoded, err := encode(element)
+            if err != nil {
+                return nil, fmt.Errorf("element %d: %w", i, err)
+            }
+            stored, ok := encoded.(Storage)
+            if !ok {
+                return nil, fmt.Errorf("element %d: mismatched PostgreSQL storage type", i)
+            }
+            result[i] = stored
+        }
+        return result, nil
+    }
+}
+
 // Apply requires a trusted scope selected by the authorized caller. The scope
 // and optional user guard are checked on the same row locked for the update.
 func Apply(ctx context.Context, store postgres_binding.Store, table Table, request mutation.Request, scope mutation.Predicate, trace actor_trace.Model) (mutation.Result, error) {

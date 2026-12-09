@@ -247,7 +247,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q search filter: %w", table.Model, err)
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/postgres_search_filter.go", Data: filter})
-		policy, err := genPostgresPatchPolicy(params, model)
+		policy, err := genPostgresPatchPolicy(params, model, len(predicatePlan.LegacyUpdateArrays) != 0)
 		if err != nil {
 			return nil, fmt.Errorf("model %q patch policy: %w", table.Model, err)
 		}
@@ -298,7 +298,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/" + name, Data: lookup})
 		}
-		supportsUpdate := supportsLookup && slices.ContainsFunc(predicatePlan.Fields, func(field postgresPredicateField) bool {
+		supportsUpdate := len(predicatePlan.LegacyUpdateArrays) != 0 || supportsLookup && slices.ContainsFunc(predicatePlan.Fields, func(field postgresPredicateField) bool {
 			return field.Writable
 		})
 		if supportsUpdate {

@@ -31,6 +31,79 @@ func (actor *arrayLookupActor) GetRoleMap() permissions.RoleMap {
 	return permissions.BuildRoleMap(actor.GetActorRoles())
 }
 
+func TestGeneratedLegacyNativeArrayUpdateScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "array_update_scope", trace)[record.StoreName]
+	actor := &arrayLookupActor{tenant: "alpha"}
+	const local = "000000000000000000000001"
+	const remote = "000000000000000000000002"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+		(id,"tenantId",texts,ranks)
+		VALUES ($1,'alpha','{"original"}','{2}'), ($2,'beta','{"remote"}','{4}')`, local, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeActor := false
+	client, err := newPostgresMutationClient(store, MutationHooks{AcknowledgeLegacyUpdateHooks: true}, Hooks{
+		OnBeforeUpdate: func(_ context.Context, _ permissions.Actor, value model.Model, projection model.Projection) (model.Model, model.Projection, error) {
+			if changeActor {
+				actor.tenant = "beta"
+			}
+			return value, projection, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace.Statement = ""
+	array := core.NewField[[]string](core.FieldSpec{Model: "ScopedArrayRecord", Name: "texts"})
+	request := core.Request{ID: local, Operations: []core.Operation{array.Set([]string{"typed change"})}}
+	if _, err := record.PrepareAuthorizedPatch(ctx, store, actor, request); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("legacy array assignment escaped into the typed mutation path: %v", err)
+	}
+	id := core.NewField[string](core.FieldSpec{Model: "ScopedArrayRecord", Name: "id"})
+	where := id.Eq(local)
+	request.Where = &where
+	if _, err := record.PrepareAuthorizedLegacyPatch(ctx, store, actor, request); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("legacy array path accepted a typed mutation condition: %v", err)
+	}
+	if trace.Statement != "" {
+		t.Fatalf("unsupported mutation reached PostgreSQL: %q", trace.Statement)
+	}
+	_, _, err = client.Update(ctx, actor, model.Model{Id: local, Ranks: []int32{99}}, model.Projection{Ranks: true})
+	if err == nil || trace.Statement != "" {
+		t.Fatalf("protected-only update reached PostgreSQL: %v, %q", err, trace.Statement)
+	}
+	changeActor = true
+	_, _, err = client.Update(ctx, actor, model.Model{Id: remote, Texts: []string{"rewritten"}}, model.Projection{Texts: true})
+	changeActor, actor.tenant = false, "alpha"
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || trace.Statement != "" {
+		t.Fatalf("hook actor change reached PostgreSQL: %v, %q", err, trace.Statement)
+	}
+	_, _, err = client.Update(ctx, actor, model.Model{Id: remote, Texts: []string{"outside scope"}}, model.Projection{Texts: true})
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+		t.Fatalf("scope mismatch returned %v", err)
+	}
+	value, selected, err := client.Update(ctx, actor, model.Model{Id: local, Texts: []string{"updated"}, Ranks: []int32{99}}, model.Projection{Texts: true, Ranks: true})
+	if err != nil || !selected.Texts || selected.Ranks || value.Ranks != nil || !slices.Equal(value.Texts, []string{"updated"}) {
+		t.Fatalf("authorized update returned %+v, %+v and %v", value, selected, err)
+	}
+	for _, tc := range []struct {
+		id   string
+		text string
+		rank int32
+	}{{local, "updated", 2}, {remote, "remote", 4}} {
+		var texts []string
+		var ranks []int32
+		err := store.Executor().QueryRow(ctx, "SELECT texts,ranks FROM "+store.Table(record.TableName)+" WHERE id=$1", tc.id).Scan(&texts, &ranks)
+		if err != nil || !slices.Equal(texts, []string{tc.text}) || !slices.Equal(ranks, []int32{tc.rank}) {
+			t.Fatalf("row %s stored %v, %v and %v", tc.id, texts, ranks, err)
+		}
+	}
+}
+
 func TestGeneratedNativeArraySelectById(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
