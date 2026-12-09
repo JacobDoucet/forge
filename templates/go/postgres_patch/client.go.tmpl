@@ -3,42 +3,14 @@ package {{.Package}}_api
 
 import (
     "context"
-    "errors"
     "fmt"
-    "reflect"
 
     {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{quote (print .PkgRoot "internal/postgres_patch")}}
     record {{quote (print .PkgRoot "internal/postgres_record/" .Package)}}
-    model {{quote (print .PkgRoot .Package)}}
     {{quote (print .PkgRoot "mutation")}}
     {{quote (print .PkgRoot "permissions")}}
 )
-
-type MutationRequest = mutation.Request[model.Model]
-type MutationOperation = mutation.Operation[model.Model]
-type MutationPredicate = mutation.Predicate[model.Model]
-
-type MutationClient interface {
-    Client
-    Mutate(context.Context, permissions.Actor, MutationRequest) (mutation.Result, error)
-}
-
-type MutationHooks struct {
-    Before func(context.Context, permissions.Actor, MutationRequest) (MutationRequest, error)
-    After func(context.Context, permissions.Actor, MutationRequest, mutation.Result, error) error
-    // AcknowledgeLegacyUpdateHooks opts out of legacy update hooks for Mutate.
-    AcknowledgeLegacyUpdateHooks bool
-}
-
-func AsMutationClient(client Client) (MutationClient, error) {
-    if capable, ok := client.(MutationClient); ok && capable != nil {
-        value := reflect.ValueOf(capable)
-        if value.Kind() != reflect.Ptr || !value.IsNil() {
-            return capable, nil
-        }
-    }
-    return nil, mutation.ErrUnsupported
-}
 
 type postgresMutationClient struct {
     Client
@@ -61,6 +33,9 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     if store.Name() != record.StoreName {
         return nil, fmt.Errorf("%w: PostgreSQL mutation requires store %q", mutation.ErrInvalid, record.StoreName)
     }
+    if err := validateMutationHooks(config, hooks); err != nil {
+        return nil, err
+    }
     deleteHooks := make([]Hooks, 0, len(hooks))
     {{- if or .SupportsLookup .SupportsSearch }}
     readHooks := make([]Hooks, 0, len(hooks))
@@ -69,9 +44,6 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
     updateHooks := make([]Hooks, 0, len(hooks))
     {{- end }}
     for _, hook := range hooks {
-        if (hook.OnBeforeUpdate != nil || hook.OnUpdate != nil) && !config.AcknowledgeLegacyUpdateHooks {
-            return nil, fmt.Errorf("%w: migrate legacy update hooks before enabling mutation", mutation.ErrUnsupported)
-        }
         if hook.OnBeforeDelete != nil || hook.OnDelete != nil {
             deleteHooks = append(deleteHooks, Hooks{OnBeforeDelete: hook.OnBeforeDelete, OnDelete: hook.OnDelete})
         }
@@ -116,30 +88,20 @@ func newPostgresMutationClient(store postgres_binding.Store, config MutationHook
 }
 
 func (client *postgresMutationClient) Mutate(ctx context.Context, actor permissions.Actor, request MutationRequest) (mutation.Result, error) {
-    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
-    patch, err := record.PrepareAuthorizedPatch(ctx, client.store, actor, request.Lower())
-    if err != nil {
-        return rejected, err
-    }
-    if client.mutationHooks.Before != nil {
-        request, err = client.mutationHooks.Before(ctx, actor, request)
+    var original postgres_patch.AuthorizedPatch
+    initialized := false
+    return runMutation(ctx, actor, request, client.mutationHooks, func(request MutationRequest) (func() (mutation.Result, error), error) {
+        patch, err := record.PrepareAuthorizedPatch(ctx, client.store, actor, request.Lower())
         if err != nil {
-            return rejected, err
+            return nil, err
         }
-        rewritten, err := record.PrepareAuthorizedPatch(ctx, client.store, actor, request.Lower())
-        if err != nil {
-            return rejected, err
+        if initialized && !original.SameActor(patch) {
+            return nil, mutation.ErrUnauthorized
         }
-        if !patch.SameActor(rewritten) {
-            return rejected, mutation.ErrUnauthorized
+        if !initialized {
+            original = patch
+            initialized = true
         }
-        patch = rewritten
-    }
-    result, err := patch.Execute(ctx)
-    if result.CountsKnown && client.mutationHooks.After != nil {
-        if hookErr := client.mutationHooks.After(ctx, actor, request, result, err); hookErr != nil {
-            return result, errors.Join(err, &mutation.PostCommitError{Err: hookErr})
-        }
-    }
-    return result, err
+        return func() (mutation.Result, error) { return patch.Execute(ctx) }, nil
+    }, func() bool { return original.MatchesActor(actor) })
 }

@@ -106,12 +106,18 @@ func TestMutationLostAcknowledgement(t *testing.T){
 	proxy,err:=mongo.Connect(ctx,options.Client().ApplyURI("mongodb://"+ln.Addr().String()+"/?directConnection=true&retryWrites=false"))
 	if err!=nil{t.Fatal(err)}
 	defer proxy.Disconnect(context.Background())
-	client,err:=task_api.NewMongoMutationClient(proxy.Database(name),task_api.MutationHooks{})
+	typedObserved := 0
+	client,err:=task_api.NewMongoMutationClient(proxy.Database(name),task_api.MutationHooks{
+		After: func(context.Context, permissions.Actor, task_api.MutationRequest, mutation.Result, error) error {
+			typedObserved++
+			return nil
+		},
+	})
 	if err!=nil{t.Fatal(err)}
 	actor:=permissions.NewSuperActor()
 	req:=task_api.MutationRequest{ID:id.Hex(),Where:mutation.Where(mutation.Not(fields.Field_Tags().Contains("action-id"))),Operations:mutation.New(fields.Field_Tags().AddToSet("action-id"))}
 	result,err:=client.Mutate(ctx,actor,req)
-	if !errors.Is(err,mutation.ErrUnknownOutcome)||result.Outcome!=mutation.OutcomeUnknown||result.CountsKnown{t.Fatalf("lost response was reported as known: %+v %v",result,err)}
+	if !errors.Is(err,mutation.ErrUnknownOutcome)||result.Outcome!=mutation.OutcomeUnknown||result.CountsKnown||typedObserved!=0{t.Fatalf("lost typed response returned %+v %v and %d observer calls",result,err,typedObserved)}
 	select{case <-dropped:default:t.Fatal("update response was not dropped")}
 	var stored bson.M
 	if err:=col.FindOne(ctx,bson.M{"_id":id,"tags":"action-id"}).Decode(&stored);err!=nil{t.Fatalf("effect not recoverable from majority read: %v",err)}

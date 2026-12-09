@@ -16,6 +16,102 @@ func New(client clientImpl, hooks ...Hooks) Client {
     }
 }
 
+type MutationRequest = mutation.Request[{{ $modelPkg }}.Model]
+type MutationOperation = mutation.Operation[{{ $modelPkg }}.Model]
+type MutationPredicate = mutation.Predicate[{{ $modelPkg }}.Model]
+
+// MutationClient is an optional capability of a composed Client.
+type MutationClient interface {
+    Client
+    Mutate(context.Context, permissions.Actor, MutationRequest) (mutation.Result, error)
+}
+
+// MutationHooks observes typed requests and acknowledged outcomes. Hooks run
+// outside the database write and receive no fabricated model.
+type MutationHooks struct {
+    Before func(context.Context, permissions.Actor, MutationRequest) (MutationRequest, error)
+    After func(context.Context, permissions.Actor, MutationRequest, mutation.Result, error) error
+    // AcknowledgeLegacyUpdateHooks explicitly opts out of legacy update hooks
+    // during typed mutations. Move their invariants into typed hooks or guards.
+    AcknowledgeLegacyUpdateHooks bool
+}
+
+func AsMutationClient(client Client) (MutationClient, error) {
+    if capable, ok := client.(MutationClient); ok && capable != nil {
+        value := reflect.ValueOf(capable)
+        if value.Kind() != reflect.Ptr || !value.IsNil() {
+            return capable, nil
+        }
+    }
+    return nil, mutation.ErrUnsupported
+}
+
+func validateMutationHooks(config MutationHooks, hooks []Hooks) error {
+    for _, hook := range hooks {
+        if (hook.OnBeforeUpdate != nil || hook.OnUpdate != nil) && !config.AcknowledgeLegacyUpdateHooks {
+            return fmt.Errorf("%w: migrate legacy update hooks before enabling mutation", mutation.ErrUnsupported)
+        }
+    }
+    return nil
+}
+
+func cloneMutationRequest(request MutationRequest) MutationRequest {
+    request.Operations = slices.Clone(request.Operations)
+    if request.Where != nil {
+        predicate := *request.Where
+        request.Where = &predicate
+    }
+    return request
+}
+
+func runMutation(ctx context.Context, actor permissions.Actor, request MutationRequest, hooks MutationHooks,
+    prepare func(MutationRequest) (func() (mutation.Result, error), error),
+    sameActor func() bool,
+) (mutation.Result, error) {
+    rejected := mutation.Result{Outcome: mutation.OutcomeRejected}
+    if ctx == nil {
+        return rejected, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return rejected, err
+    }
+    execute, err := prepare(request)
+    if err != nil {
+        return rejected, err
+    }
+    if hooks.Before != nil {
+        request, err = hooks.Before(ctx, actor, cloneMutationRequest(request))
+        if err != nil {
+            return rejected, err
+        }
+        if !sameActor() {
+            return rejected, mutation.ErrUnauthorized
+        }
+        execute, err = prepare(request)
+        if err != nil {
+            return rejected, err
+        }
+    }
+    if !sameActor() {
+        return rejected, mutation.ErrUnauthorized
+    }
+
+    result, err := execute()
+    if result.CountsKnown && hooks.After != nil {
+        if !sameActor() {
+            return result, errors.Join(err, &mutation.PostCommitError{Err: mutation.ErrUnauthorized})
+        }
+        hookErr := hooks.After(ctx, actor, cloneMutationRequest(request), result, err)
+        if !sameActor() {
+            hookErr = errors.Join(hookErr, mutation.ErrUnauthorized)
+        }
+        if hookErr != nil {
+            return result, errors.Join(err, &mutation.PostCommitError{Err: hookErr})
+        }
+    }
+    return result, err
+}
+
 type OnBeforeSearchHook func(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions) ({{ $modelPkg }}.WhereClause, QueryOptions, error)
 type OnSearchHook func(ctx context.Context, actor permissions.Actor, r QueryResult, p Projection, err error) error
 {{- range ListIndexes .Object }}

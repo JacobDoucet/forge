@@ -19,16 +19,25 @@ var baseline = contractBaseline{
 
 func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
 	t.Helper()
+	return bindContractTypedFixture(t, ctx, nil, hooks...)
+}
+
+func bindContractTypedFixture(t *testing.T, ctx context.Context, typed *work_record_api.MutationHooks, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, func(string, string) error, bool) {
+	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "work_contract")
 	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
 		t.Fatal(err)
+	}
+	options := work_record_api.PostgresClientOptions{Hooks: hooks, Mutation: work_record_api.MutationHooks{AcknowledgeLegacyUpdateHooks: true}}
+	if typed != nil {
+		options.Mutation = *typed
 	}
 	client, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
 		"directory": api.BindMongoStore(fixtureMongo(t, ctx)),
 		"audit":     api.BindPostgresStore(stores["audit"]),
 		"work":      api.BindPostgresStore(stores["work"]),
 	}, api.PostgresClientOptions{
-		WorkRecord: work_record_api.PostgresClientOptions{Hooks: hooks, Mutation: work_record_api.MutationHooks{AcknowledgeLegacyUpdateHooks: true}},
+		WorkRecord: options,
 	})
 	if err != nil {
 		t.Fatal(err)
