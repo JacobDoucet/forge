@@ -117,8 +117,8 @@ func planIndexKeys(columns map[string]Column, index types.Index, model types.Obj
 	if len(fields) == 0 || len(fields) > maxIndexKeys {
 		return nil, fmt.Errorf("PostgreSQL indexes require between 1 and %d keys", maxIndexKeys)
 	}
-	if index.HasNestedFields() && (len(fields) != 1 || index.Unique || index.Where.Kind != 0) {
-		return nil, fmt.Errorf("an embedded index requires one non-unique, unconditional key")
+	if index.HasNestedFields() && (len(fields) != 1 || index.Where.Kind != 0) {
+		return nil, fmt.Errorf("an embedded index requires one unconditional key")
 	}
 	keys := make([]IndexKey, 0, len(fields))
 	seen := make(map[string]bool, len(fields))
