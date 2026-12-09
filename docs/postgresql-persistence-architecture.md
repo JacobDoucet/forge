@@ -152,6 +152,8 @@ For new PostgreSQL composite keys, default to NULLS DISTINCT and require an expl
 
 The internal renderer accepts explicit ordinary and unique indexes over top-level scalar columns. It renders keys in their declared order and direction, emits unique indexes with `NULLS DISTINCT`, and derives stable physical index names from each table and logical index name. PostgreSQL tests verify catalog keys and options and exercise complete and nullable composite tuples.
 
+A single-key, unconditional, non-unique index can also use a declared `int64` leaf reached through embedded objects, such as `metadata.nested.rank`. The generated expression extracts the JSONB value and casts its JSON numeric text to `int8`. Missing paths and JSON null produce SQL NULL. Numeric strings and fractional values fail the cast. Ascending indexes place nulls first and descending indexes place nulls last, matching the generated search ordering convention. This DDL capability prepares embedded sorting. [#322](https://github.com/JacobDoucet/forge/issues/322)
+
 An explicit PostgreSQL index can supply a `where` list. Each term names a top-level boolean, text, string enum or integer field and combines with the other terms using AND. Use `eq` or `ne` for booleans and `eq`, `ne`, `lt`, `lte`, `gt`, or `gte` for the other supported types. Comparisons require a typed scalar `value`. The `present` and `missing` operators test SQL NULL and accept no value field. An omitted `where` applies to all rows. PostgreSQL includes rows only when the whole predicate is true. MongoDB specifications reject this option.
 
 ```yaml
