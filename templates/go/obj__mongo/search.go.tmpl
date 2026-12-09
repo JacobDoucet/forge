@@ -1,6 +1,11 @@
 {{- $object := .Object }}
 
 func Search(ctx context.Context, db *mongo.Database, where WhereClause, lookupOptions LookupOptions) (QueryResult, error) {
+    return SearchWithScope(ctx, db, where, lookupOptions, mongocompiler.ReadScope{}, nil)
+}
+
+// SearchWithScope applies the scope prepared by the authorized model client.
+func SearchWithScope(ctx context.Context, db *mongo.Database, where WhereClause, lookupOptions LookupOptions, scope mongocompiler.ReadScope, references map[string]mongocompiler.ReadScope) (QueryResult, error) {
     collection := db.Collection(CollectionName)
-    return aggregateWithRefs(ctx, where, collection, lookupOptions)
+    return aggregateWithRefs(ctx, where, collection, lookupOptions, scope, references)
 }

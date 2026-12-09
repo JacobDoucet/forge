@@ -80,6 +80,31 @@ func Authorize(schema mutation.Schema, policy Policy, identity Identity, request
     return bson.D{{Key: "$expr", Value: and(scopeExpression(read), scopeExpression(write))}}, nil
 }
 
+// ReadScope is the native filter for complete grants produced by the shared policy.
+type ReadScope struct {
+    guard any
+}
+
+func ResolveReadScope(schema mutation.Schema, policy Policy, identity Identity) (ReadScope, error) {
+    access := policy.core()
+    read, err := mutation.ResolveScope(schema, access, identity.core(), access.Read, encodeScope)
+    if err != nil {
+        return ReadScope{}, err
+    }
+    if len(read) == 1 && len(read[0]) == 0 {
+        return ReadScope{}, nil
+    }
+    return ReadScope{guard: scopeExpression(read)}, nil
+}
+
+// Constrain keeps the native query and the trusted scope both in force.
+func (scope ReadScope) Constrain(query bson.M) bson.M {
+    if scope.guard == nil {
+        return query
+    }
+    return bson.M{"$and": bson.A{query, bson.M{"$expr": scope.guard}}}
+}
+
 func encodeScope(field mutation.FieldSpec, raw string) (any, bool) {
     if field.BSONType != "string" && field.BSONType != "objectId" {
         return nil, false

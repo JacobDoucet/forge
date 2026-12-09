@@ -25,11 +25,13 @@ type WhereClause struct {
 }
 
 {{ if .Object | HasCollection }}
-func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo.Collection, lookupOptions LookupOptions) (QueryResult, error) {
+func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo.Collection, lookupOptions LookupOptions, scope mongocompiler.ReadScope, references map[string]mongocompiler.ReadScope) (QueryResult, error) {
     where{{ $object.Name }}, err := where.{{ UCC $object.Name }}.GetLookupQuery()
     if err != nil {
         return QueryResult{}, err
     }
+
+    rootMatch := scope.Constrain(where{{ $object.Name }})
 
     sortStage := bson.D{}
     {{ range ListAllIndexFields .Object }}
@@ -53,7 +55,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
 
     dataPipeline := mongo.Pipeline{
         {
-            {Key: "$match", Value: where{{ $object.Name }}},
+            {Key: "$match", Value: rootMatch},
         },
     }
 
@@ -78,18 +80,15 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
     {{ range ListToOneRefFields .Object }}
     // Add $lookup stage for {{ .Name | UCC | TrimIdSuffix }}
     if lookupOptions.{{ .Name | UCC | TrimIdSuffix }}Projection != nil {
-        // where{{ .Name | UCC  }}, err := where.{{ .Name | UCC | TrimIdSuffix }}.GetLookupQuery()
-        // if err != nil {
-        //     return QueryResult{}, err
-        // }
-        objectProject := bson.E{Key: "$project", Value: lookupOptions.{{ .Name | UCC | TrimIdSuffix }}Projection.ToBson()}
-        objectPipeline := bson.D{objectProject}
-        // if len(where{{ .Name | UCC  }}) > 0 {
-        //     objectPipeline = bson.D{
-        //         {Key: "$match", Value: where{{ UCC .Name }}},
-        //         objectProject,
-        //     }
-        // }
+        match, err := where.{{ .Name | UCC | TrimIdSuffix }}.GetLookupQuery()
+        if err != nil {
+            return QueryResult{}, err
+        }
+        referenceMatch := references["{{ .Name | UCC | TrimIdSuffix }}"].Constrain(match)
+        objectPipeline := mongo.Pipeline{
+            bson.D{ {Key: "$match", Value: referenceMatch}},
+            bson.D{ {Key: "$project", Value: lookupOptions.{{ .Name | UCC | TrimIdSuffix }}Projection.ToBson()}},
+        }
         dataPipeline = append(dataPipeline, bson.D{
             {Key: "$lookup", Value: bson.D{
                 // TODO get actual collection name
@@ -97,7 +96,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
                 {Key: "localField", Value: "{{ .Name | LCC }}"},
                 {Key: "foreignField", Value: "_id"},
                 {Key: "as", Value: "{{ .Name | UCC | TrimIdSuffix }}"},
-                {Key: "pipeline", Value: bson.A{objectPipeline}},
+                {Key: "pipeline", Value: objectPipeline},
             }},
         })
 
@@ -113,25 +112,22 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
     {{- range ListToManyRefFields .Object }}
     // Add $lookup stage for {{ .Name | UCC | TrimIdSuffix }}
     if lookupOptions.{{ .Name | UCC | TrimIdSuffix }}Projection != nil {
-        // where{{ .Name  | UCC  }}, err := where.{{ .Name | UCC | TrimIdSuffix }}.GetLookupQuery()
-        // if err != nil {
-        //     return QueryResult{}, err
-        // }
-        objectProject := bson.E{Key: "$project", Value: lookupOptions.{{ .Name | UCC | TrimIdSuffix }}Projection.ToBson()}
-        objectPipeline := bson.D{objectProject}
-        // if len(where{{ .Name | UCC  }}) > 0 {
-        //     objectPipeline = bson.D{
-        //         {Key: "$match", Value: where{{ UCC .Name }}},
-        //         objectProject,
-        //     }
-        // }
+        match, err := where.{{ .Name | UCC | TrimIdSuffix }}.GetLookupQuery()
+        if err != nil {
+            return QueryResult{}, err
+        }
+        referenceMatch := references["{{ .Name | UCC | TrimIdSuffix }}"].Constrain(match)
+        objectPipeline := mongo.Pipeline{
+            bson.D{ {Key: "$match", Value: referenceMatch}},
+            bson.D{ {Key: "$project", Value: lookupOptions.{{ .Name | UCC | TrimIdSuffix }}Projection.ToBson()}},
+        }
         dataPipeline = append(dataPipeline, bson.D{
             {Key: "$lookup", Value: bson.D{
                 {Key: "from", Value: "{{ . | GetFieldCollectionName }}"},
                 {Key: "localField", Value: "_id"},
                 {Key: "foreignField", Value: "{{ .ReferencingField | LCC }}"},
                 {Key: "as", Value: "{{ .Name | UCC }}"},
-                {Key: "pipeline", Value: bson.A{objectPipeline}},
+                {Key: "pipeline", Value: objectPipeline},
             }},
         })
     }
@@ -147,7 +143,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
                     bson.D{
                         {
                             Key: "$match",
-                            Value: where{{ $object.Name }},
+                            Value: rootMatch,
                         },
                     },
                     bson.D{

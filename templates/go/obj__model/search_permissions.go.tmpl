@@ -6,6 +6,19 @@ func ProjectSearchReadPermissions(p Projection, roleMap map[enum_role.Value]bool
     return projectSearchFields(p, roleMap)
 }
 
+// CanReadSearchField checks a named field that contributes to a result.
+func CanReadSearchField(name string, roleMap map[enum_role.Value]bool) bool {
+    visible := ProjectSearchReadPermissions(NewProjection(true), roleMap)
+    switch name {
+    {{- range ListFields $object }}
+    case "{{ .Name }}":
+        return visible.{{ UCC .Name }}{{ if IsFieldEmbeddedObject . }} && visible.{{ UCC .Name }}Fields.IsFullSearchProjection(){{ end }}
+    {{- end }}
+    default:
+        return false
+    }
+}
+
 {{- end }}
 
 // IsFullSearchProjection reports whether a whole embedded value is readable.

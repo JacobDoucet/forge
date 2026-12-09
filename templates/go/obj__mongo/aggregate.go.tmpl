@@ -91,11 +91,16 @@ type AggregateQueryResult struct {
 }
 
 func Aggregate(ctx context.Context, db *mongo.Database, where WhereClause, options AggregateOptions) (AggregateQueryResult, error) {
-    collection := db.Collection(CollectionName)
-    return executeAggregation(ctx, where, collection, options)
+    return AggregateWithScope(ctx, db, where, options, mongocompiler.ReadScope{})
 }
 
-func executeAggregation(ctx context.Context, where WhereClause, collection *mongo.Collection, options AggregateOptions) (AggregateQueryResult, error) {
+// AggregateWithScope applies the resolved record scope before grouping.
+func AggregateWithScope(ctx context.Context, db *mongo.Database, where WhereClause, options AggregateOptions, scope mongocompiler.ReadScope) (AggregateQueryResult, error) {
+    collection := db.Collection(CollectionName)
+    return executeAggregation(ctx, where, collection, options, scope)
+}
+
+func executeAggregation(ctx context.Context, where WhereClause, collection *mongo.Collection, options AggregateOptions, scope mongocompiler.ReadScope) (AggregateQueryResult, error) {
     where{{ $object.Name }}, err := where.{{ UCC $object.Name }}.GetLookupQuery()
     if err != nil {
         return AggregateQueryResult{}, err
@@ -155,7 +160,7 @@ func executeAggregation(ctx context.Context, where WhereClause, collection *mong
 
     // Build match stage
     matchStage := bson.D{}
-    matchStage = append(matchStage, bson.E{Key: "$match", Value: where{{ $object.Name }}})
+    matchStage = append(matchStage, bson.E{Key: "$match", Value: scope.Constrain(where{{ $object.Name }})})
     
     // Build group stage wrapper
     groupStageWrapper := bson.D{}

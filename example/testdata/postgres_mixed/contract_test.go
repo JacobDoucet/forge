@@ -10,10 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"example.com/forge-bootstrap-fixture/generated/actor_role"
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
+	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/http_server"
 	"example.com/forge-bootstrap-fixture/generated/mcp_register"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"example.com/forge-bootstrap-fixture/generated/scope_link"
+	"example.com/forge-bootstrap-fixture/generated/scope_link_api"
+	"example.com/forge-bootstrap-fixture/generated/scope_record"
+	"example.com/forge-bootstrap-fixture/generated/scope_record_api"
 	"example.com/forge-bootstrap-fixture/generated/work_record"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -220,4 +226,123 @@ func TestStoreEngineContract(t *testing.T) {
 			t.Fatalf("Search(%d) returned total=%d, rows=%d, visible secret=%t", limit, page.Total, len(page.Data), projection.Secret)
 		}
 	}
+}
+
+type projectReader struct{ tenantActor }
+
+func (actor *projectReader) GetActorRoles() []actor_role.Model {
+	return []actor_role.Model{
+		{Role: enum_role.ProjectReader, TenantId: "alpha", ProjectId: "calendar"},
+		{Role: enum_role.ProjectReader, TenantId: "beta", ProjectId: "files"},
+	}
+}
+
+func (actor *projectReader) GetRoleMap() permissions.RoleMap {
+	return permissions.BuildRoleMap(actor.GetActorRoles())
+}
+
+func TestStoreEngineContractCorrelatedReadScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	root, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{})
+	client := root.ScopeRecord()
+	admin := &tenantActor{super: true}
+	input := scope_record.Projection{Label: true, TenantId: true, ProjectId: true, PrivateCount: true}
+	ids := make(map[string]string)
+	actor := &projectReader{}
+	for _, sample := range []scope_record.Model{
+		{Label: "accepted alpha", TenantId: "alpha", ProjectId: "calendar"},
+		{Label: "accepted beta", TenantId: "beta", ProjectId: "files"},
+		{Label: "crossed alpha", TenantId: "alpha", ProjectId: "files"},
+		{Label: "crossed beta", TenantId: "beta", ProjectId: "calendar"},
+	} {
+		sample.PrivateCount = 7
+		created, _, err := client.Create(ctx, admin, sample, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[sample.Label] = created.Id
+	}
+	page, _, err := client.Search(ctx, actor, scope_record.WhereClause{}, scope_record_api.QueryOptions{})
+	var labels []string
+	for _, row := range page.Data {
+		labels = append(labels, row.Label)
+	}
+	slices.Sort(labels)
+	if err != nil || page.Total != 2 || !slices.Equal(labels, []string{"accepted alpha", "accepted beta"}) {
+		t.Fatalf("correlated Search returned labels=%v, total=%d, error=%v", labels, page.Total, err)
+	}
+	label := "crossed alpha"
+	page, _, err = client.Search(ctx, actor, scope_record.WhereClause{LabelEq: &label}, scope_record_api.QueryOptions{})
+	if err != nil || page.Total != 0 || len(page.Data) != 0 {
+		t.Fatalf("crossed Search returned %+v, error=%v", page, err)
+	}
+
+	t.Run("forward and reverse references", func(t *testing.T) {
+		links := root.ScopeLink()
+		selection := scope_link.Projection{Label: true, TenantId: true, ProjectId: true, ScopeRecordId: true}
+		for _, link := range []scope_link.Model{
+			{Label: "both sides allowed", TenantId: "alpha", ProjectId: "calendar", ScopeRecordId: ids["accepted alpha"]},
+			{Label: "denied target", TenantId: "alpha", ProjectId: "calendar", ScopeRecordId: ids["crossed alpha"]},
+			{Label: "denied reverse row", TenantId: "alpha", ProjectId: "files", ScopeRecordId: ids["accepted alpha"]},
+		} {
+			if _, _, err := links.Create(ctx, admin, link, selection); err != nil {
+				t.Fatal(err)
+			}
+		}
+		results, _, err := links.Search(ctx, actor, scope_link.WhereClause{}, scope_link_api.QueryOptions{})
+		if err != nil || results.Total != 2 || len(results.Data) != 2 {
+			t.Fatalf("forward lookup page returned %+v, error=%v", results, err)
+		}
+		for _, link := range results.Data {
+			switch link.Label {
+			case "both sides allowed":
+				if link.ScopeRecord == nil || link.ScopeRecord.Label != "accepted alpha" || link.ScopeRecord.PrivateCount != 0 {
+					t.Fatalf("allowed lookup returned %+v", link.ScopeRecord)
+				}
+			case "denied target":
+				if link.ScopeRecord != nil {
+					t.Fatalf("disallowed target was returned: %+v", link.ScopeRecord)
+				}
+			default:
+				t.Fatalf("unexpected source row: %+v", link)
+			}
+		}
+		alpha := "accepted alpha"
+		reverse, _, err := client.Search(ctx, actor, scope_record.WhereClause{LabelEq: &alpha}, scope_record_api.QueryOptions{})
+		if err != nil || reverse.Total != 1 || len(reverse.Data) != 1 {
+			t.Fatalf("reverse lookup page returned %+v, error=%v", reverse, err)
+		}
+		children := reverse.Data[0].GetScopeLinks()
+		if len(children) != 1 || children[0].Label != "both sides allowed" {
+			t.Fatalf("reverse lookup returned %+v", children)
+		}
+	})
+
+	t.Run("aggregation dependencies", func(t *testing.T) {
+		group := scope_record_api.AggregateOptions{GroupBy: []scope_record_api.GroupByField{scope_record_api.GroupByFieldLabel}}
+		result, err := client.Aggregate(ctx, actor, scope_record.WhereClause{}, group)
+		if err != nil || result.Total != 2 {
+			t.Fatalf("scoped grouping returned %+v, error=%v", result, err)
+		}
+		protected := scope_record_api.AggregateOptions{GroupBy: []scope_record_api.GroupByField{scope_record_api.GroupByFieldPrivateCount}}
+		result, err = client.Aggregate(ctx, admin, scope_record.WhereClause{}, protected)
+		if err != nil || result.Total != 1 || len(result.Data) != 1 || result.Data[0].PrivateCount == nil || *result.Data[0].PrivateCount != 7 {
+			t.Fatalf("permitted grouping on stored protected value returned %+v, error=%v", result, err)
+		}
+		secretCount := 7
+		for _, tc := range []struct {
+			query   scope_record.WhereClause
+			options scope_record_api.AggregateOptions
+		}{
+			{options: protected},
+			{options: scope_record_api.AggregateOptions{Fields: []scope_record_api.AggregateFieldSpec{scope_record_api.AggregateFieldPrivateCount.Sum()}}},
+			{query: scope_record.WhereClause{PrivateCountEq: &secretCount}, options: group},
+		} {
+			result, err := client.Aggregate(ctx, actor, tc.query, tc.options)
+			if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || result.Total != 0 || len(result.Data) != 0 {
+				t.Errorf("protected aggregation returned %+v, error=%v", result, err)
+			}
+		}
+	})
 }

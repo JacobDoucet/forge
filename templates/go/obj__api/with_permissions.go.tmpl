@@ -68,6 +68,25 @@ func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Ac
     {{- else }}
     projection := projectReadPermissions(actor, options.GetProjection())
     {{- end }}
+    result, projection, err := c.readSearch(ctx, actor, query, options, projection)
+
+    for _, hook := range c.hooks {
+        if hook.OnSearch != nil {
+            if hookErr := hook.OnSearch(ctx, actor, result, projection, err); hookErr != nil {
+                return QueryResult{}, Projection{}, errors.Join(err, hookErr)
+            }
+        }
+    }
+
+    return result, projection, err
+}
+
+func (c *clientWithPermissions) readSearch(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions, projection Projection) (QueryResult, Projection, error) {
+    {{- if HasMongoCollection .Object }}
+    if client, ok := c.client.(*mongoClient); ok {
+        return client.authorizedSearch(ctx, actor, query, options, projection)
+    }
+    {{- end }}
     where, err := {{ $modelPkg }}.ApplyActorReadPermissionsToWhereClause(actor, query)
     if err != nil {
         return QueryResult{}, Projection{}, err
@@ -86,17 +105,8 @@ func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Ac
         {{ .Name | TrimIdSuffix | UCC }}: where{{ UCC $refObj.Name }},
         {{- end }}
     }, options)
-
-    for _, hook := range c.hooks {
-        if hook.OnSearch != nil {
-            err = hook.OnSearch(ctx, actor, result, projection, err)
-            if err != nil {
-                return QueryResult{}, Projection{}, err
-            }
-        }
-    }
-
     return result, projection, err
+
 }
 
 {{ range ListIndexes .Object }}
@@ -375,6 +385,30 @@ func paginateSearch(ctx context.Context, actor permissions.Actor, query {{ $mode
 
 {{ if HasAggregation .Object }}
 func (c *clientWithPermissions) Aggregate(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options AggregateOptions) (AggregateResult, error) {
+    {{- if HasMongoCollection .Object }}
+    roleMap := actor.GetRoleMap()
+    if !{{ $modelPkg }}.CanReadSearchFields(query, {{ $modelPkg }}.SortParams{}, roleMap) {
+        return AggregateResult{}, coded_error.NewUnauthorizedError("no read permissions for aggregation predicate")
+    }
+    for _, field := range options.GroupBy {
+        if !{{ $modelPkg }}.CanReadSearchField(string(field), roleMap) {
+            return AggregateResult{}, coded_error.NewUnauthorizedError("no read permissions for grouping field")
+        }
+    }
+    for _, field := range options.Fields {
+        if (field.Field != "" || field.Method != AggregateCount) && !{{ $modelPkg }}.CanReadSearchField(string(field.Field), roleMap) {
+            return AggregateResult{}, coded_error.NewUnauthorizedError("no read permissions for aggregate field")
+        }
+    }
+    {{- range ListRefFields $object }}
+    if options.{{ .Name | UCC | TrimIdSuffix }}Projection != nil {
+        return AggregateResult{}, errors.Join(coded_error.NewInvalidRequestError("aggregation reference projections are unavailable"), mutation.ErrUnsupported)
+    }
+    {{- end }}
+    if client, ok := c.client.(*mongoClient); ok {
+        return client.authorizedAggregate(ctx, actor, query, options)
+    }
+    {{- end }}
     // Apply read permissions to the where clause
     where, err := {{ $modelPkg }}.ApplyActorReadPermissionsToWhereClause(actor, query)
     if err != nil {

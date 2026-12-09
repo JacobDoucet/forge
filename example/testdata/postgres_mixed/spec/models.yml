@@ -2,9 +2,13 @@ permissions:
   abac:
     - name: TenantId
       fieldType: string
+    - name: ProjectId
+      fieldType: string
   rbac:
     - name: TenantReader
       abac: [TenantId]
+    - name: ProjectReader
+      abac: [TenantId, ProjectId]
 events:
   - RecordCreated
 eventPermissions:
@@ -161,6 +165,52 @@ objects:
     collection:
       - name: records
         store: directory
+  - name: ScopeRecord
+    fields:
+      - *recordLabel
+      - *recordTenant
+      - name: projectId
+        type: string
+        required: true
+      - name: privateCount
+        type: int
+        permissions:
+          read:
+            - rbac: Super
+    aggregation:
+      enabled: true
+      fields:
+        - field: privateCount
+          methods: [sum]
+      groupBy: [label, privateCount]
+    abac: &projectScope
+      - name: TenantId
+        field: tenantId
+      - name: ProjectId
+        field: projectId
+    permissions: &projectAccess
+      read:
+        - rbac: ProjectReader
+          abac: [TenantId, ProjectId]
+      write:
+        - rbac: Super
+    collection:
+      - name: scoped_records
+        store: directory
+  - name: ScopeLink
+    fields:
+      - *recordLabel
+      - *recordTenant
+      - name: projectId
+        type: string
+        required: true
+      - name: scopeRecordId
+        type: ParentRef<ScopeRecord>
+    abac: *projectScope
+    permissions: *projectAccess
+    collection:
+      - name: scoped_links
+        store: directory
   - name: worker
     actor:
       id: id
@@ -171,7 +221,13 @@ objects:
         required: true
       - name: tenantId
         type: string
-    abac: *tenantId
+      - name: projectId
+        type: string
+    abac:
+      - name: TenantId
+        field: tenantId
+      - name: ProjectId
+        field: projectId
     collection:
       - name: workers
         type: custom
