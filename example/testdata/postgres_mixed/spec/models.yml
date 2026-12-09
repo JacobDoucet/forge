@@ -95,6 +95,23 @@ objects:
             op: present
           - field: label
             op: present
+  - name: ProfileRecord
+    fields:
+      - *recordLabel
+      - *recordTenant
+      - *recordSecret
+      - name: labels
+        type: KeyVal<string>
+      - name: counts
+        type: KeyVal<int64>
+        permissions:
+          read:
+            - rbac: Super
+    abac: *tenantId
+    permissions: *tenantAccess
+    collection:
+      - name: profile_records
+        store: audit
   - name: DirectoryRecord
     http:
       endpoint: directory

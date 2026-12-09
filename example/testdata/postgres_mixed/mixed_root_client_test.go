@@ -25,6 +25,8 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/profile_record"
+	"example.com/forge-bootstrap-fixture/generated/profile_record_api"
 	"example.com/forge-bootstrap-fixture/generated/work_record"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
 	"github.com/jackc/pgx/v5"
@@ -209,6 +211,7 @@ func TestMixedRootClient(t *testing.T) {
 	if auditLookupHooks != 2 {
 		t.Fatalf("native-array unique lookup invoked %d hooks, want 2", auditLookupHooks)
 	}
+	checkScalarMapProfileClient(t, ctx, client.ProfileRecord(), actor, postgres)
 }
 
 func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit_record_api.Client, actor permissions.Actor, bindings postgres_schema.StoreBindings) {
@@ -291,6 +294,73 @@ func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit
 	err = work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{work.Schema, "records"}.Sanitize()+" WHERE id=$1", created.Id).Scan(&workCount)
 	if err != nil || workCount != 0 {
 		t.Fatalf("audit write reached the work schema: count %d and %v", workCount, err)
+	}
+}
+
+func checkScalarMapProfileClient(t *testing.T, ctx context.Context, client profile_record_api.Client, actor permissions.Actor, bindings postgres_schema.StoreBindings) {
+	t.Helper()
+	selected := profile_record.Projection{Label: true, TenantId: true, Labels: true, Counts: true}
+	input := profile_record.Model{Label: "scalar map", TenantId: "beta", Counts: map[string]int64{"exact": 9007199254740993}}
+	if _, _, err := client.Create(ctx, actor, input, selected); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Fatalf("cross-tenant profile Create returned %v", err)
+	}
+	foreign, _, err := client.Create(ctx, &tenantActor{super: true}, input, selected)
+	if err != nil || foreign.Id == "" {
+		t.Fatalf("authorized foreign fixture Create returned %+v and %v", foreign, err)
+	}
+	input.TenantId = "alpha"
+	created, visible, err := client.Create(ctx, actor, input, selected)
+	if err != nil || created.Id == "" || created.Created.ActorId != actor.GetActorId() || created.TenantId != "alpha" ||
+		!visible.Labels || visible.Counts || created.Labels != nil || created.Counts != nil {
+		t.Fatalf("profile Create returned %+v, %+v and %v", created, visible, err)
+	}
+
+	projection := profile_record_api.NewProjection(false)
+	projection.Id, projection.Labels, projection.Counts = true, true, true
+	read := func(want map[string]string) {
+		t.Helper()
+		row, visible, err := client.SelectById(ctx, actor, profile_record.SelectByIdQuery{Id: created.Id}, projection)
+		if err != nil || row.Id != created.Id || !visible.Labels || visible.Counts || row.Counts != nil ||
+			!maps.Equal(row.Labels, want) || (row.Labels == nil) != (want == nil) {
+			t.Fatalf("profile SelectById returned %+v, %+v and %v, want labels %v", row, visible, err, want)
+		}
+	}
+	read(nil)
+	if _, _, err := client.SelectById(ctx, actor, profile_record.SelectByIdQuery{Id: foreign.Id}, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+		t.Fatalf("cross-tenant profile SelectById returned %v", err)
+	}
+	if _, _, err := client.Update(ctx, actor, profile_record.Model{Id: created.Id, Counts: map[string]int64{"exact": 0}},
+		profile_record.Projection{Counts: true}); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Fatalf("protected profile map Update returned %v", err)
+	}
+
+	labels := map[string]string{"literal.key": "", "$literal": "kept"}
+	for _, replacement := range []map[string]string{{}, labels} {
+		value, visible, err := client.Update(ctx, actor, profile_record.Model{Id: created.Id, Labels: replacement}, profile_record.Projection{Labels: true})
+		if err != nil || !visible.Labels || !visible.Updated || value.Labels == nil || !maps.Equal(value.Labels, replacement) {
+			t.Fatalf("profile Update returned %+v, %+v and %v", value, visible, err)
+		}
+		read(replacement)
+	}
+	page, visiblePage, err := client.Search(ctx, actor, profile_record.WhereClause{LabelEq: &input.Label},
+		profile_record_api.QueryOptions{Projection: &projection, Limit: 1})
+	if err != nil || page.Total != 1 || len(page.Data) != 1 || page.Data[0].Id != created.Id ||
+		!maps.Equal(page.Data[0].Labels, labels) || visiblePage.Counts {
+		t.Fatalf("profile Search returned %+v, %+v and %v", page, visiblePage, err)
+	}
+
+	audit, work := bindings["audit"], bindings["work"]
+	var storedCounts map[string]int64
+	err = audit.Pool.QueryRow(ctx, "SELECT counts FROM "+pgx.Identifier{audit.Schema, "profile_records"}.Sanitize()+" WHERE id=$1", created.Id).
+		Scan(&storedCounts)
+	if err != nil || !maps.Equal(storedCounts, input.Counts) {
+		t.Fatalf("audit schema stored profile counts %v and %v", storedCounts, err)
+	}
+	var presentInWork bool
+	err = work.Pool.QueryRow(ctx, "SELECT pg_catalog.to_regclass($1) IS NOT NULL",
+		pgx.Identifier{work.Schema, "profile_records"}.Sanitize()).Scan(&presentInWork)
+	if err != nil || presentInWork {
+		t.Fatalf("profile table was created in the work schema: %t and %v", presentInWork, err)
 	}
 }
 
