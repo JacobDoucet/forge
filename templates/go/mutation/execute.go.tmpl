@@ -7,6 +7,7 @@ import (
 
 	"FORGE_PKG_ROOT/mutation"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.mongodb.org/mongo-driver/mongo/writeconcern"
@@ -33,9 +34,7 @@ func Execute(ctx context.Context, collection *mongo.Collection, plan Plan, autho
 	}
 	// Never inherit w:0 (or weaker durability) from a caller's collection.
 	// This dedicated handle does not alter legacy operations or the client.
-	durable,err:=collection.Clone(options.Collection().SetWriteConcern(
-		writeconcern.New(writeconcern.WMajority(),writeconcern.J(true)),
-	))
+	durable,err:=durableCollection(collection)
 	if err!=nil{return rejected,err}
 	filter:=bson.D{{Key:"$and",Value:bson.A{plan.Filter,authorization}}}
 	// Encode locally before submission, separating invalid BSON from an
@@ -45,6 +44,52 @@ func Execute(ctx context.Context, collection *mongo.Collection, plan Plan, autho
 	if err:=ctx.Err();err!=nil{return rejected,err}
 	result,err:=durable.UpdateOne(ctx,filter,plan.Pipeline,options.Update().SetUpsert(false).SetCollation(&options.Collation{Locale:"simple"}))
 	return classify(result,err)
+}
+
+// Insert records the native acknowledgement for a validated create operation.
+func Insert(ctx context.Context, collection *mongo.Collection, record any) (primitive.ObjectID, error) {
+    if ctx == nil || collection == nil {
+        return primitive.NilObjectID, mutation.ErrInvalid
+    }
+    if err := ctx.Err(); err != nil {
+        return primitive.NilObjectID, err
+    }
+    if mongo.SessionFromContext(ctx) != nil {
+        return primitive.NilObjectID, mutation.ErrUnsupported
+    }
+    encoded, err := bson.Marshal(record)
+    if err != nil {
+        return primitive.NilObjectID, errors.Join(mutation.ErrInvalid, err)
+    }
+    durable, err := durableCollection(collection)
+    if err != nil {
+        return primitive.NilObjectID, err
+    }
+    if err := ctx.Err(); err != nil {
+        return primitive.NilObjectID, err
+    }
+    result, err := durable.InsertOne(ctx, bson.Raw(encoded))
+    if err != nil {
+        // A server write rejection without a write concern error is
+        // definitive. Driver and acknowledgement failures are uncertain.
+        var writeErr mongo.WriteException
+        if errors.As(err, &writeErr) && writeErr.WriteConcernError == nil && len(writeErr.WriteErrors) != 0 {
+            return primitive.NilObjectID, err
+        }
+        return primitive.NilObjectID, errors.Join(mutation.ErrUnknownOutcome, err)
+    }
+    if result != nil {
+        if id, ok := result.InsertedID.(primitive.ObjectID); ok && !id.IsZero() {
+            return id, nil
+        }
+    }
+    return primitive.NilObjectID, mutation.ErrUnknownOutcome
+}
+
+func durableCollection(collection *mongo.Collection) (*mongo.Collection, error) {
+    return collection.Clone(options.Collection().SetWriteConcern(
+        writeconcern.New(writeconcern.WMajority(), writeconcern.J(true)),
+    ))
 }
 
 // classify deliberately treats every driver error after submission as unknown.

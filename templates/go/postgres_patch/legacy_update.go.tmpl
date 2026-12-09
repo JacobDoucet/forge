@@ -38,7 +38,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         if hook.OnBeforeUpdate == nil {
             continue
         }
-        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}postgresCreateHookModel(obj){{else if .HasLegacyUpdateCollections}}model.CloneModel(obj){{else}}obj{{end}}, projection)
+        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}model.CloneModel(obj){{else if .HasLegacyUpdateCollections}}model.CloneModel(obj){{else}}obj{{end}}, projection)
         if err != nil {
             return model.Model{}, model.Projection{}, err
         }
@@ -85,7 +85,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         if hook.OnUpdate == nil {
             continue
         }
-        if hookErr := hook.OnUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}postgresCreateHookModel(value){{else if .HasLegacyUpdateCollections}}model.CloneModel(value){{else}}value{{end}}, visible, err); hookErr != nil {
+        if hookErr := hook.OnUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}model.CloneModel(value){{else if .HasLegacyUpdateCollections}}model.CloneModel(value){{else}}value{{end}}, visible, err); hookErr != nil {
             if err != nil {
                 return model.Model{}, model.Projection{}, errors.Join(err, hookErr)
             }
