@@ -89,6 +89,9 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		if file.Path != schemaPath && file.Path != arrayPath && file.Path != bindingPath && bytes.Contains(file.Data, []byte("github.com/jackc/pgx/")) {
 			t.Errorf("unexpected pgx dependency in %s", file.Path)
 		}
+		if file.Path == "generated/restricted_document_list_create_record_api/legacy_update.go" {
+			t.Errorf("unexpected document-list Update for a protected descendant in %s", file.Path)
+		}
 		if file.Path == "generated/array_record_api/legacy_lookup.go" ||
 			file.Path == "generated/map_record_api/legacy_lookup.go" || file.Path == "generated/map_record_api/legacy_update.go" ||
 			file.Path == "generated/mixed_collection_record_api/legacy_update.go" ||
@@ -164,6 +167,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Fatalf("missing checked PostgreSQL document-list Create for %s", pkg)
 		}
 	}
+	if len(generated["generated/document_list_create_record_api/legacy_update.go"]) == 0 ||
+		len(generated["generated/event_api/legacy_update.go"]) == 0 {
+		t.Fatal("missing checked PostgreSQL document-list Update or Event Update")
+	}
 	for _, model := range []string{"actor_trace", "nested_settings", "unreferenced_leaf"} {
 		if len(generated[embeddedPath+model+"/scalar.go"]) != 0 {
 			t.Errorf("unexpected scalar embedded document codec for %s", model)
@@ -231,6 +238,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/internal/postgres_read/document_list_expression_test.go":             "document_list_expression_test.go",
 			"generated/document_list_search_record_api/document_list_search_client_test.go": "document_list_search_client_test.go",
 			"generated/document_list_create_record_api/document_list_create_test.go":        "document_list_create_test.go",
+			"generated/document_list_create_record_api/document_list_update_test.go":        "document_list_update_test.go",
 			"generated/document_group_api/document_list_where_test.go":                      "document_list_where_test.go",
 			"generated/collection_search_record_api/embedded_collection_search_test.go":     "embedded_collection_search_test.go",
 			"generated/document_search_record_api/document_search_client_test.go":           "document_search_client_test.go",

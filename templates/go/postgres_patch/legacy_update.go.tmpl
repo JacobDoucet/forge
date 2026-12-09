@@ -38,7 +38,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         if hook.OnBeforeUpdate == nil {
             continue
         }
-        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .HasLegacyUpdateCollections}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
+        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}postgresCreateHookModel(obj){{else if .HasLegacyUpdateCollections}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
         if err != nil {
             return model.Model{}, model.Projection{}, err
         }
@@ -85,7 +85,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         if hook.OnUpdate == nil {
             continue
         }
-        if hookErr := hook.OnUpdate(ctx, actor, {{if .HasLegacyUpdateCollections}}postgresReadHookModel(Model{Model: value}).Model{{else}}value{{end}}, visible, err); hookErr != nil {
+        if hookErr := hook.OnUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}postgresCreateHookModel(value){{else if .HasLegacyUpdateCollections}}postgresReadHookModel(Model{Model: value}).Model{{else}}value{{end}}, visible, err); hookErr != nil {
             if err != nil {
                 return model.Model{}, model.Projection{}, errors.Join(err, hookErr)
             }
@@ -151,6 +151,19 @@ func (client *postgresMutationClient) prepareLegacyUpdate(ctx context.Context, a
         value.{{.Accessor}} = maps.Clone(obj.{{.Accessor}})
         request.Operations = append(request.Operations, postgresLegacyCollectionAssignment({{quote $.Model}}, {{quote .Name}}, value.{{.Accessor}}, value.{{.Accessor}} == nil))
         visible.{{.Accessor}} = true
+    }
+    {{- end }}
+    {{- range .LegacyUpdateDocuments }}
+    if permitted.{{.Accessor}} {
+        {{- $field := . }}
+        if !({{range $index, $member := .DocumentMembers}}{{if $index}} && {{end}}permitted.{{$field.Accessor}}Fields.{{$member}}{{end}}) {
+            return legacyPostgresUpdate{}, errors.Join(mutation.ErrInvalid, errors.New("PostgreSQL document-list replacement requires full member selection"))
+        }
+        stored, selected := postgres{{.Accessor}}DocumentList(obj.{{.Accessor}}, permitted.{{.Accessor}}Fields)
+        request.Operations = append(request.Operations, postgresLegacyCollectionAssignment({{quote $.Model}}, {{quote .Name}}, stored, stored == nil))
+        value.{{.Accessor}} = selected
+        visible.{{.Accessor}} = true
+        visible.{{.Accessor}}Fields = permitted.{{.Accessor}}Fields
     }
     {{- end }}
     patch, err := record.{{if .HasLegacyUpdateCollections}}PrepareAuthorizedLegacyPatch{{else}}PrepareAuthorizedPatch{{end}}(ctx, client.store, actor, request)

@@ -94,6 +94,30 @@ var legacyPatchTable = func() postgres_patch.Table {
         },
     }
     {{- end }}
+    {{- range .LegacyUpdateDocuments }}
+    table.Columns[{{quote .Name}}] = postgres_predicate.Column{
+        SQL: {{quote .SQL}},
+        Type: "pg_catalog.jsonb",
+        Spec: mutation.FieldSpec{
+            Model: {{quote $.Model}},
+            Name: {{quote .Name}},
+            Path: {{quote .Name}},
+            Writable: true,
+            Required: {{.Required}},
+            Encode: func(raw any) (any, error) {
+                values, ok := raw.([]{{.Document}}.Record)
+                if !ok || values == nil {
+                    return nil, mutation.ErrInvalid
+                }
+                encoded, err := postgres_document.EncodeList(values, {{.Document}}.Encode)
+                if err != nil {
+                    return nil, err
+                }
+                return postgres_value.JSONBArgument(encoded), nil
+            },
+        },
+    }
+    {{- end }}
     return table
 }()
 {{- end }}

@@ -159,7 +159,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		}
 		insertPath := params.OutDir + "internal/postgres_record/" + record.Package + "/insert.go"
 		files = append(files, templates.OutFile{Path: insertPath, Data: insert})
-		predicatePlan, err := planPostgresPredicate(params, table, record)
+		createPlan, err := planPostgresCreate(params, table, record, embedded)
+		if err != nil {
+			return nil, fmt.Errorf("model %q authorized PostgreSQL create plan: %w", table.Model, err)
+		}
+		predicatePlan, err := planPostgresPredicate(params, table, record, createPlan)
 		if err != nil {
 			return nil, fmt.Errorf("plan %q predicates: %w", table.Model, err)
 		}
@@ -252,11 +256,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q patch policy: %w", table.Model, err)
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/patch_policy.go", Data: policy})
-		create, err := renderPostgresCreate(params, table, record, embedded)
-		if err != nil {
-			return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)
-		}
-		if create != nil {
+		if createPlan != nil {
+			create, err := renderPostgresTemplate("postgres_create", postgresCreateTemplate, *createPlan)
+			if err != nil {
+				return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)
+			}
 			batch, err := renderPostgresTemplate("postgres_batch_create", postgresBatchCreateTemplate, predicatePlan)
 			if err != nil {
 				return nil, fmt.Errorf("model %q authorized PostgreSQL batch creation: %w", table.Model, err)
@@ -321,7 +325,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
-		supportsScalarCreate := supportsLookup && create != nil
+		supportsScalarCreate := supportsLookup && createPlan != nil
 		supportsScalarUpdate := supportsLookup && supportsUpdate
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
@@ -338,7 +342,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		})
 		supportsRootLookup := supportsLookup ||
 			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0)
-		if supportsRootLookup && supportsSearch && create != nil && supportsUpdate &&
+		if supportsRootLookup && supportsSearch && createPlan != nil && supportsUpdate &&
 			!model.HasAggregation() && !hasUnsupportedHTTPMethods && !hasUnsupportedMCPMethods &&
 			hasPostgresRootLookups(model, uniqueLookups) {
 			rootModels = append(rootModels, postgresRootModel{
@@ -351,7 +355,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			UniqueLookups                                                                          []postgresUniqueLookup
 		}{
 			Package: record.Package, PkgRoot: params.PkgRoot,
-			SupportsCreate: create != nil, SupportsLookup: supportsLookup, SupportsSearchIDLookup: supportsSearchIDLookup,
+			SupportsCreate: createPlan != nil, SupportsLookup: supportsLookup, SupportsSearchIDLookup: supportsSearchIDLookup,
 			SupportsSearch: supportsSearch, SupportsUpdate: supportsUpdate, UniqueLookups: uniqueLookups,
 		})
 		if err != nil {
