@@ -24,6 +24,8 @@ Create uses shared hook dispatch and validates the final native write selection.
 
 Native Delete shares ID rewrite, veto and outcome handling across stores. A veto receives the ID of a record currently within both scopes. The storage operation enforces both scopes again. A scope change during a veto leaves the record intact and returns the same error as a missing record. The custom client constructor retains its legacy Delete contract. [Delete lifecycle #417](https://github.com/JacobDoucet/forge/issues/417)
 
+Native legacy Update applies the same rewrite and completion rules on both stores. The final MongoDB update matches the immutable ID and both correlated record scopes, and only records an audit trace for changed business values. An absent or out-of-scope match returns `NOT_FOUND`. The assignment requires read and write access to the target and its protected descendants because the result and trace can reveal whether a value changed. Ownership, generated role and audit fields stay outside ordinary assignments. Acknowledged MongoDB results read the current authorized view from the primary. This read can observe a later concurrent write. [Legacy Update #419](https://github.com/JacobDoucet/forge/issues/419)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

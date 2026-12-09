@@ -28,8 +28,8 @@ import (
 )
 
 type contractBaseline struct {
-	notePresent, unchangedTrace, typedMutation bool
-	missingUpdate, oversizedPage               coded_error.Code
+	notePresent, typedMutation bool
+	oversizedPage              coded_error.Code
 }
 
 type storedWorkRecord struct {
@@ -120,15 +120,12 @@ func TestStoreEngineContract(t *testing.T) {
 		t.Fatalf("scoped lookup returned visible secret=%t, error=%v", visible.Secret, err)
 	}
 	_, _, err = client.Update(ctx, actor, work_record.Model{Id: "000000000000000000000099", Label: "missing"}, work_record.Projection{Label: true})
-	if got := coded_error.ResolveErrorCode(err); got != baseline.missingUpdate {
-		t.Fatalf("missing Update = %q, want %q (%v)", got, baseline.missingUpdate, err)
+	if got := coded_error.ResolveErrorCode(err); got != coded_error.CodeNotFound {
+		t.Fatalf("missing Update = %q, want %q (%v)", got, coded_error.CodeNotFound, err)
 	}
 	_, projection, err := client.Update(ctx, actor, work_record.Model{Id: id, Label: "record-hook"}, work_record.Projection{Label: true})
-	if err != nil || projection.Updated != baseline.unchangedTrace {
+	if err != nil || projection.Updated {
 		t.Fatalf("unchanged Update returned updated=%t, error=%v", projection.Updated, err)
-	}
-	if baseline.unchangedTrace {
-		wantStored.updater = actor.GetActorId()
 	}
 	if stored := readStored(id); stored != wantStored {
 		t.Fatalf("stored unchanged Update = %+v, want %+v", stored, wantStored)
@@ -590,5 +587,111 @@ func TestStoreEngineContractDeleteVetoAndScope(t *testing.T) {
 		if err != nil || value.Id != id || value.TenantId != tenant {
 			t.Errorf("Delete changed retained row %q: %+v, %v", id, value, err)
 		}
+	}
+}
+
+func TestStoreEngineContractUpdateLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	observerErr := errors.New("update observer failed")
+	deniedRewrite := errors.New("application rejected Update")
+	var observed []coded_error.Code
+	root, readStored, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{
+		OnBeforeUpdate: func(_ context.Context, actor permissions.Actor, value work_record.Model, projection work_record.Projection) (work_record.Model, work_record.Projection, error) {
+			switch value.Label {
+			case "rewrite update":
+				value.Label = "observer failure"
+			case "application rejected":
+				return value, projection, deniedRewrite
+			case "invalid rewrite":
+				value.Label = ""
+			case "actor authority changed":
+				actor.(*tenantActor).super = true
+			}
+			return value, projection, nil
+		},
+		OnUpdate: func(_ context.Context, _ permissions.Actor, value work_record.Model, projection work_record.Projection, err error) error {
+			observed = append(observed, coded_error.ResolveErrorCode(err))
+			if value.Secret != "" || projection.Secret {
+				t.Errorf("observer exposed a protected field: %+v, %+v", value, projection)
+			}
+			if value.Label == "observer failure" {
+				if !projection.Updated || value.Updated.ActorId == "" {
+					t.Errorf("modified Update observer lacks audit: %+v, %+v", value, projection)
+				}
+				return observerErr
+			}
+			return nil
+		},
+	})
+	client := root.WorkRecord()
+	actor := &tenantActor{}
+	admin := &tenantActor{super: true}
+	create := func(label, tenant string) string {
+		t.Helper()
+		value, _, err := client.Create(ctx, admin, work_record.Model{Label: label, TenantId: tenant, Secret: "original"}, work_record.Projection{Label: true, TenantId: true, Secret: true})
+		if err != nil || value.Id == "" {
+			t.Fatalf("create fixture %q: %+v, %v", label, value, err)
+		}
+		return value.Id
+	}
+	alpha := create("local", "alpha")
+	foreign := create("foreign", "beta")
+	occupied := create("occupied", "alpha")
+	update := func(id, label string) (work_record.Model, work_record.Projection, error) {
+		return client.Update(ctx, actor, work_record.Model{Id: id, Label: label},
+			work_record.Projection{Id: true, Label: true})
+	}
+	if value, visible, err := client.Update(ctx, actor, work_record.Model{Id: alpha, Secret: "guess"},
+		work_record.Projection{Secret: true}); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || value.Secret != "" || visible.Secret {
+		t.Errorf("Update of an unreadable field returned %+v %+v %v", value, visible, err)
+	}
+	if _, _, err := update(alpha, "application rejected"); !errors.Is(err, deniedRewrite) {
+		t.Errorf("Update veto returned %v", err)
+	}
+	if _, _, err := update(alpha, "invalid rewrite"); coded_error.ResolveErrorCode(err) != coded_error.CodeInvalidRequest {
+		t.Errorf("Update of a rewritten empty required field returned %v", err)
+	}
+	if _, _, err := update(foreign, "actor authority changed"); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Errorf("Update actor rewrite returned %v", err)
+	}
+	actor.super = false
+	for _, id := range []string{"000000000000000000000099", foreign} {
+		value, visible, err := update(id, "outside")
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound || visible.Label || value.Id != "" {
+			t.Errorf("missing or out-of-scope Update returned %+v %+v %v", value, visible, err)
+		}
+	}
+	value, visible, err := update(alpha, "local")
+	if err != nil || value.Label != "local" || visible.Updated || visible.Secret || readStored(alpha).updater != "" {
+		t.Fatalf("unchanged Update returned %+v %+v %v", value, visible, err)
+	}
+	if _, _, err := update(alpha, "occupied"); err == nil || errors.Is(err, mutation.ErrUnknownOutcome) {
+		t.Fatalf("duplicate-key rejection returned %v", err)
+	}
+	if got := readStored(alpha); got.label != "local" || got.updater != "" {
+		t.Fatalf("rejected Update changed row: %+v", got)
+	}
+	value, visible, err = update(alpha, "rewrite update")
+	var postCommit *mutation.PostCommitError
+	if !errors.As(err, &postCommit) || !errors.Is(err, observerErr) || value.Label != "observer failure" || !visible.Updated || visible.Secret {
+		t.Fatalf("modified Update returned %+v %+v %v", value, visible, err)
+	}
+	if got := readStored(alpha); got.label != "observer failure" || got.updater != actor.GetActorId() {
+		t.Fatalf("modified Update was not durable: %+v", got)
+	}
+	if got := readStored(foreign); got.label != "foreign" || got.updater != "" {
+		t.Fatalf("out-of-scope Update changed row: %+v", got)
+	}
+	if got := readStored(occupied); got.label != "occupied" || got.updater != "" {
+		t.Fatalf("conflicting Update changed unique-key owner: %+v", got)
+	}
+	result, _, err := client.SelectById(ctx, admin, work_record.SelectByIdQuery{Id: alpha}, work_record_api.NewProjection(true))
+	if err != nil || result.Secret != "original" || result.TenantId != "alpha" {
+		t.Fatalf("stored protected result was %+v %v", result, err)
+	}
+	if len(observed) != 5 || observed[0] != coded_error.CodeNotFound || observed[1] != coded_error.CodeNotFound ||
+		observed[2] != "" || observed[3] == "" || observed[4] != "" {
+		t.Errorf("observer outcomes: %v", observed)
 	}
 }

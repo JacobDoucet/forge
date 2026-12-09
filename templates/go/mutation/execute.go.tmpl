@@ -19,6 +19,14 @@ import (
 // The plan must originate from Compile (and trusted audit augmentation).
 // A match is never interpreted as proof of authorization for another write.
 func Execute(ctx context.Context, collection *mongo.Collection, plan Plan, authorization bson.D) (mutation.Result,error) {
+    return executeUpdate(ctx, collection, plan, authorization, false)
+}
+
+func ExecuteLegacySet(ctx context.Context, collection *mongo.Collection, plan Plan, authorization bson.D) (mutation.Result, error) {
+    return executeUpdate(ctx, collection, plan, authorization, true)
+}
+
+func executeUpdate(ctx context.Context, collection *mongo.Collection, plan Plan, authorization bson.D, reportServerRejection bool) (mutation.Result,error) {
 	rejected:=mutation.Result{Outcome:mutation.OutcomeRejected}
 	if ctx==nil || collection==nil || len(authorization)==0 || len(plan.Filter)==0 || len(plan.Pipeline)!=1 {
 		return rejected,fmt.Errorf("%w: incomplete persistence arguments",mutation.ErrInvalid)
@@ -44,6 +52,9 @@ func Execute(ctx context.Context, collection *mongo.Collection, plan Plan, autho
 	if _,err:=bson.Marshal(bson.D{{Key:"pipeline",Value:plan.Pipeline}});err!=nil{return rejected,fmt.Errorf("%w: pipeline encoding: %v",mutation.ErrInvalid,err)}
 	if err:=ctx.Err();err!=nil{return rejected,err}
 	result,err:=durable.UpdateOne(ctx,filter,plan.Pipeline,options.Update().SetUpsert(false).SetCollation(&options.Collation{Locale:"simple"}))
+	if reportServerRejection && isWriteRejection(err) {
+		return rejected, err
+	}
 	return classify(result,err)
 }
 

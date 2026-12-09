@@ -407,8 +407,8 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
 
     result, err := c.client.Create(ctx, obj, projection)
     {{- if HasMongoCollection .Object }}
-    if _, native := c.client.(*mongoClient); native && err == nil {
-        result, projection, err = c.createdReadback(ctx, actor, result.Id, projection)
+    if client, native := c.client.(*mongoClient); native && err == nil {
+        result, projection, err = client.writeReadback(ctx, actor, result.Id, projection, true)
     }
     {{- end }}
     if err != nil {
@@ -420,23 +420,6 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
     }
     return result, projection, observerErr
 }
-
-{{- if HasMongoCollection .Object }}
-func (c *clientWithPermissions) createdReadback(ctx context.Context, actor permissions.Actor, id string, written {{ $modelPkg }}.Projection) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
-    requestedID := written.Id
-    written.Id = true
-    projection := Projection{Projection: {{ $modelPkg }}.ProjectSearchReadPermissions(written, actor.GetRoleMap())}
-    page, visible, err := c.readSearch(ctx, actor, {{ $modelPkg }}.WhereClause{IdEq: &id}, QueryOptions{Limit: 1}, projection)
-    if coded_error.ResolveErrorCode(err) == coded_error.CodeUnauthorized || err == nil && len(page.Data) == 0 {
-        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, nil
-    }
-    if err != nil {
-        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, &mutation.PostCommitError{Err: err}
-    }
-    visible.Id = requestedID
-    return page.Data[0].Model, visible.Projection, nil
-}
-{{- end }}
 
 func beforeCreate(ctx context.Context, actor permissions.Actor, hooks []Hooks, obj {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection, checkActor func() error) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
     var err error
@@ -462,18 +445,26 @@ func beforeCreate(ctx context.Context, actor permissions.Actor, hooks []Hooks, o
 }
 
 func observeCreate(ctx context.Context, actor permissions.Actor, hooks []Hooks, value {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection, operationErr error, checkActor func() error) (err error, actorChanged bool) {
+    return observeWrite(ctx, actor, hooks, value, projection, operationErr, checkActor, true,
+        func(hook Hooks) writeObserver { return writeObserver(hook.OnCreate) })
+}
+
+type writeObserver func(context.Context, permissions.Actor, {{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) error
+
+func observeWrite(ctx context.Context, actor permissions.Actor, hooks []Hooks, value {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection, operationErr error, checkActor func() error, committed bool, selectObserver func(Hooks) writeObserver) (err error, actorChanged bool) {
     if errors.Is(operationErr, mutation.ErrUnknownOutcome) {
         return operationErr, false
     }
     for _, hook := range hooks {
-        if hook.OnCreate == nil {
+        observer := selectObserver(hook)
+        if observer == nil {
             continue
         }
-        hookErr := hook.OnCreate(ctx, actor, {{ $modelPkg }}.CloneModel(value), projection, operationErr)
+        hookErr := observer(ctx, actor, {{ $modelPkg }}.CloneModel(value), projection, operationErr)
         actorErr := checkActor()
         if hookErr != nil || actorErr != nil {
             err := errors.Join(hookErr, actorErr)
-            if operationErr == nil {
+            if operationErr == nil && committed {
                 return &mutation.PostCommitError{Err: err}, actorErr != nil
             }
             return errors.Join(operationErr, err), actorErr != nil
@@ -482,7 +473,56 @@ func observeCreate(ctx context.Context, actor permissions.Actor, hooks []Hooks, 
     return operationErr, false
 }
 
+func beforeUpdate(ctx context.Context, actor permissions.Actor, hooks []Hooks, obj {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection, prepare func({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection) error) error {
+    if err := prepare(obj, projection); err != nil {
+        return err
+    }
+    for _, hook := range hooks {
+        if hook.OnBeforeUpdate == nil {
+            continue
+        }
+        var err error
+        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{ $modelPkg }}.CloneModel(obj), projection)
+        if err != nil {
+            return err
+        }
+        if err := prepare(obj, projection); err != nil {
+            return err
+        }
+    }
+    return nil
+}
+
+func observeUpdate(ctx context.Context, actor permissions.Actor, hooks []Hooks, value {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection, operationErr error, checkActor func() error, committed bool) (error, bool) {
+    return observeWrite(ctx, actor, hooks, value, projection, operationErr, checkActor, committed,
+        func(hook Hooks) writeObserver { return writeObserver(hook.OnUpdate) })
+}
+
+func legacyUpdateFailure(err error) error {
+    switch {
+    case errors.Is(err, mutation.ErrUnauthorized):
+        return coded_error.NewUnauthorizedError("no update permissions")
+    case errors.Is(err, mutation.ErrInvalid):
+        return coded_error.NewInvalidRequestError("invalid update request")
+    case errors.Is(err, mutation.ErrUnknownOutcome):
+        return errors.Join(coded_error.NewUnexpectedError("update outcome is unknown"), mutation.ErrUnknownOutcome)
+    case errors.Is(err, mutation.ErrUnsupported):
+        return errors.Join(coded_error.NewUnexpectedError("update operation is unsupported"), mutation.ErrUnsupported)
+    case errors.Is(err, context.Canceled):
+        return context.Canceled
+    case errors.Is(err, context.DeadlineExceeded):
+        return context.DeadlineExceeded
+    default:
+        return coded_error.NewUnexpectedError("update failed")
+    }
+}
+
 func (c *clientWithPermissions) Update(ctx context.Context, actor permissions.Actor, obj {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
+    {{- if HasMongoCollection .Object }}
+    if client, ok := c.client.(*mongoClient); ok {
+        return c.updateMongo(ctx, client, actor, obj, projection)
+    }
+    {{- end }}
     for _, hook := range c.hooks {
         if hook.OnBeforeUpdate != nil {
             var err error

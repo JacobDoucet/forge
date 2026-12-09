@@ -14,7 +14,6 @@ import (
 
 var baseline = contractBaseline{
 	typedMutation: true,
-	missingUpdate: coded_error.CodeNotFound,
 	oversizedPage: coded_error.CodeInvalidRequest,
 }
 
@@ -29,7 +28,7 @@ func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record
 		"audit":     api.BindPostgresStore(stores["audit"]),
 		"work":      api.BindPostgresStore(stores["work"]),
 	}, api.PostgresClientOptions{
-		WorkRecord: work_record_api.PostgresClientOptions{Hooks: hooks},
+		WorkRecord: work_record_api.PostgresClientOptions{Hooks: hooks, Mutation: work_record_api.MutationHooks{AcknowledgeLegacyUpdateHooks: true}},
 	})
 	if err != nil {
 		t.Fatal(err)
