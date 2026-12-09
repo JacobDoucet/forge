@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JacobDoucet/forge/types"
+	"gopkg.in/yaml.v3"
 )
 
 func TestGeneratedPostgresRootClient(t *testing.T) {
@@ -199,6 +200,30 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 		Collection:  []types.Collection{{Type: "postgres", Name: "records", Store: "audit"}},
 		Permissions: permissions,
 		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
+	}
+	const auditIndexes = `
+- name: by_label
+  unique: true
+  fields:
+    - name: label
+- name: by_owner_label
+  unique: true
+  fields:
+    - name: tenantId
+    - name: label
+- name: by_secret_label
+  unique: true
+  fields:
+    - name: secret
+    - name: label
+  where:
+    - field: secret
+      op: present
+    - field: label
+      op: present
+`
+	if err := yaml.Unmarshal([]byte(auditIndexes), &audit.Indexes); err != nil {
+		t.Fatal(err)
 	}
 	if mixed {
 		audit.HTTP = types.ObjectHTTPDef{Endpoint: "audit", Methods: []string{"GET"}}

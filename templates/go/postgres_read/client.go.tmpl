@@ -192,7 +192,8 @@ func (client *postgresMutationClient) {{.Method}}(ctx context.Context, actor per
         if hook.On{{.Method}} == nil {
             continue
         }
-        if err := hook.On{{.Method}}(ctx, actor, value, visible, nil); err != nil {
+        observed := {{if $mutableCollections}}postgresReadHookModel(value){{else}}value{{end}}
+        if err := hook.On{{.Method}}(ctx, actor, observed, visible, nil); err != nil {
             return Model{}, Projection{}, err
         }
         if !authority.SameActor(actor) {

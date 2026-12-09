@@ -75,6 +75,26 @@ objects:
     collection:
       - name: records
         store: audit
+    indexes:
+      - name: by_label
+        unique: true
+        fields:
+          - name: label
+      - name: by_owner_label
+        unique: true
+        fields:
+          - name: tenantId
+          - name: label
+      - name: by_secret_label
+        unique: true
+        fields:
+          - name: secret
+          - name: label
+        where:
+          - field: secret
+            op: present
+          - field: label
+            op: present
   - name: DirectoryRecord
     http:
       endpoint: directory
