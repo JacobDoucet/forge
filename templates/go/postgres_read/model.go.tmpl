@@ -307,7 +307,8 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
     {{- range $index, $field := .PageMembers}}
     if selected[{{quote $field.Name}}] {
         {{- if $field.ListElements}}
-        members, err := postgres_document.DecodeProjectedListMember(member{{$index}}, {{$field.Required}},
+        members, err := postgres_document.DecodeProjectedListPath(member{{$index}},
+            []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
             postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}}))
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
@@ -317,7 +318,8 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
                 return FullRow{}, fmt.Errorf("field %q: %w", {{quote $field.Name}}, err)
             }
             for i, member := range members {
-                row.{{$field.Root}}[i].{{$field.Accessor}} = member
+                parent0 := &row.{{$field.Root}}[i]
+                {{- template "assignProjectedPath" $field}}
             }
         }
         {{- else if $field.MapElements}}
@@ -354,18 +356,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         }
         if member.Parents > 0 {
             parent0 := ensurePageDocument(&row.{{$field.Root}})
-            {{- range $field.Parents}}
-            if member.Parents == {{.Reached}} {
-                if member.NullParent {
-                    setNullPageParent(&parent{{.Previous}}.{{.Accessor}})
-                }
-            } else {
-                parent{{.Reached}} := ensurePageParent(&parent{{.Previous}}.{{.Accessor}})
-            {{- end}}
-            parent{{$field.Depth}}.{{$field.Accessor}} = member.Value
-            {{- range $field.Parents}}
-            }
-            {{- end}}
+            {{- template "assignProjectedPath" $field}}
         }
         {{- end}}
     }
@@ -451,4 +442,20 @@ func ensurePageParent[T any](field *postgres_document.Field[T]) *T {
 func setNullPageParent[T any](field *postgres_document.Field[T]) {
     *field = postgres_document.Present[T](nil)
 }
+{{- end}}
+
+
+{{- define "assignProjectedPath"}}
+    {{- range .Parents}}
+    if member.Parents == {{.Reached}} {
+        if member.NullParent {
+            setNullPageParent(&parent{{.Previous}}.{{.Accessor}})
+        }
+    } else {
+        parent{{.Reached}} := ensurePageParent(&parent{{.Previous}}.{{.Accessor}})
+    {{- end}}
+    parent{{.Depth}}.{{.Accessor}} = member.Value
+    {{- range .Parents}}
+    }
+    {{- end}}
 {{- end}}
