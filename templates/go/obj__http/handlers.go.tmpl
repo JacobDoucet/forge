@@ -293,9 +293,6 @@ func GetCreateHandler(props HandlerProps) (http.HandlerFunc, error) {
             return
         }
 
-        projection := {{ $modelPkg }}.NewProjection(true)
-        projection.Id = false
-
         var createRequest SaveRequest
         err = json.Unmarshal(body, &createRequest)
         if err != nil {
@@ -312,6 +309,19 @@ func GetCreateHandler(props HandlerProps) (http.HandlerFunc, error) {
             http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusBadRequest)
             return
         }
+
+        {{ if HasPostgresCollection $object -}}
+        projection, err := createRequest.Data.ToProjection()
+        if err != nil {
+            props.onError("Create", err)
+            log.Debug().Err(err).Msg("failed to convert request body to projection")
+            http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusBadRequest)
+            return
+        }
+        {{ else -}}
+        projection := {{ $modelPkg }}.NewProjection(true)
+        {{ end -}}
+        projection.Id = false
 
         createResult, projectionResult, err := props.Api.Create(ctx, actor, create, projection)
         if err != nil {

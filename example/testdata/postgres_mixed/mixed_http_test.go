@@ -353,6 +353,45 @@ func TestMixedHTTPReads(t *testing.T) {
 			t.Fatalf("work schema stored %d rows after accepted and rejected requests: %v", count, err)
 		}
 	})
+	t.Run("workRecord scalar Create presence", func(t *testing.T) {
+		// Give the fixture actor access to secret so the response can show its presence.
+		readable, err := http_server.ServeMux(root, http_server.ServeMuxProps{
+			ResolveActor: func(*http.Request) (permissions.Actor, error) { return &tenantActor{super: true}, nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		for _, tc := range []struct {
+			label, optionalJSON string
+			present             bool
+		}{
+			{label: "omitted-secret"},
+			{label: "empty-secret", optionalJSON: `,"secret":""`, present: true},
+		} {
+			body := fmt.Sprintf(`{"data":{"label":%q,"tenantId":"alpha"%s}}`, tc.label, tc.optionalJSON)
+			req := httptest.NewRequest(http.MethodPost, "/work/create", strings.NewReader(body)).WithContext(ctx)
+			response := httptest.NewRecorder()
+			readable.ServeHTTP(response, req)
+			var result struct{ Data map[string]any }
+			err := json.Unmarshal(response.Body.Bytes(), &result)
+			id, _ := result.Data["id"].(string)
+			created, _ := result.Data["created"].(map[string]any)
+			secret, present := result.Data["secret"]
+			if err != nil || response.Code != http.StatusOK || len(id) != 24 || result.Data["label"] != tc.label ||
+				created["actorId"] != (&tenantActor{}).GetActorId() || present != tc.present || present && secret != "" {
+				t.Errorf("Create %s returned %d %s, decode error %v", tc.label, response.Code, response.Body.String(), err)
+			}
+			var stored string
+			var storedPresent bool
+			err = work.Pool.QueryRow(ctx, "SELECT secret IS NOT NULL, COALESCE(secret, '') FROM "+table+" WHERE id=$1", id).
+				Scan(&storedPresent, &stored)
+			if err != nil || storedPresent != tc.present || stored != "" {
+				t.Errorf("Create %s stored secret %q with presence %t, want presence %t, error %v", tc.label, stored, storedPresent, tc.present, err)
+			}
+		}
+	})
 	t.Run("workRecord scalar Update", func(t *testing.T) {
 		create := request(http.MethodPost, "/work/create", `{"data":{"label":"http-update-source","tenantId":"alpha","secret":"original"}}`)
 		var created struct {
