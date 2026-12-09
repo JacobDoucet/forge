@@ -18,10 +18,12 @@ const {
     updateAuditRecord,
 } = require(process.argv[4]);
 const {
+    createProfileRecord,
     deleteProfileRecord,
     searchProfileRecords,
     selectProfileRecordByByCode,
     selectProfileRecordById,
+    updateProfileRecord,
 } = require(process.argv[5]);
 
 const serviceUrl = process.argv[6];
@@ -85,8 +87,9 @@ async function main() {
     await checkProfileAdapter();
     const auditId = await checkAuditCreate();
     await checkAuditPatch(auditId);
+    const profileId = await checkProfileWrite();
     await checkCollectionDelete(auditId, '/audit', deleteAuditRecord, selectAuditRecordById);
-    await checkCollectionDelete('000000000000000000000005', '/profiles', deleteProfileRecord, selectProfileRecordById);
+    await checkCollectionDelete(profileId, '/profiles', deleteProfileRecord, selectProfileRecordById);
     const created = await checkScalarCreate();
     await checkScalarUpdate(created);
     await checkScalarDelete(created);
@@ -128,6 +131,36 @@ async function checkAuditPatch(id) {
     assert.deepEqual(selected.auditRecord.tags, []);
     assert.equal(Object.hasOwn(selected.auditRecord, 'samples'), false);
     if (serviceUrl) process.stdout.write('Mixed TypeScript native-array PATCH passed over HTTP\n');
+}
+
+async function checkProfileWrite() {
+    const data = { label: 'typescript-map-created', tenantId: 'alpha', labels: { 'literal.key': '', '$literal': 'kept' }, counts: { hidden: 7 } };
+    mockPost('/profiles/create', { data }, {
+        data: { id: first, label: data.label, tenantId: data.tenantId, labels: data.labels, created: { actorId: 'worker:mixed-fixture' } },
+        metadata: {},
+    });
+    const created = await createProfileRecord({ baseUrl, data });
+    const id = created.data.id;
+    assert.match(id, /^[0-9a-f]{24}$/);
+    assert.deepEqual(created.data.labels, data.labels);
+    assert.equal(created.data.created.actorId, 'worker:mixed-fixture');
+    assert.equal(Object.hasOwn(created.data, 'counts'), false);
+    const patch = { id, labels: {} };
+    mockRequest('PATCH', '/profiles/update', { data: patch }, {
+        data: { ...patch, updated: { actorId: 'worker:mixed-fixture' } },
+        metadata: {},
+    });
+    const updated = await updateProfileRecord({ baseUrl, data: patch });
+    assert.equal(updated.data.id, id);
+    assert.deepEqual(updated.data.labels, {});
+    assert.equal(updated.data.updated.actorId, 'worker:mixed-fixture');
+    const projection = { id: true, labels: true, counts: true };
+    mockPost('/profiles/id/' + id, { projection }, { profileRecord: { id, labels: {} } });
+    const selected = await selectProfileRecordById({ baseUrl, id, projection });
+    assert.deepEqual(selected.profileRecord.labels, {});
+    assert.equal(Object.hasOwn(selected.profileRecord, 'counts'), false);
+    if (serviceUrl) process.stdout.write('Mixed TypeScript scalar-map Create and PATCH passed over HTTP\n');
+    return id;
 }
 
 async function checkCollectionDelete(id, route, remove, selectById) {

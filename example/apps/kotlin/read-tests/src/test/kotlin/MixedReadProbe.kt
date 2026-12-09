@@ -10,6 +10,7 @@ import com.forge.readfixture.api.WorkRecordApiClient
 import com.forge.readfixture.model.AuditRecord
 import com.forge.readfixture.model.AuditRecordSearchQuery
 import com.forge.readfixture.model.AuditRecordWithRefsProjection
+import com.forge.readfixture.model.ProfileRecord
 import com.forge.readfixture.model.ProfileRecordSearchQuery
 import com.forge.readfixture.model.ProfileRecordWithRefsProjection
 import com.forge.readfixture.model.WorkRecord
@@ -33,7 +34,8 @@ fun main(args: Array<String>) = runBlocking {
     checkProfileReadClient(baseUrl)
     val auditId = checkAuditCreate(baseUrl)
     checkAuditPatch(baseUrl, auditId)
-    checkCollectionDelete(baseUrl, auditId)
+    val profileId = checkProfileWrite(baseUrl)
+    checkCollectionDelete(baseUrl, auditId, profileId)
     val created = checkScalarCreate(baseUrl)
     checkScalarPatch(baseUrl, created)
     checkScalarDelete(baseUrl, created)
@@ -102,7 +104,34 @@ private suspend fun checkScalarCreate(baseUrl: String): String {
     return id
 }
 
-private suspend fun checkCollectionDelete(baseUrl: String, auditId: String) {
+private suspend fun checkProfileWrite(baseUrl: String): String {
+    val profiles = ProfileRecordApiClient(baseUrl)
+    val labels = mapOf("literal.key" to "", "\$literal" to "kept")
+    val data = ProfileRecord(label = "kotlin-map-created", tenantId = "alpha", labels = labels, counts = mapOf("hidden" to 7L))
+    val created = profiles.createProfileRecord(ProfileRecordApiClient.SaveProfileRecordParams(data))
+    val id = assertNotNull(created.data.id)
+    assertEquals(24, id.length)
+    assertEquals(labels, created.data.labels)
+    assertEquals("worker:mixed-fixture", created.data.created?.actorId)
+    assertNull(created.data.counts)
+
+    val patched = ProfileRecordApiClient.withTransport(baseUrl, patchTransport(fixtureAuthorization))
+    val replacement = mapOf("substitute.key" to "value", "\$next" to "")
+    val params = ProfileRecordApiClient.SaveProfileRecordParams(ProfileRecord(id = id, labels = replacement))
+    val result = patched.updateProfileRecord(params)
+    assertEquals(id, result.data.id)
+    assertEquals(replacement, result.data.labels)
+    assertEquals("worker:mixed-fixture", result.data.updated?.actorId)
+    assertNull(patched.updateProfileRecord(params).data.updated)
+    val projection = ProfileRecordWithRefsProjection(id = true, labels = true, counts = true)
+    val selected = profiles.selectProfileRecordById(ProfileRecordApiClient.SelectProfileRecordByIdParams(id, projection))
+    assertEquals(replacement, selected.profileRecord.labels)
+    assertNull(selected.profileRecord.counts)
+    println("Mixed Kotlin scalar-map Create and PATCH passed over HTTP")
+    return id
+}
+
+private suspend fun checkCollectionDelete(baseUrl: String, auditId: String, profileId: String) {
     val audit = AuditRecordApiClient(baseUrl)
     audit.deleteAuditRecord(AuditRecordApiClient.DeleteAuditRecordParams(auditId))
     val absentAudit = assertFailsWith<ApiError> {
@@ -111,7 +140,6 @@ private suspend fun checkCollectionDelete(baseUrl: String, auditId: String) {
     assertEquals("NOT_FOUND", absentAudit.message?.trim())
 
     val profiles = ProfileRecordApiClient(baseUrl)
-    val profileId = "000000000000000000000005"
     profiles.deleteProfileRecord(ProfileRecordApiClient.DeleteProfileRecordParams(profileId))
     val absentProfile = assertFailsWith<ApiError> {
         profiles.selectProfileRecordById(ProfileRecordApiClient.SelectProfileRecordByIdParams(profileId))

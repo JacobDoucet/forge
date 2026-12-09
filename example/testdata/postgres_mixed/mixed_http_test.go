@@ -309,8 +309,8 @@ func TestMixedHTTPReads(t *testing.T) {
 				t.Fatalf("%s returned %d %s", failure.path, got.Code, got.Body.String())
 			}
 		}
-		if response := request(http.MethodPost, "/profiles/create", "{}"); response.Code != http.StatusNotFound {
-			t.Fatalf("unexpected profile write route response: %d", response.Code)
+		if response := request(http.MethodPost, "/directory/create", "{}"); response.Code != http.StatusNotFound {
+			t.Fatalf("unexpected GET-only directory write route response: %d", response.Code)
 		}
 	})
 	t.Run("auditRecord native-array Create", func(t *testing.T) {
@@ -526,6 +526,127 @@ func TestMixedHTTPReads(t *testing.T) {
 		}
 		if response := request(http.MethodDelete, "/directory/delete/"+mixedReadFirstID, ""); response.Code != http.StatusNotFound {
 			t.Fatalf("unexpected GET-only directory delete route response: %d", response.Code)
+		}
+	})
+	t.Run("profileRecord scalar-map writes", func(t *testing.T) {
+		const exact = int64(9007199254740993)
+		audit := stores["audit"]
+		table := pgx.Identifier{audit.Schema, "profile_records"}.Sanitize()
+		type mutationData struct {
+			Id, Label string
+			Labels    *map[string]string
+			Counts    json.RawMessage
+			Created   *struct{ ActorId string }
+			Updated   *struct{ ActorId string }
+		}
+		checkResponse := func(response *httptest.ResponseRecorder, want map[string]string) mutationData {
+			t.Helper()
+			var payload struct{ Data mutationData }
+			if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil || response.Code != http.StatusOK ||
+				response.Header().Get("Content-Type") != "application/json" || len(payload.Data.Id) != 24 ||
+				len(payload.Data.Counts) != 0 {
+				t.Fatalf("scalar-map write returned %d %s, decode error %v", response.Code, response.Body, err)
+			}
+			if want == nil && payload.Data.Labels != nil ||
+				want != nil && (payload.Data.Labels == nil || !reflect.DeepEqual(*payload.Data.Labels, want)) {
+				t.Fatalf("scalar-map write returned unexpected labels: %s", response.Body)
+			}
+			return payload.Data
+		}
+		checkStored := func(id, wantLabel string, labels map[string]string) string {
+			t.Helper()
+			var label, tenant, trace string
+			var storedLabels map[string]string
+			var storedCounts map[string]int64
+			err := audit.Pool.QueryRow(ctx, `SELECT label,"tenantId",labels,counts,COALESCE(updated::text,'') FROM `+table+" WHERE id=$1", id).
+				Scan(&label, &tenant, &storedLabels, &storedCounts, &trace)
+			if err != nil || label != wantLabel || tenant != "alpha" || !reflect.DeepEqual(storedLabels, labels) ||
+				!reflect.DeepEqual(storedCounts, map[string]int64{"exact": exact}) {
+				t.Fatalf("stored scalar-map row = %q %q %#v %#v, error %v", label, tenant, storedLabels, storedCounts, err)
+			}
+			return trace
+		}
+		literal := map[string]string{"literal.key": "", "$literal": "kept"}
+		var id string
+		for _, sample := range []struct {
+			name, field string
+			want        map[string]string
+		}{
+			{"omitted", "", nil},
+			{"empty", `,"labels":{}`, map[string]string{}},
+			{"literal", `,"labels":{"literal.key":"","$literal":"kept"}`, literal},
+		} {
+			label := "http-map-" + sample.name
+			body := fmt.Sprintf(`{"data":{"label":%q,"tenantId":"alpha","counts":{"exact":%d}%s}}`, label, exact, sample.field)
+			created := checkResponse(request(http.MethodPost, "/profiles/create", body), sample.want)
+			if created.Label != label || created.Created == nil || created.Created.ActorId != (&tenantActor{}).GetActorId() {
+				t.Fatalf("scalar-map Create returned %+v", created)
+			}
+			checkStored(created.Id, label, sample.want)
+			if sample.name == "literal" {
+				id = created.Id
+			}
+		}
+		for _, denied := range []struct {
+			method, path, body, code string
+			status                   int
+		}{
+			{http.MethodPost, "/profiles/create", `{"data":{"label":"http-map-denied","tenantId":"beta","labels":{}}}`, "UNAUTHORIZED", http.StatusUnauthorized},
+			{http.MethodPatch, "/profiles/update", fmt.Sprintf(`{"data":{"id":%q,"counts":{"exact":5}}}`, id), "UNAUTHORIZED", http.StatusUnauthorized},
+			{http.MethodPatch, "/profiles/update", fmt.Sprintf(`{"data":{"id":%q,"labels":{}}}`, mixedReadForeignID), "NOT_FOUND", http.StatusNotFound},
+		} {
+			response := request(denied.method, denied.path, denied.body)
+			if response.Code != denied.status || strings.TrimSpace(response.Body.String()) != denied.code {
+				t.Fatalf("%s %s returned %d %s", denied.method, denied.path, response.Code, response.Body)
+			}
+		}
+		if checkStored(id, "http-map-literal", literal) != "" {
+			t.Fatal("rejected scalar-map PATCH changed the stored trace")
+		}
+		var deniedCreates, intactForeign int
+		if err := audit.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE label='http-map-denied'),
+			count(*) FILTER (WHERE id=$1 AND "tenantId"='beta' AND labels='{"$key":"foreign"}'::jsonb) FROM `+table, mixedReadForeignID).
+			Scan(&deniedCreates, &intactForeign); err != nil || deniedCreates != 0 || intactForeign != 1 {
+			t.Fatalf("denied map writes left denied Creates=%d and intact foreign rows=%d, error %v", deniedCreates, intactForeign, err)
+		}
+		const revised = "http-map-patched"
+		patch := func(fields string, want map[string]string, modified bool) {
+			t.Helper()
+			response := request(http.MethodPatch, "/profiles/update", fmt.Sprintf(`{"data":{"id":%q%s}}`, id, fields))
+			value := checkResponse(response, want)
+			if value.Id != id || (value.Updated != nil) != modified ||
+				modified && value.Updated.ActorId != (&tenantActor{}).GetActorId() {
+				t.Fatalf("scalar-map PATCH returned %+v", value)
+			}
+		}
+		patch(`,"label":"http-map-patched","tenantId":"beta"`, nil, true)
+		checkStored(id, revised, literal)
+		for _, sample := range []struct {
+			field string
+			want  map[string]string
+		}{
+			{`,"labels":{}`, map[string]string{}},
+			{`,"labels":{"next.key":"value","$next":""}`, map[string]string{"next.key": "value", "$next": ""}},
+		} {
+			patch(sample.field, sample.want, true)
+			trace := checkStored(id, revised, sample.want)
+			patch(sample.field, sample.want, false)
+			if checkStored(id, revised, sample.want) != trace {
+				t.Fatal("unchanged scalar-map PATCH changed the stored trace")
+			}
+			selected := request(http.MethodPost, "/profiles/id/"+id, `{"projection":{"id":true,"labels":true,"counts":true}}`)
+			var readback struct {
+				ProfileRecord struct {
+					Id     string
+					Labels map[string]string
+					Counts json.RawMessage
+				}
+			}
+			if err := json.Unmarshal(selected.Body.Bytes(), &readback); err != nil || selected.Code != http.StatusOK ||
+				readback.ProfileRecord.Id != id || !reflect.DeepEqual(readback.ProfileRecord.Labels, sample.want) ||
+				len(readback.ProfileRecord.Counts) != 0 {
+				t.Fatalf("scalar-map readback returned %d %s, decode error %v", selected.Code, selected.Body, err)
+			}
 		}
 	})
 	t.Run("workRecord scalar Create", func(t *testing.T) {
@@ -774,7 +895,8 @@ func TestMixedHTTPReads(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if (r.URL.Path == "/work/create" || r.URL.Path == "/work/update" || r.URL.Path == "/audit/update") &&
+				if (r.URL.Path == "/work/create" || r.URL.Path == "/work/update" || r.URL.Path == "/audit/update" ||
+					r.URL.Path == "/profiles/update") &&
 					r.Header.Get("Authorization") != "Bearer forge-kotlin-fixture" {
 					http.Error(w, "UNAUTHORIZED", http.StatusUnauthorized)
 					return
