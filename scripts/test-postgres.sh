@@ -40,4 +40,7 @@ if [[ -n "${FORGE_TEST_MIXED_MONGO_URI:-}" ]]; then
   if [[ -f "$frontend_dependencies/typescript/bin/tsc" ]]; then
     FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-mixed-typescript.sh" "$forge_build/forge" "$frontend_dependencies"
   fi
+  if command -v gradle >/dev/null && command -v java >/dev/null; then
+    FORGE_TEST_SCHEMA_POSTGRES_PORT="$port" bash "$root/scripts/test-mixed-kotlin.sh" "$forge_build/forge"
+  fi
 fi

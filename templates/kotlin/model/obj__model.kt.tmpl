@@ -25,7 +25,7 @@ class {{ $object.Name }}
 {{- end }}
 
 {{ if $object.IsActor }}
-fun {{ LCC $object.Name }}AsActor({{ LCC $object.Name }}: {{ UCC $object.Name }}) {
+fun {{ LCC $object.Name }}AsActor({{ LCC $object.Name }}: {{ $object.Name }}) {
 
 }
 {{ end }}
