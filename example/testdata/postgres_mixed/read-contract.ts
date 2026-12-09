@@ -1,7 +1,7 @@
 import { searchAuditRecords, selectAuditRecordById } from './generated/api/audit-record-endpoints';
 import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
 import { searchProfileRecords, selectProfileRecordByByCode, selectProfileRecordById } from './generated/api/profile-record-endpoints';
-import { createWorkRecord, searchWorkRecords, selectWorkRecordById } from './generated/api/work-record-endpoints';
+import { createWorkRecord, searchWorkRecords, selectWorkRecordById, updateWorkRecord } from './generated/api/work-record-endpoints';
 
 type Equal<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
 type Expect<T extends true> = T;
@@ -10,6 +10,7 @@ type WorkSearch = Parameters<typeof searchWorkRecords>[0];
 type DirectorySearch = Parameters<typeof searchDirectoryRecords>[0];
 type WorkLookup = Parameters<typeof selectWorkRecordById>[0];
 type WorkCreate = Parameters<typeof createWorkRecord>[0];
+type WorkUpdate = Parameters<typeof updateWorkRecord>[0];
 type DirectoryLookup = Parameters<typeof selectDirectoryRecordById>[0];
 type WorkRow = NonNullable<Awaited<ReturnType<typeof searchWorkRecords>>['data']>[number]['workRecord'];
 type DirectoryRow = NonNullable<Awaited<ReturnType<typeof searchDirectoryRecords>>['data']>[number]['directoryRecord'];
@@ -58,3 +59,8 @@ export const scalarCreate = {
     baseUrl: 'https://forge-fixture.invalid',
     data: { label: 'typed create', tenantId: 'alpha', secret: 'hidden' },
 } satisfies WorkCreate;
+
+export const scalarUpdate = {
+    baseUrl: 'https://forge-fixture.invalid',
+    data: { id: '000000000000000000000001', label: 'typed update' },
+} satisfies WorkUpdate;

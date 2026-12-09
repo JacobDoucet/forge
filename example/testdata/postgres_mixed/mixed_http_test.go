@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -345,14 +346,85 @@ func TestMixedHTTPReads(t *testing.T) {
 		if err := work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 4 {
 			t.Fatalf("work schema stored %d rows after accepted and rejected requests: %v", count, err)
 		}
-		for _, route := range []struct{ method, path string }{
-			{http.MethodPatch, "/work/update"},
-			{http.MethodDelete, "/work/delete/" + id},
+		if got := request(http.MethodDelete, "/work/delete/"+id, "{}"); got.Code != http.StatusNotFound {
+			t.Fatalf("unexpected Delete route returned %d", got.Code)
+		}
+	})
+	t.Run("workRecord scalar Update", func(t *testing.T) {
+		create := request(http.MethodPost, "/work/create", `{"data":{"label":"http-update-source","tenantId":"alpha","secret":"original"}}`)
+		var created struct {
+			Data struct{ Id string }
+		}
+		if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil || create.Code != http.StatusOK || len(created.Data.Id) != 24 {
+			t.Fatalf("Update fixture Create returned %d %s, decode error %v", create.Code, create.Body.String(), err)
+		}
+		id := created.Data.Id
+		for _, invalid := range []struct {
+			body, code string
+			status     int
+		}{
+			{`{"data":{"label":"omitted id"}}`, "INVALID_REQUEST", http.StatusBadRequest},
+			{`{"data":{"id":"invalid","label":"malformed id"}}`, "INVALID_REQUEST", http.StatusBadRequest},
+			{fmt.Sprintf(`{"data":{"id":%q,"label":"outside scope"}}`, mixedReadForeignID), "NOT_FOUND", http.StatusNotFound},
+			{`{"data":{"id":"000000000000000000000099","label":"missing row"}}`, "NOT_FOUND", http.StatusNotFound},
+			{fmt.Sprintf(`{"data":{"id":%q,"tenantId":"beta"}}`, id), "INVALID_REQUEST", http.StatusBadRequest},
 		} {
-			got := request(route.method, route.path, "{}")
-			if got.Code != http.StatusNotFound {
-				t.Fatalf("unexpected write route %s returned %d", route.path, got.Code)
+			response := request(http.MethodPatch, "/work/update", invalid.body)
+			if response.Code != invalid.status || strings.TrimSpace(response.Body.String()) != invalid.code {
+				t.Fatalf("invalid scalar Update returned %d %s, want %d %s", response.Code, response.Body.String(), invalid.status, invalid.code)
 			}
+		}
+
+		body := fmt.Sprintf(`{"data":{"id":%q,"label":"http-patched","tenantId":"beta",
+			"created":{"actorId":"forged"},"updated":{"actorId":"forged"}}}`, id)
+		var updated struct{ Data map[string]any }
+		response := request(http.MethodPatch, "/work/update", body)
+		if err := json.Unmarshal(response.Body.Bytes(), &updated); err != nil || response.Code != http.StatusOK ||
+			response.Header().Get("Content-Type") != "application/json" || updated.Data["id"] != id || updated.Data["label"] != "http-patched" ||
+			len(updated.Data) != 4 {
+			t.Fatalf("scalar Update returned %d %s, decode error %v", response.Code, response.Body.String(), err)
+		}
+		actorID := (&tenantActor{}).GetActorId()
+		trace, _ := updated.Data["updated"].(map[string]any)
+		if trace["actorId"] != actorID || !reflect.DeepEqual(updated.Data["updatedByWorker"], trace) {
+			t.Fatalf("scalar Update returned unexpected trace: %v", trace)
+		}
+
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		readStored := func(wantLabel, wantSecret string) string {
+			t.Helper()
+			var label, tenant, secret, creator, updater, updatedJSON string
+			err := work.Pool.QueryRow(ctx, `SELECT label,"tenantId",secret,created->>'actorId',updated->>'actorId',updated::text FROM `+table+" WHERE id=$1", id).
+				Scan(&label, &tenant, &secret, &creator, &updater, &updatedJSON)
+			if err != nil || label != wantLabel || tenant != "alpha" || secret != wantSecret || creator != actorID || updater != actorID {
+				t.Fatalf("stored scalar Update = %q, %q, %q, %q, %q and %v", label, tenant, secret, creator, updater, err)
+			}
+			return updatedJSON
+		}
+		storedTrace := readStored("http-patched", "original")
+		unchanged := request(http.MethodPatch, "/work/update", body)
+		updated.Data = nil
+		if err := json.Unmarshal(unchanged.Body.Bytes(), &updated); err != nil || unchanged.Code != http.StatusOK ||
+			!reflect.DeepEqual(updated.Data, map[string]any{"id": id, "label": "http-patched"}) {
+			t.Fatalf("unchanged scalar Update returned %d %s, decode error %v", unchanged.Code, unchanged.Body.String(), err)
+		}
+		if got := readStored("http-patched", "original"); got != storedTrace {
+			t.Fatalf("unchanged scalar Update changed trace from %s to %s", storedTrace, got)
+		}
+
+		secretPatch := request(http.MethodPatch, "/work/update", fmt.Sprintf(`{"data":{"id":%q,"secret":"replacement"}}`, id))
+		if secretPatch.Code != http.StatusUnauthorized || strings.TrimSpace(secretPatch.Body.String()) != "UNAUTHORIZED" {
+			t.Fatalf("read-protected scalar Update returned %d %s", secretPatch.Code, secretPatch.Body.String())
+		}
+		if got := readStored("http-patched", "original"); got != storedTrace {
+			t.Fatalf("denied scalar Update changed trace from %s to %s", storedTrace, got)
+		}
+		lookup := request(http.MethodPost, "/work/id/"+id, `{"projection":{"id":true,"label":true,"tenantId":true,"secret":true}}`)
+		var row map[string]map[string]any
+		if err := json.Unmarshal(lookup.Body.Bytes(), &row); err != nil || lookup.Code != http.StatusOK ||
+			!reflect.DeepEqual(row["workRecord"], map[string]any{"id": id, "label": "http-patched", "tenantId": "alpha"}) {
+			t.Fatalf("canonical read after scalar Update returned %d %s, decode error %v", lookup.Code, lookup.Body.String(), err)
 		}
 	})
 
