@@ -30,6 +30,7 @@ const (
 	mixedReadSecondID  = "000000000000000000000002"
 	mixedReadForeignID = "000000000000000000000003"
 	mixedReadArrayID   = "000000000000000000000004"
+	mixedReadMapID     = "000000000000000000000005"
 )
 
 func newMixedReadFixture(t *testing.T, ctx context.Context, options api.PostgresClientOptions) *api.CustomClient {
@@ -60,6 +61,15 @@ func newMixedReadFixture(t *testing.T, ctx context.Context, options api.Postgres
 		($1,'absent','alpha',NULL,ARRAY[7]),($2,'empty','alpha',ARRAY[]::text[],ARRAY[7]),
 		($3,'foreign','beta',ARRAY['kept'],ARRAY[7]),($4,'populated','alpha',ARRAY['kept','','kept'],ARRAY[7])`,
 		mixedReadFirstID, mixedReadSecondID, mixedReadForeignID, mixedReadArrayID); err != nil {
+		t.Fatal(err)
+	}
+	profileTable := pgx.Identifier{audit.Schema, "profile_records"}.Sanitize()
+	if _, err := audit.Pool.Exec(ctx, "INSERT INTO "+profileTable+`(id,label,"tenantId",secret,labels,counts) VALUES
+		($1,'blank','alpha','hidden',NULL,'{"hidden":9007199254740993}'),
+		($2,'blank','alpha','hidden','{}','{"hidden":9007199254740993}'),
+		($3,'matched','beta','hidden','{"$key":"foreign"}','{"hidden":9007199254740993}'),
+		($4,'matched','alpha','hidden','{"$key":"kept","literal.key":""}','{"hidden":9007199254740993}')`,
+		mixedReadFirstID, mixedReadSecondID, mixedReadForeignID, mixedReadMapID); err != nil {
 		t.Fatal(err)
 	}
 	var documents []any
@@ -233,6 +243,62 @@ func TestMixedHTTPReads(t *testing.T) {
 			t.Fatalf("unexpected audit write route response: %d", response.Code)
 		}
 	})
+	t.Run("profileRecord scalar maps", func(t *testing.T) {
+		const mapProjection = `{"projection":{"id":true,"labels":true,"counts":true}}`
+		literal := map[string]any{"$key": "kept", "literal.key": ""}
+		for _, tc := range []struct {
+			id     string
+			labels map[string]any
+		}{
+			{mixedReadFirstID, map[string]any{}},
+			{mixedReadSecondID, map[string]any{}},
+			{mixedReadMapID, literal},
+		} {
+			record := request(http.MethodPost, "/profiles/id/"+tc.id, mapProjection)
+			var payload map[string]map[string]any
+			if err := json.Unmarshal(record.Body.Bytes(), &payload); err != nil || record.Code != http.StatusOK ||
+				!reflect.DeepEqual(payload["profileRecord"], map[string]any{"id": tc.id, "labels": tc.labels}) {
+				t.Fatalf("profile lookup returned %d %s, decode error %v", record.Code, record.Body.String(), err)
+			}
+		}
+		unselected := request(http.MethodPost, "/profiles/id/"+mixedReadMapID, `{"projection":{"id":true}}`)
+		var payload map[string]map[string]any
+		if err := json.Unmarshal(unselected.Body.Bytes(), &payload); err != nil || unselected.Code != http.StatusOK ||
+			!reflect.DeepEqual(payload["profileRecord"], map[string]any{"id": mixedReadMapID}) {
+			t.Fatalf("unselected profile maps returned %d %s, decode error %v", unselected.Code, unselected.Body.String(), err)
+		}
+		for _, tc := range []struct {
+			body, id    string
+			total, skip int
+			labels      map[string]any
+		}{
+			{`{"query":{"labelEq":"matched"},"projection":{"id":true,"labels":true,"counts":true},"limit":1}`, mixedReadMapID, 1, 0, literal},
+			{`{"query":{"labelEq":"blank"},"projection":{"id":true,"labels":true,"counts":true},"limit":1,"skip":1}`, mixedReadSecondID, 2, 1, map[string]any{}},
+		} {
+			page := request(http.MethodPost, "/profiles/search", tc.body)
+			var result pageResponse
+			if err := json.Unmarshal(page.Body.Bytes(), &result); err != nil || page.Code != http.StatusOK ||
+				result.Total != tc.total || result.Skip != tc.skip || len(result.Data) != 1 ||
+				!reflect.DeepEqual(result.Data[0]["profileRecord"], map[string]any{"id": tc.id, "labels": tc.labels}) {
+				t.Fatalf("profile Search returned %d %s, decode error %v", page.Code, page.Body.String(), err)
+			}
+		}
+		for _, failure := range []struct {
+			path, body, code string
+			status           int
+		}{
+			{"/profiles/id/" + mixedReadForeignID, mapProjection, "NOT_FOUND", http.StatusNotFound},
+			{"/profiles/search", `{"query":{"secretEq":"hidden"}}`, "UNAUTHORIZED", http.StatusUnauthorized},
+		} {
+			got := request(http.MethodPost, failure.path, failure.body)
+			if got.Code != failure.status || strings.TrimSpace(got.Body.String()) != failure.code {
+				t.Fatalf("%s returned %d %s", failure.path, got.Code, got.Body.String())
+			}
+		}
+		if response := request(http.MethodPost, "/profiles/create", "{}"); response.Code != http.StatusNotFound {
+			t.Fatalf("unexpected profile write route response: %d", response.Code)
+		}
+	})
 
 	if wire := os.Getenv("FORGE_TEST_MIXED_TYPESCRIPT_WIRE"); wire != "" {
 		t.Run("TypeScript clients", func(t *testing.T) {
@@ -243,6 +309,7 @@ func TestMixedHTTPReads(t *testing.T) {
 				filepath.Join(wire, "api", "work-record-endpoints.js"),
 				filepath.Join(wire, "api", "directory-record-endpoints.js"),
 				filepath.Join(wire, "api", "audit-record-endpoints.js"),
+				filepath.Join(wire, "api", "profile-record-endpoints.js"),
 				server.URL,
 			)
 			output, err := command.CombinedOutput()

@@ -254,6 +254,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 				types.Field{Name: "counts", Type: "KeyVal<int64>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 			),
 			Collection:  []types.Collection{{Type: "postgres", Name: "profile_records", Store: "audit"}},
+			HTTP:        types.ObjectHTTPDef{Endpoint: "profiles", Methods: []string{"GET"}},
 			Permissions: permissions,
 			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		}, types.Object{

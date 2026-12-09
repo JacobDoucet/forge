@@ -11,8 +11,12 @@ const {
     searchAuditRecords,
     selectAuditRecordById,
 } = require(process.argv[4]);
+const {
+    searchProfileRecords,
+    selectProfileRecordById,
+} = require(process.argv[5]);
 
-const serviceUrl = process.argv[5];
+const serviceUrl = process.argv[6];
 const baseUrl = serviceUrl ?? 'https://forge-fixture.invalid';
 const first = '000000000000000000000001';
 const projection = { id: true, label: true, secret: true };
@@ -70,22 +74,24 @@ async function main() {
     await checkAdapter(searchWorkRecords, selectWorkRecordById, '/work', 'workRecord');
     await checkAdapter(searchDirectoryRecords, selectDirectoryRecordById, '/directory', 'directoryRecord');
     await checkAuditAdapter();
+    await checkProfileAdapter();
     process.stdout.write(serviceUrl ? 'Mixed TypeScript clients passed over HTTP\n' : 'Mixed TypeScript read contracts verified\n');
+}
+
+function mockPost(path, body, payload) {
+    if (serviceUrl) return;
+    global.fetch = async (url, options) => {
+        assert.equal(url, baseUrl + path);
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), body);
+        return Response.json(payload);
+    };
 }
 
 async function checkAuditAdapter() {
     const populated = '000000000000000000000004';
     const arrays = { id: true, tags: true, samples: true };
     const tags = ['kept', '', 'kept'];
-    const mockPost = (path, body, payload) => {
-        if (serviceUrl) return;
-        global.fetch = async (url, options) => {
-            assert.equal(url, baseUrl + path);
-            assert.equal(options.method, 'POST');
-            assert.deepEqual(JSON.parse(options.body), body);
-            return Response.json(payload);
-        };
-    };
     const request = { query: { tagsEq: 'kept' }, projection: arrays, limit: 1 };
     const expected = { data: [{ auditRecord: { id: populated, tags } }], total: 1, skip: 0, metadata: {} };
     mockPost('/audit/search', request, expected);
@@ -110,6 +116,38 @@ async function checkAuditAdapter() {
     await assert.rejects(
         searchAuditRecords({ baseUrl, query: { samplesEq: 7 } }),
         { name: 'ApiError', code: 'UNAUTHORIZED' },
+    );
+}
+
+async function checkProfileAdapter() {
+    const populated = '000000000000000000000005';
+    const maps = { id: true, labels: true, counts: true };
+    const labels = { '$key': 'kept', 'literal.key': '' };
+    const request = { query: { labelEq: 'matched' }, projection: maps, limit: 1 };
+    const expected = { data: [{ profileRecord: { id: populated, labels } }], total: 1, skip: 0, metadata: {} };
+    mockPost('/profiles/search', request, expected);
+    assert.deepEqual(await searchProfileRecords({ baseUrl, ...request }), expected);
+
+    for (const [id, selectedLabels] of [
+        [first, {}],
+        ['000000000000000000000002', {}],
+        [populated, labels],
+    ]) {
+        const record = { profileRecord: { id, labels: selectedLabels } };
+        mockPost('/profiles/id/' + id, { projection: maps }, record);
+        assert.deepEqual(await selectProfileRecordById({ baseUrl, id, projection: maps }), record);
+    }
+    const idOnly = { id: true };
+    const unselected = { profileRecord: { id: populated } };
+    mockPost('/profiles/id/' + populated, { projection: idOnly }, unselected);
+    assert.deepEqual(await selectProfileRecordById({ baseUrl, id: populated, projection: idOnly }), unselected);
+
+    if (!serviceUrl) {
+        global.fetch = async () => new Response('NOT_FOUND\n', { status: 404 });
+    }
+    await assert.rejects(
+        selectProfileRecordById({ baseUrl, id: '000000000000000000000003', projection: maps }),
+        { name: 'ApiError', code: 'NOT_FOUND' },
     );
 }
 

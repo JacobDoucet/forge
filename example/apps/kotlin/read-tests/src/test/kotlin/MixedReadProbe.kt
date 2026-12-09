@@ -1,8 +1,12 @@
 import com.forge.readfixture.api.ApiError
 import com.forge.readfixture.api.AuditRecordApiClient
+import com.forge.readfixture.api.ProfileRecordApiClient
 import com.forge.readfixture.api.SearchAuditRecordsParams
+import com.forge.readfixture.api.SearchProfileRecordsParams
 import com.forge.readfixture.model.AuditRecordSearchQuery
 import com.forge.readfixture.model.AuditRecordWithRefsProjection
+import com.forge.readfixture.model.ProfileRecordSearchQuery
+import com.forge.readfixture.model.ProfileRecordWithRefsProjection
 import kotlinx.coroutines.runBlocking
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -12,7 +16,44 @@ fun main(args: Array<String>) = runBlocking {
     val baseUrl = args.single()
     checkReadClients(baseUrl)
     checkAuditReadClient(baseUrl)
+    checkProfileReadClient(baseUrl)
     println("Mixed Kotlin clients passed over HTTP")
+}
+
+private suspend fun checkProfileReadClient(baseUrl: String) {
+    val profiles = ProfileRecordApiClient(baseUrl)
+    val projection = ProfileRecordWithRefsProjection(id = true, labels = true, counts = true)
+    val populated = "000000000000000000000005"
+    val literal = mapOf("\$key" to "kept", "literal.key" to "")
+    val page = profiles.searchProfileRecords(SearchProfileRecordsParams(
+        query = ProfileRecordSearchQuery(labelEq = "matched"),
+        projection = projection,
+        limit = 1,
+    ))
+    assertEquals(1, page.count)
+    assertEquals(0, page.skip)
+    assertEquals(populated, page.data.single().profileRecord.id)
+    assertEquals(literal, page.data.single().profileRecord.labels)
+    assertNull(page.data.single().profileRecord.counts)
+
+    for ((id, labels) in listOf(
+        "000000000000000000000001" to emptyMap(),
+        "000000000000000000000002" to emptyMap(),
+        populated to literal,
+    )) {
+        val selected = profiles.selectProfileRecordById(ProfileRecordApiClient.SelectProfileRecordByIdParams(id, projection))
+        assertEquals(id, selected.profileRecord.id)
+        assertEquals(labels, selected.profileRecord.labels)
+        assertNull(selected.profileRecord.counts)
+    }
+    val unselected = profiles.selectProfileRecordById(
+        ProfileRecordApiClient.SelectProfileRecordByIdParams(populated, ProfileRecordWithRefsProjection(id = true)),
+    )
+    assertNull(unselected.profileRecord.labels)
+    val missing = assertFailsWith<ApiError> {
+        profiles.selectProfileRecordById(ProfileRecordApiClient.SelectProfileRecordByIdParams("000000000000000000000003", projection))
+    }
+    assertEquals("NOT_FOUND", missing.message?.trim())
 }
 
 private suspend fun checkAuditReadClient(baseUrl: String) {

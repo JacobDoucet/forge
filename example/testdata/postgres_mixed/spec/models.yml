@@ -96,6 +96,9 @@ objects:
           - field: label
             op: present
   - name: ProfileRecord
+    http:
+      endpoint: profiles
+      methods: [GET]
     fields:
       - *recordLabel
       - *recordTenant

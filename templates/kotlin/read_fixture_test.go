@@ -27,12 +27,13 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, model := range []struct {
-		name, endpoint string
-		engine         types.StoreEngine
+		name, endpoint, store string
+		engine                types.StoreEngine
 	}{
-		{"WorkRecord", "work", types.StorePostgres},
-		{"DirectoryRecord", "directory", types.StoreMongo},
-		{"AuditRecord", "audit", types.StorePostgres},
+		{"WorkRecord", "work", "work", types.StorePostgres},
+		{"DirectoryRecord", "directory", "directory", types.StoreMongo},
+		{"AuditRecord", "audit", "audit", types.StorePostgres},
+		{"ProfileRecord", "profiles", "audit", types.StorePostgres},
 	} {
 		object := types.Object{
 			Name: model.name,
@@ -41,12 +42,16 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 				{Name: "tenantId", Type: "string", Required: true},
 				{Name: "secret", Type: "string"},
 			},
-			Collection: []types.Collection{{Type: string(model.engine), Store: model.endpoint, Name: "records"}},
+			Collection: []types.Collection{{Type: string(model.engine), Store: model.store, Name: "records"}},
 			HTTP:       types.ObjectHTTPDef{Endpoint: model.endpoint, Methods: []string{"GET"}},
 		}
-		if model.name == "AuditRecord" {
+		switch model.name {
+		case "AuditRecord":
 			object.Fields = append(object.Fields, types.Field{Name: "tags", Type: "List<string>"}, types.Field{Name: "samples", Type: "List<int64>"})
-		} else {
+		case "ProfileRecord":
+			object.Collection[0].Name = "profile_records"
+			object.Fields = append(object.Fields, types.Field{Name: "labels", Type: "KeyVal<string>"}, types.Field{Name: "counts", Type: "KeyVal<int64>"})
+		default:
 			object.Indexes = []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}}
 		}
 		if err := registry.RegisterObject(object); err != nil {
