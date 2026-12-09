@@ -17,25 +17,26 @@ var postgresCreateTemplate string
 
 type postgresCreateField struct {
 	GoName, LogicalName   string
+	MapValue, MapStorage  string
 	Array, Int, Timestamp bool
 }
 
 type postgresCreatePlan struct {
-	Package, Model, PkgRoot string
-	Fields                  []postgresCreateField
-	ScopeFields             []string
-	HasArrays, HasRequired  bool
+	Package, Model, PkgRoot         string
+	Fields                          []postgresCreateField
+	ScopeFields                     []string
+	HasArrays, HasMaps, HasRequired bool
 }
 
 func renderPostgresCreate(params GenParams, table postgres.Table, record postgresRecordPlan) ([]byte, error) {
-	if !record.SupportsInsert || record.HasMaps || record.HasDocuments {
+	if !record.SupportsInsert || record.HasDocuments || record.HasArrays && record.HasMaps {
 		return nil, nil
 	}
 	obj, ok := params.Registry.Get(table.Model)
 	if !ok {
 		return nil, fmt.Errorf("missing model in registry")
 	}
-	if record.HasArrays && len(obj.ListRefFields()) != 0 {
+	if (record.HasArrays || record.HasMaps) && len(obj.ListRefFields()) != 0 {
 		return nil, nil
 	}
 	// The shared read predicate combines role scopes by field. Evaluate only
@@ -45,6 +46,7 @@ func renderPostgresCreate(params GenParams, table postgres.Table, record postgre
 	}
 	plan := postgresCreatePlan{
 		Package: record.Package + "_api", Model: record.Package, PkgRoot: params.PkgRoot, HasArrays: record.HasArrays,
+		HasMaps: record.HasMaps,
 	}
 	for _, rule := range obj.Abac {
 		field, found := obj.GetField(rule.Field)
@@ -59,11 +61,19 @@ func renderPostgresCreate(params GenParams, table postgres.Table, record postgre
 			return nil, fmt.Errorf("missing logical field %q", stored.Name)
 		}
 		valueType := field.Type
+		var mapValue, mapStorage string
 		if stored.Array {
 			valueType, _ = field.ParseList()
+		} else if stored.Map {
+			valueType, _ = field.ParseKeyVal()
+			if _, supported := plainPostgresMapNormalizer(valueType); !supported || stored.DocumentPackage != "" {
+				return nil, nil
+			}
+			mapValue, mapStorage = valueType, stored.Type
 		}
 		plan.Fields = append(plan.Fields, postgresCreateField{
 			GoName: stored.GoName, LogicalName: stored.Name, Array: stored.Array,
+			MapValue: mapValue, MapStorage: mapStorage,
 			Int: valueType == string(types.FieldTypeInt), Timestamp: valueType == string(types.FieldTypeTimestamp),
 		})
 		plan.HasRequired = plan.HasRequired || field.Required

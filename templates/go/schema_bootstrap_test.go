@@ -150,6 +150,10 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		len(generated["generated/scoped_array_record_api/postgres_create.go"]) == 0 {
 		t.Fatal("Go generator did not emit authorized single and batch Create for native-array models")
 	}
+	if len(generated["generated/scoped_map_record_api/postgres_create.go"]) == 0 ||
+		len(generated["generated/scoped_map_record_api/batch_create.go"]) == 0 {
+		t.Fatal("Go generator did not emit authorized single and batch Create for plain scalar maps")
+	}
 	for _, model := range []string{"actor_trace", "nested_settings", "unreferenced_leaf"} {
 		if len(generated[embeddedPath+model+"/scalar.go"]) != 0 {
 			t.Errorf("unexpected scalar embedded document codec for %s", model)
@@ -225,6 +229,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/scoped_array_record_api/array_lookup_test.go":                        "array_lookup_test.go",
 			"generated/scoped_map_record_api/map_lookup_test.go":                            "map_lookup_test.go",
 			"generated/scoped_map_record_api/map_update_test.go":                            "map_update_test.go",
+			"generated/scoped_map_record_api/map_create_test.go":                            "map_create_test.go",
 			"generated/mixed_collection_record_api/mixed_collection_lookup_test.go":         "mixed_collection_lookup_test.go",
 			"generated/combined_read_record_api/combined_lookup_test.go":                    "combined_lookup_test.go",
 			"generated/document_map_record_api/document_map_client_test.go":                 "document_map_client_test.go",

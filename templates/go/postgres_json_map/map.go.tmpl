@@ -32,16 +32,25 @@ func EncodeAssignment[T any](normalize func(*T) (*T, error)) func(any) (any, err
         if !ok || value == nil {
             return nil, fmt.Errorf("expected a non-nil scalar map")
         }
-        entries := make(map[string]*T, len(value))
-        for key, element := range value {
-            entries[key] = &element
-        }
-        encoded, err := Encode(entries, normalize)
+        encoded, err := Encode(ScalarEntries(value, func(element T) T { return element }), normalize)
         if err != nil {
             return nil, err
         }
         return postgres_value.JSONBArgument(encoded), nil
     }
+}
+
+// ScalarEntries keeps nil maps absent and copies every present scalar value.
+func ScalarEntries[T, Storage any](value map[string]T, convert func(T) Storage) map[string]*Storage {
+    if value == nil {
+        return nil
+    }
+    entries := make(map[string]*Storage, len(value))
+    for key, element := range value {
+        stored := convert(element)
+        entries[key] = &stored
+    }
+    return entries
 }
 
 // Decode reads a typed object from pgx without converting integers to floats.
