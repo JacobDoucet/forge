@@ -67,6 +67,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			strings.HasPrefix(file.Path, "generated/scoped_array_record/") || strings.HasPrefix(file.Path, "generated/scoped_array_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/scoped_map_record/") || strings.HasPrefix(file.Path, "generated/scoped_map_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/mixed_collection_record/") || strings.HasPrefix(file.Path, "generated/mixed_collection_record_api/") ||
+			strings.HasPrefix(file.Path, "generated/combined_read_record/") || strings.HasPrefix(file.Path, "generated/combined_read_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_search_record/") || strings.HasPrefix(file.Path, "generated/document_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/document_list_search_record/") || strings.HasPrefix(file.Path, "generated/document_list_search_record_api/") ||
 			strings.HasPrefix(file.Path, "generated/map_record/") || strings.HasPrefix(file.Path, "generated/map_record_api/") ||
@@ -145,7 +146,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 	}
 
-	for _, model := range []string{"document_search_record", "collection_search_record", "document_list_search_record"} {
+	for _, model := range []string{"document_search_record", "collection_search_record", "document_list_search_record", "combined_read_record"} {
 		documentRead := generated["generated/"+model+"_api/legacy_search.go"]
 		if !bytes.Contains(documentRead, []byte("func (client *postgresMutationClient) SelectById(")) {
 			t.Errorf("missing PostgreSQL ID lookup for %s", model)
@@ -197,6 +198,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			"generated/scoped_array_record_api/array_lookup_test.go":                        "array_lookup_test.go",
 			"generated/scoped_map_record_api/map_lookup_test.go":                            "map_lookup_test.go",
 			"generated/mixed_collection_record_api/mixed_collection_lookup_test.go":         "mixed_collection_lookup_test.go",
+			"generated/combined_read_record_api/combined_lookup_test.go":                    "combined_lookup_test.go",
 			"generated/internal/postgres_search_fixture/fixture.go":                         "postgres_search_fixture.go",
 		} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
@@ -600,6 +602,16 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "mixed_collection_records", Store: "work"}},
 	}
+	combinedRead := types.Object{
+		Name: "CombinedReadRecord",
+		Fields: []types.Field{
+			{Name: "tags", Type: "List<string>"},
+			{Name: "scores", Type: "KeyVal<int64>"},
+			{Name: "detail", Type: "CollectionSearchDetail"},
+			{Name: "profiles", Type: "List<Document>"},
+		},
+		Collection: []types.Collection{{Name: "combined_read_records", Store: "work"}},
+	}
 	mapRecord := types.Object{
 		Name: "MapRecord",
 		Fields: []types.Field{
@@ -644,7 +656,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},
 		},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +682,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -679,7 +691,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
