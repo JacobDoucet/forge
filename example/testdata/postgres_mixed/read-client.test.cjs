@@ -12,11 +12,13 @@ const {
 } = require(process.argv[3]);
 const {
     createAuditRecord,
+    deleteAuditRecord,
     searchAuditRecords,
     selectAuditRecordById,
     updateAuditRecord,
 } = require(process.argv[4]);
 const {
+    deleteProfileRecord,
     searchProfileRecords,
     selectProfileRecordByByCode,
     selectProfileRecordById,
@@ -83,6 +85,8 @@ async function main() {
     await checkProfileAdapter();
     const auditId = await checkAuditCreate();
     await checkAuditPatch(auditId);
+    await checkCollectionDelete(auditId, '/audit', deleteAuditRecord, selectAuditRecordById);
+    await checkCollectionDelete('000000000000000000000005', '/profiles', deleteProfileRecord, selectProfileRecordById);
     const created = await checkScalarCreate();
     await checkScalarUpdate(created);
     await checkScalarDelete(created);
@@ -124,6 +128,14 @@ async function checkAuditPatch(id) {
     assert.deepEqual(selected.auditRecord.tags, []);
     assert.equal(Object.hasOwn(selected.auditRecord, 'samples'), false);
     if (serviceUrl) process.stdout.write('Mixed TypeScript native-array PATCH passed over HTTP\n');
+}
+
+async function checkCollectionDelete(id, route, remove, selectById) {
+    mockRequest('DELETE', route + '/delete/' + id, undefined, { id, metadata: {} });
+    assert.equal(await remove({ baseUrl, id }), undefined);
+    if (!serviceUrl) global.fetch = async () => new Response('NOT_FOUND\n', { status: 404 });
+    await assert.rejects(selectById({ baseUrl, id }), { name: 'ApiError', code: 'NOT_FOUND' });
+    if (serviceUrl) process.stdout.write(`Mixed TypeScript ${route} DELETE passed over HTTP\n`);
 }
 
 async function checkScalarCreate() {

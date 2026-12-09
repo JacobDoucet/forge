@@ -33,6 +33,7 @@ fun main(args: Array<String>) = runBlocking {
     checkProfileReadClient(baseUrl)
     val auditId = checkAuditCreate(baseUrl)
     checkAuditPatch(baseUrl, auditId)
+    checkCollectionDelete(baseUrl, auditId)
     val created = checkScalarCreate(baseUrl)
     checkScalarPatch(baseUrl, created)
     checkScalarDelete(baseUrl, created)
@@ -99,6 +100,24 @@ private suspend fun checkScalarCreate(baseUrl: String): String {
     }
     assertEquals("UNAUTHORIZED", denied.message?.trim())
     return id
+}
+
+private suspend fun checkCollectionDelete(baseUrl: String, auditId: String) {
+    val audit = AuditRecordApiClient(baseUrl)
+    audit.deleteAuditRecord(AuditRecordApiClient.DeleteAuditRecordParams(auditId))
+    val absentAudit = assertFailsWith<ApiError> {
+        audit.selectAuditRecordById(AuditRecordApiClient.SelectAuditRecordByIdParams(auditId))
+    }
+    assertEquals("NOT_FOUND", absentAudit.message?.trim())
+
+    val profiles = ProfileRecordApiClient(baseUrl)
+    val profileId = "000000000000000000000005"
+    profiles.deleteProfileRecord(ProfileRecordApiClient.DeleteProfileRecordParams(profileId))
+    val absentProfile = assertFailsWith<ApiError> {
+        profiles.selectProfileRecordById(ProfileRecordApiClient.SelectProfileRecordByIdParams(profileId))
+    }
+    assertEquals("NOT_FOUND", absentProfile.message?.trim())
+    println("Mixed Kotlin collection DELETE passed over HTTP")
 }
 
 private fun patchTransport(authorization: String?): RequestTransport {
