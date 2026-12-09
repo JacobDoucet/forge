@@ -218,3 +218,98 @@ func TestGeneratedDirectDocumentSelectById(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedEmbeddedInt64SearchOrdering(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "embedded_int64_sort", trace)[record.StoreName]
+	actor := &documentSearchActor{tenant: "alpha"}
+	const absent = "000000000000000000000001"
+	const negative = "000000000000000000000002"
+	const first = "000000000000000000000003"
+	const tied = "000000000000000000000004"
+	const larger = "000000000000000000000005"
+	const denied = "000000000000000000000006"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,"tenantId",label,detail,"__forge_sort_0")
+        VALUES ($1,'alpha','absent',NULL,'stored'), ($2,'alpha','negative','{"count":-7,"privateCount":4}','stored'),
+               ($3,'alpha','first','{"count":9007199254740992,"privateCount":5}','stored'),
+               ($4,'alpha','tied','{"count":9007199254740992,"privateCount":2}','stored'),
+               ($5,'alpha','larger','{"count":9007199254740993,"privateCount":1}','stored'),
+               ($6,'beta','other tenant','{"count":2,"privateCount":3}','stored')`, absent, negative, first, tied, larger, denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selection := NewProjection(false)
+	selection.Label, selection.ForgeSort0 = true, true
+	rewrite := false
+	before := 0
+	client, err := newPostgresMutationClient(store, MutationHooks{}, Hooks{
+		OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where document_search_record.WhereClause, options QueryOptions) (document_search_record.WhereClause, QueryOptions, error) {
+			before++
+			if rewrite {
+				options.Sort.DetailPrivateCount = 1
+			}
+			return where, options, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		sort        int8
+		limit, skip int
+		want        []string
+	}{
+		{"ascending", 1, 5, 0, []string{absent, negative, first, tied, larger}},
+		{"descending", -1, 5, 0, []string{larger, first, tied, negative, absent}},
+		{"across tie", 1, 2, 2, []string{first, tied}},
+		{"after first tie", 1, 2, 3, []string{tied, larger}},
+		{"exhausted", -1, 2, 6, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, visible, err := client.Search(ctx, actor, document_search_record.WhereClause{}, QueryOptions{
+				Projection: &selection, Sort: document_search_record.SortParams{DetailCount: tc.sort}, Limit: tc.limit, Skip: tc.skip,
+			})
+			got := make([]string, len(page.Data))
+			for i, row := range page.Data {
+				got[i] = row.Id
+				if row.Label == "" || row.ForgeSort0 != "stored" || row.Detail != (document.Model{}) || row.TenantId != "" {
+					t.Fatalf("ordering exposed unselected fields: %+v", row)
+				}
+			}
+			outerSelect, _, _ := strings.Cut(trace.Statement, " FROM observation")
+			if err != nil || page.Total != 5 || page.Skip != tc.skip || visible != selection || !slices.Equal(got, tc.want) ||
+				!strings.Contains(trace.Statement, "pg_catalog.jsonb_extract_path") ||
+				!strings.Contains(trace.Statement, `candidate."__forge_sort_1"`) ||
+				strings.Contains(outerSelect, `"__forge_sort_1"`) || strings.Contains(outerSelect, `candidate."detail"`) {
+				t.Fatalf("Search returned %+v, %+v, %v, IDs %v, SQL %q", page, visible, err, got, trace.Statement)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		sort      document_search_record.SortParams
+		rewrite   bool
+		wantHooks int
+	}{
+		{"direct protected sort", document_search_record.SortParams{DetailPrivateCount: 1}, false, 0},
+		{"hook protected sort", document_search_record.SortParams{DetailCount: 1}, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, rewrite, trace.Statement = 0, tc.rewrite, ""
+			page, visible, err := client.Search(ctx, actor, document_search_record.WhereClause{}, QueryOptions{
+				Projection: &selection, Sort: tc.sort,
+			})
+			if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || before != tc.wantHooks ||
+				page.Data != nil || page.Total != 0 || visible != (Projection{}) || trace.Statement != "" {
+				t.Fatalf("protected sort returned %+v, %+v, %v, hooks %d, SQL %q", page, visible, err, before, trace.Statement)
+			}
+		})
+	}
+}

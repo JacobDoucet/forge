@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/JacobDoucet/forge/internal/postgres"
 	"github.com/JacobDoucet/forge/types"
@@ -54,6 +55,7 @@ type postgresPredicatePlan struct {
 	SearchDocumentMaps      []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
 	SearchScalarMaps        []postgresPredicateField
+	EmbeddedSorts           map[string]string
 	HasPlainSearchMaps      bool
 	HasSearchIntMaps        bool
 	HasSearchIntLists       bool
@@ -191,6 +193,17 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 		field.Writable = !mutationProtected(obj, logical)
 		field.RequiredText = column.Kind == postgres.Text && column.Required
 		plan.Fields = append(plan.Fields, field)
+	}
+	for _, index := range table.Indexes {
+		for _, key := range index.Keys {
+			if len(key.JSONPath) == 0 {
+				continue
+			}
+			if plan.EmbeddedSorts == nil {
+				plan.EmbeddedSorts = make(map[string]string)
+			}
+			plan.EmbeddedSorts[key.Column.String()+"."+strings.Join(key.JSONPath, ".")] = key.SQL()
+		}
 	}
 	plan.Imports = slices.Sorted(maps.Keys(imports))
 	return plan, nil

@@ -197,8 +197,16 @@ type PreparedSearch struct {
     page postgres_read.PagePlan
 }
 
+{{- if .EmbeddedSorts}}
+var embeddedSorts = map[string]string{
+    {{- range $field, $expression := .EmbeddedSorts}}
+    {{quote $field}}: {{quote $expression}},
+    {{- end}}
+}
+{{- end}}
+
 func AuthorizeSearch(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (SearchAuthority, error) {
-    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if or .SearchArrays .PageJSONFields}}readPageColumns{{else}}readAuditColumns{{end}}, {{if .PageMembers}}readPageMembers{{else}}nil{{end}}, postgresAccessPolicy, actor)
+    scope, err := postgres_read.AuthorizeSearch(ctx, store, StoreName, TableName, predicateColumns, searchColumns, {{if or .SearchArrays .PageJSONFields}}readPageColumns{{else}}readAuditColumns{{end}}, {{if .PageMembers}}readPageMembers{{else}}nil{{end}}, {{if .EmbeddedSorts}}embeddedSorts{{else}}nil{{end}}, postgresAccessPolicy, actor)
     return SearchAuthority{scope: scope}, err
 }
 

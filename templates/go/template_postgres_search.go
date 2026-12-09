@@ -122,7 +122,7 @@ func renderPostgresSearchFilter(params GenParams, model types.Object, predicate 
 	plan.Options = options(model, "", "where")
 	for _, field := range templates.ListAllIndexFields(model) {
 		plan.SortOptions = append(plan.SortOptions, sortOption{
-			Property: field.FormatSortParam(), Field: field.Name, Supported: scalar[field.Name],
+			Property: field.FormatSortParam(), Field: field.Name, Supported: scalar[field.Name] || predicate.EmbeddedSorts[field.Name] != "",
 		})
 	}
 
