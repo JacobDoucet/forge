@@ -18,6 +18,17 @@ type PostgresClientOptions struct {
     {{- end}}
 }
 
+func (options PostgresClientOptions) clientOptions() ClientOptions {
+    return ClientOptions{
+        {{- range .Models }}
+        {{ .Model }}: {{ .Package }}_api.ClientOptions{
+            Hooks: options.{{ .Model }}.Hooks,
+            Mutation: &options.{{ .Model }}.Mutation,
+        },
+        {{- end }}
+    }
+}
+
 {{- if .Mixed}}
 
 type postgresStoreBinding struct {
@@ -34,6 +45,12 @@ func BindPostgresStore(binding postgres_schema.StoreBinding) StoreBinding {
 // NewMixedStoreBackedClient validates the engine of each named binding before
 // composing the generated MongoDB and PostgreSQL clients.
 func NewMixedStoreBackedClient(ctx context.Context, bindings StoreBindings, options PostgresClientOptions) (*CustomClient, error) {
+    return NewMixedStoreBackedClientWithOptions(ctx, bindings, options.clientOptions())
+}
+
+// NewMixedStoreBackedClientWithOptions configures clients using the same
+// model options regardless of the engine bound to each named store.
+func NewMixedStoreBackedClientWithOptions(ctx context.Context, bindings StoreBindings, options ClientOptions) (*CustomClient, error) {
     mongoBindings := make(StoreBindings)
     postgresBindings := make(postgres_schema.StoreBindings)
     for name, binding := range bindings {
@@ -50,19 +67,28 @@ func NewMixedStoreBackedClient(ctx context.Context, bindings StoreBindings, opti
     if err != nil {
         return nil, err
     }
-    return composePostgresStoreClients(ctx, composeMongoStoreClients(databases), postgresBindings, options)
+    client, err := composeMongoStoreClients(databases, options)
+    if err != nil {
+        return nil, err
+    }
+    return composePostgresStoreClients(ctx, client, postgresBindings, options)
 }
 {{- else}}
 
 // NewPostgresBackedClient composes generated clients with application-owned
 // PostgreSQL pools. It checks bindings without creating or changing schemas.
 func NewPostgresBackedClient(ctx context.Context, bindings postgres_schema.StoreBindings, options PostgresClientOptions) (*CustomClient, error) {
+    return NewPostgresBackedClientWithOptions(ctx, bindings, options.clientOptions())
+}
+
+// NewPostgresBackedClientWithOptions configures ordinary and typed model clients.
+func NewPostgresBackedClientWithOptions(ctx context.Context, bindings postgres_schema.StoreBindings, options ClientOptions) (*CustomClient, error) {
     client := NewUnimplementedClient()
     return composePostgresStoreClients(ctx, &client, bindings, options)
 }
 {{- end}}
 
-func composePostgresStoreClients(ctx context.Context, client *CustomClient, bindings postgres_schema.StoreBindings, options PostgresClientOptions) (*CustomClient, error) {
+func composePostgresStoreClients(ctx context.Context, client *CustomClient, bindings postgres_schema.StoreBindings, options ClientOptions) (*CustomClient, error) {
     if ctx == nil {
         return nil, fmt.Errorf("PostgreSQL client requires a context")
     }
@@ -79,7 +105,7 @@ func composePostgresStoreClients(ctx context.Context, client *CustomClient, bind
     }
 
     {{- range .Models}}
-    {{.Package}}Client, err := {{.Package}}_api.NewBoundPostgresClient(stores[{{quote .Store}}], options.{{.Model}})
+    {{.Package}}Client, err := {{.Package}}_api.NewBoundPostgresClientWithOptions(stores[{{quote .Store}}], options.{{.Model}})
     if err != nil {
         return nil, fmt.Errorf("configure PostgreSQL model %q: %w", {{quote .Model}}, err)
     }

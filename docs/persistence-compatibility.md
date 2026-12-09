@@ -30,6 +30,8 @@ Optional typed mutations share initial authorization, rewrite verification and a
 
 HTTP and MCP write handlers now use the fields actually supplied by the caller. Omitted optional fields stay absent on Create or keep their stored value on Update. A supplied zero or empty value remains selected. Both stores use the same MCP decoder for exact integer arguments, including integer-equivalent exponent spellings. The existing TypeScript wire type remains JavaScript `number`. The full signed `int64` range is available only through clients that preserve the original digits. [Sparse transport decoding #424](https://github.com/JacobDoucet/forge/issues/424)
 
+Named-store composition can use the same per-model options on both bindings. Ordinary hooks are configured without opting in to typed mutations. A non-nil typed mutation configuration makes the optional capability discoverable through the same generated helper. The earlier constructors retain their original discovery and hook configuration behavior. [Named-store lifecycle options #426](https://github.com/JacobDoucet/forge/issues/426)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

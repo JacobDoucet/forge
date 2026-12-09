@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/actor_role"
+	"example.com/forge-bootstrap-fixture/generated/api"
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/http_server"
@@ -704,7 +705,7 @@ func TestStoreEngineContractTypedMutationLifecycle(t *testing.T) {
 	callbackErr := errors.New("typed observer failed")
 	var mode string
 	var observed []mutation.Outcome
-	root, readStored, _, _ := bindContractTypedFixture(t, ctx, &work_record_api.MutationHooks{
+	root, readStored, _, _ := bindContractOptionsFixture(t, ctx, &api.ClientOptions{WorkRecord: work_record_api.ClientOptions{Mutation: &work_record_api.MutationHooks{
 		Before: func(_ context.Context, actor permissions.Actor, request work_record_api.MutationRequest) (work_record_api.MutationRequest, error) {
 			switch mode {
 			case "reject rewritten field":
@@ -725,7 +726,7 @@ func TestStoreEngineContractTypedMutationLifecycle(t *testing.T) {
 			}
 			return nil
 		},
-	})
+	}}})
 	client, err := work_record_api.AsMutationClient(root.WorkRecord())
 	if err != nil {
 		t.Fatal(err)
@@ -856,5 +857,43 @@ func TestStoreEngineContractSparseTransports(t *testing.T) {
 	final, _, err := client.SelectById(ctx, actor, work_record.SelectByIdQuery{Id: viaMCP.Id}, work_record_api.NewProjection(true))
 	if err != nil || !slices.Equal(final.Sequences, []int64{-9223372036854775808}) || final.Label != "MCP sparse" || final.TenantId != "alpha" {
 		t.Fatalf("MCP sparse Update changed unrelated fields or rounded an integer: %+v, %v", final, err)
+	}
+}
+
+func TestStoreEngineContractCommonRootOptions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	observed := 0
+	options := api.ClientOptions{
+		WorkRecord: work_record_api.ClientOptions{Hooks: []work_record_api.Hooks{{
+			OnBeforeUpdate: func(_ context.Context, _ permissions.Actor, m work_record.Model, p work_record.Projection) (work_record.Model, work_record.Projection, error) {
+				m.Label = "configured lifecycle"
+				return m, p, nil
+			},
+			OnUpdate: func(_ context.Context, _ permissions.Actor, m work_record.Model, p work_record.Projection, err error) error {
+				if err != nil || !p.Updated || m.Label != "configured lifecycle" {
+					t.Fatalf("configured completion received %+v %+v %v", m, p, err)
+				}
+				observed++
+				return nil
+			},
+		}}},
+	}
+	root, readStored, _, mutated := bindContractOptionsFixture(t, ctx, &options)
+	if mutated {
+		t.Fatal("root options exposed typed mutation without an explicit opt-in")
+	}
+	actor := &tenantActor{}
+	client := root.WorkRecord()
+	created, _, err := client.Create(ctx, actor, work_record.Model{Label: "options", TenantId: "alpha"}, work_record.Projection{Label: true, TenantId: true})
+	if err != nil || created.Id == "" {
+		t.Fatalf("options fixture Create returned %+v %v", created, err)
+	}
+	updated, _, err := client.Update(ctx, actor, work_record.Model{Id: created.Id, Label: "before rewrite"}, work_record.Projection{Label: true})
+	if err != nil || updated.Label != "configured lifecycle" || observed != 1 {
+		t.Fatalf("configured Update returned %+v %v with %d observers", updated, err, observed)
+	}
+	if got := readStored(created.Id); got.label != "configured lifecycle" || got.updater != actor.GetActorId() {
+		t.Fatalf("configured Update left %+v", got)
 	}
 }
