@@ -313,17 +313,18 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
 		supportsScalarCreate := supportsLookup && create != nil
-		supportsHTTPUpdate := supportsLookup && supportsUpdate
+		supportsScalarUpdate := supportsLookup && supportsUpdate
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
 				!(supportsScalarCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
-				!(supportsHTTPUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
+				!(supportsScalarUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
 				!(supportsLookup && strings.EqualFold(method, string(types.HttpDELETE)))
 		})
 		hasUnsupportedMCPMethods := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.MCPGet)) &&
 				!strings.EqualFold(method, string(types.MCPSearch)) &&
-				!(supportsScalarCreate && strings.EqualFold(method, string(types.MCPCreate)))
+				!(supportsScalarCreate && strings.EqualFold(method, string(types.MCPCreate))) &&
+				!(supportsScalarUpdate && strings.EqualFold(method, string(types.MCPUpdate)))
 		})
 		supportsRootLookup := supportsLookup ||
 			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0)
