@@ -181,4 +181,21 @@ func TestMixedHTTPReads(t *testing.T) {
 			t.Log(strings.TrimSpace(string(output)))
 		})
 	}
+
+	if classpathFile := os.Getenv("FORGE_TEST_MIXED_KOTLIN_CLASSPATH"); classpathFile != "" {
+		t.Run("Kotlin clients", func(t *testing.T) {
+			classpath, err := os.ReadFile(classpathFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(handler)
+			defer server.Close()
+			command := exec.CommandContext(ctx, "java", "-cp", strings.TrimSpace(string(classpath)), "MixedReadProbeKt", server.URL)
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("generated Kotlin clients: %v\n%s", err, output)
+			}
+			t.Log(strings.TrimSpace(string(output)))
+		})
+	}
 }

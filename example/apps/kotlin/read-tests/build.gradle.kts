@@ -36,3 +36,14 @@ tasks.test {
         events("passed", "failed", "skipped")
     }
 }
+
+val liveReadClasspath = layout.buildDirectory.file("live-read-classpath.txt")
+tasks.register("writeLiveReadClasspath") {
+    dependsOn(tasks.testClasses)
+    val classpath = sourceSets.named("test").get().runtimeClasspath
+    inputs.files(classpath)
+    outputs.file(liveReadClasspath)
+    doLast {
+        liveReadClasspath.get().asFile.writeText(classpath.asPath)
+    }
+}

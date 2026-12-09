@@ -231,9 +231,6 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		if hasPostgres && !shouldGenGo {
 			return fmt.Errorf("PostgreSQL named stores require Go generation")
 		}
-		if hasPostgres && shouldGenKotlin {
-			return fmt.Errorf("PostgreSQL named stores currently support Go and TypeScript output")
-		}
 		for _, binding := range bindings {
 			if hasPostgres && binding.Model == "Event" && binding.Collection.Type != string(types.StoreMongo) {
 				return fmt.Errorf("PostgreSQL named stores currently require Event in a MongoDB store")

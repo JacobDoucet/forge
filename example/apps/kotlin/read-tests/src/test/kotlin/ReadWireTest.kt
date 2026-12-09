@@ -20,13 +20,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+private const val first = "000000000000000000000001"
+private const val second = "000000000000000000000002"
+private const val foreign = "000000000000000000000003"
 
 class ReadWireTest {
     private data class Request(val path: String, val method: String, val body: String)
-
-    private val first = "000000000000000000000001"
-    private val second = "000000000000000000000002"
-    private val foreign = "000000000000000000000003"
 
     @Test
     fun generatedReadClientsUseTheHttpContract() = runBlocking {
@@ -58,56 +59,14 @@ class ReadWireTest {
         server.start()
         try {
             val baseUrl = "http://127.0.0.1:${server.address.port}"
-            val work = WorkRecordApiClient(baseUrl)
-            val directory = DirectoryRecordApiClient(baseUrl)
-            val workProjection = WorkRecordWithRefsProjection(id = true, label = true, secret = true)
-            val directoryProjection = DirectoryRecordWithRefsProjection(id = true, label = true, secret = true)
-            val labels = listOf("alpha-a", "alpha-b", "foreign")
-
-            val workPage = work.searchWorkRecords(SearchWorkRecordsParams(
-                query = WorkRecordSearchQuery(labelIn = labels),
-                sort = WorkRecordSortParams(label = -1),
-                projection = workProjection,
-                limit = 1,
-                skip = 1,
-            ))
-            val directoryPage = directory.searchDirectoryRecords(SearchDirectoryRecordsParams(
-                query = DirectoryRecordSearchQuery(labelIn = labels),
-                sort = DirectoryRecordSortParams(label = -1),
-                projection = directoryProjection,
-                limit = 1,
-                skip = 1,
-            ))
-            assertEquals(2, workPage.count)
-            assertEquals(2, directoryPage.count)
-            assertEquals(1, workPage.skip)
-            assertEquals(1, directoryPage.skip)
-            assertEquals(first, workPage.data.single().workRecord.id)
-            assertEquals(first, directoryPage.data.single().directoryRecord.id)
+            checkReadClients(baseUrl)
             val expectedSearch = """{"query":{"labelIn":["alpha-a","alpha-b","foreign"]},"sort":{"label":-1},"projection":{"id":true,"label":true,"secret":true},"limit":1,"skip":1}"""
             assertRequest(requests.poll(), "/work/search", expectedSearch)
             assertRequest(requests.poll(), "/directory/search", expectedSearch)
-
-            val selected = work.selectWorkRecordById(WorkRecordApiClient.SelectWorkRecordByIdParams(first, workProjection))
-            assertEquals(first, selected.workRecord.id)
-            assertEquals("alpha-a", selected.workRecord.label)
-            val unique = directory.selectDirectoryRecordByByLabel(
-                DirectoryRecordApiClient.SelectDirectoryRecordByByLabelParams("alpha-b", directoryProjection),
-            )
-            assertEquals(second, unique.directoryRecord.id)
             val expectedLookup = """{"projection":{"id":true,"label":true,"secret":true}}"""
             assertRequest(requests.poll(), "/work/id/$first", expectedLookup)
             assertRequest(requests.poll(), "/directory/label/alpha-b", expectedLookup)
-
-            val missing = assertFailsWith<ApiError> {
-                work.selectWorkRecordById(WorkRecordApiClient.SelectWorkRecordByIdParams(foreign))
-            }
-            assertEquals("NOT_FOUND", missing.message?.trim())
             assertRequest(requests.poll(), "/work/id/$foreign", "{}")
-            val denied = assertFailsWith<ApiError> {
-                work.searchWorkRecords(SearchWorkRecordsParams(query = WorkRecordSearchQuery(secretEq = "hidden")))
-            }
-            assertEquals("UNAUTHORIZED", denied.message?.trim())
             assertRequest(requests.poll(), "/work/search", """{"query":{"secretEq":"hidden"}}""")
         } finally {
             server.stop(0)
@@ -130,4 +89,52 @@ class ReadWireTest {
         assertEquals("POST", recorded.method)
         assertEquals(Json.parseToJsonElement(body), Json.parseToJsonElement(recorded.body))
     }
+}
+
+internal suspend fun checkReadClients(baseUrl: String) {
+    val work = WorkRecordApiClient(baseUrl)
+    val directory = DirectoryRecordApiClient(baseUrl)
+    val workProjection = WorkRecordWithRefsProjection(id = true, label = true, secret = true)
+    val directoryProjection = DirectoryRecordWithRefsProjection(id = true, label = true, secret = true)
+    val labels = listOf("alpha-a", "alpha-b", "foreign")
+
+    val workPage = work.searchWorkRecords(SearchWorkRecordsParams(
+        query = WorkRecordSearchQuery(labelIn = labels),
+        sort = WorkRecordSortParams(label = -1),
+        projection = workProjection,
+        limit = 1,
+        skip = 1,
+    ))
+    val directoryPage = directory.searchDirectoryRecords(SearchDirectoryRecordsParams(
+        query = DirectoryRecordSearchQuery(labelIn = labels),
+        sort = DirectoryRecordSortParams(label = -1),
+        projection = directoryProjection,
+        limit = 1,
+        skip = 1,
+    ))
+    assertEquals(2, workPage.count)
+    assertEquals(2, directoryPage.count)
+    assertEquals(1, workPage.skip)
+    assertEquals(1, directoryPage.skip)
+    assertEquals(first, workPage.data.single().workRecord.id)
+    assertEquals(first, directoryPage.data.single().directoryRecord.id)
+
+    val selected = work.selectWorkRecordById(WorkRecordApiClient.SelectWorkRecordByIdParams(first, workProjection))
+    assertEquals(first, selected.workRecord.id)
+    assertEquals("alpha-a", selected.workRecord.label)
+    assertNull(selected.workRecord.secret)
+    val unique = directory.selectDirectoryRecordByByLabel(
+        DirectoryRecordApiClient.SelectDirectoryRecordByByLabelParams("alpha-b", directoryProjection),
+    )
+    assertEquals(second, unique.directoryRecord.id)
+    assertNull(unique.directoryRecord.secret)
+
+    val missing = assertFailsWith<ApiError> {
+        work.selectWorkRecordById(WorkRecordApiClient.SelectWorkRecordByIdParams(foreign))
+    }
+    assertEquals("NOT_FOUND", missing.message?.trim())
+    val denied = assertFailsWith<ApiError> {
+        work.searchWorkRecords(SearchWorkRecordsParams(query = WorkRecordSearchQuery(secretEq = "hidden")))
+    }
+    assertEquals("UNAUTHORIZED", denied.message?.trim())
 }

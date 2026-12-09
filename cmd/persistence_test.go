@@ -35,8 +35,8 @@ func TestBuildRejectsUnsupportedNamedTopology(t *testing.T) {
 			extraModel: "    mcp:\n      methods: [CREATE]\n", want: "require supported scalar Go models"},
 		{name: "TypeScript without Go", store: "work", eventStore: "directory", omitGo: true,
 			extraConfig: "typescript:\n  outDir: typescript\n", want: "require Go generation"},
-		{name: "Kotlin output", store: "work", eventStore: "directory",
-			extraConfig: "kotlin:\n  outDir: kotlin\n  pkgRoot: example.probe.generated\n", want: "support Go and TypeScript output"},
+		{name: "Kotlin without Go", store: "work", eventStore: "directory", omitGo: true,
+			extraConfig: "kotlin:\n  outDir: kotlin\n  pkgRoot: com.example.probe\n", want: "require Go generation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
