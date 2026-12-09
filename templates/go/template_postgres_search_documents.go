@@ -65,7 +65,7 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 	}
 	var fields []postgresSearchDocumentField
 	for _, leaf := range leaves {
-		if len(leaf.Path) == 0 || leaf.StorageType == "" || leaf.JSONList || leaf.JSONMap || leaf.ProjectionOnly {
+		if len(leaf.Path) == 0 || leaf.StorageType == "" || leaf.ProjectionOnly || (mapElements && (leaf.JSONList || leaf.JSONMap)) {
 			continue
 		}
 		memberRead, ok := documentCollectionMemberRead(element, leaf.Path, registry)
@@ -74,7 +74,7 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 		}
 		leaf.ProjectionOnly, leaf.ListElements, leaf.MapElements = true, listElements, mapElements
 		leaf.Read = mutationMergeGroups(read, memberRead)
-		if listElements && len(leaf.Path) == 1 {
+		if listElements && len(leaf.Path) == 1 && !leaf.JSONList && !leaf.JSONMap {
 			switch leaf.Type {
 			case "pg_catalog.text":
 				leaf.ListScalarMember = leaf.StorageType == "string" || len(leaf.EnumValues) > 0
