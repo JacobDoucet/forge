@@ -169,10 +169,10 @@ func TestFailedOutputPublicationRestoresEarlierChanges(t *testing.T) {
 	before := outputTestSnapshot(t, root)
 	goTarget.files = []templates.OutFile{
 		{Path: filepath.Join(root, "retained.go"), Data: []byte("new version")},
-		{Path: filepath.Join(root, "collision"), Data: []byte("file")},
+		{Path: filepath.Join(root, "collision.go"), Data: []byte("file")},
 	}
 	tsTarget := generatedTarget{name: "typescript", dir: root, files: []templates.OutFile{
-		{Path: filepath.Join(root, "collision", "nested.ts"), Data: []byte("directory")},
+		{Path: filepath.Join(root, "collision.go", "nested.ts"), Data: []byte("directory")},
 	}}
 	if err := reconcileGeneratedOutputs([]generatedTarget{goTarget, tsTarget}, io.Discard); err == nil {
 		t.Fatal("conflicting output tree succeeded")
@@ -198,11 +198,13 @@ func TestGeneratedOutputRejectsUnsafePaths(t *testing.T) {
 	}
 
 	target.files = nil
-	putOutputTestFile(t, filepath.Join(root, ".forge-go-outputs.json"),
-		`{"version":1,"files":{"../protected.go":"`+outputDigest([]byte(original))+`"}}`)
-	if err := reconcileGeneratedOutputs([]generatedTarget{target}, io.Discard); err == nil ||
-		!strings.Contains(err.Error(), "unsafe generated output path") {
-		t.Fatalf("traversal returned %v", err)
+	for _, relative := range []string{"../protected.go", "nested/.git/config.go", "handwritten.ts"} {
+		putOutputTestFile(t, filepath.Join(root, ".forge-go-outputs.json"),
+			`{"version":1,"files":{"`+relative+`":"`+outputDigest([]byte(original))+`"}}`)
+		if err := reconcileGeneratedOutputs([]generatedTarget{target}, io.Discard); err == nil ||
+			!strings.Contains(err.Error(), "generated output path") {
+			t.Fatalf("invalid manifest path %q returned %v", relative, err)
+		}
 	}
 	if data, err := os.ReadFile(protected); err != nil || string(data) != original {
 		t.Fatalf("outside file changed: %q %v", data, err)

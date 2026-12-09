@@ -184,19 +184,38 @@ func (target generatedTarget) outputPath(filename string) (string, string, error
 		return "", "", err
 	}
 	relative = filepath.ToSlash(relative)
-	if err := validateManifestPath(relative); err != nil {
+	if err := validateManifestPath(target.name, relative); err != nil {
 		return "", "", err
 	}
 	return relative, full, nil
 }
 
-func validateManifestPath(relative string) error {
+func validateManifestPath(target, relative string) error {
 	_, err := filepath.Localize(relative)
-	if err != nil || relative == "." || strings.Contains(relative, `\`) ||
-		strings.HasPrefix(strings.SplitN(relative, "/", 2)[0], ".forge-") {
+	if err != nil || relative == "." || strings.Contains(relative, `\`) {
 		return fmt.Errorf("unsafe generated output path %q", relative)
 	}
-	return nil
+	for _, part := range strings.Split(relative, "/") {
+		if strings.HasPrefix(part, ".") {
+			return fmt.Errorf("unsafe hidden generated output path %q", relative)
+		}
+	}
+	extension := path.Ext(relative)
+	switch target {
+	case "go":
+		if extension == ".go" {
+			return nil
+		}
+	case "typescript":
+		if extension == ".ts" || extension == ".tsx" {
+			return nil
+		}
+	case "kotlin":
+		if extension == ".kt" {
+			return nil
+		}
+	}
+	return fmt.Errorf("unexpected %s generated output path %q", target, relative)
 }
 
 func (target generatedTarget) planOutputs(desired map[string]bool) ([]outputChange, *outputChange, []string, error) {
@@ -207,7 +226,7 @@ func (target generatedTarget) planOutputs(desired map[string]bool) ([]outputChan
 	}
 	var prior outputManifest
 	if previous != nil {
-		if err := parseOutputManifest(previous, &prior); err != nil {
+		if err := parseOutputManifest(target.name, previous, &prior); err != nil {
 			return nil, nil, nil, fmt.Errorf("invalid manifest %q: %w", filepath.Join(target.dir, manifestName), err)
 		}
 	}
@@ -284,7 +303,7 @@ func (target generatedTarget) planOutputs(desired map[string]bool) ([]outputChan
 	}, notices, nil
 }
 
-func parseOutputManifest(data []byte, manifest *outputManifest) error {
+func parseOutputManifest(target string, data []byte, manifest *outputManifest) error {
 	if err := json.Unmarshal(data, manifest); err != nil {
 		return err
 	}
@@ -292,7 +311,7 @@ func parseOutputManifest(data []byte, manifest *outputManifest) error {
 		return fmt.Errorf("unsupported version or missing file list")
 	}
 	for relative, hash := range manifest.Files {
-		if err := validateManifestPath(relative); err != nil {
+		if err := validateManifestPath(target, relative); err != nil {
 			return err
 		}
 		decoded, err := hex.DecodeString(hash)
