@@ -227,7 +227,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPPut, mixed boo
 	}
 	if mixed {
 		audit.HTTP = types.ObjectHTTPDef{Endpoint: "audit", Methods: []string{"GET", "POST", "PATCH", "DELETE"}}
-		audit.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}}
+		audit.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH", "CREATE", "UPDATE", "DELETE"}}
 	}
 	if err := registry.RegisterIfActor(worker); err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPPut, mixed boo
 			),
 			Collection:  []types.Collection{{Type: "postgres", Name: "profile_records", Store: "audit"}},
 			HTTP:        types.ObjectHTTPDef{Endpoint: "profiles", Methods: []string{"GET", "POST", "PATCH", "DELETE"}},
-			MCP:         types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}},
+			MCP:         types.ObjectMCPDef{Methods: []string{"GET", "SEARCH", "CREATE", "UPDATE", "DELETE"}},
 			Permissions: permissions,
 			Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 		}

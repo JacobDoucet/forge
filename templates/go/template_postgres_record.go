@@ -339,24 +339,22 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 			files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/legacy_update.go", Data: update})
 		}
-		supportsScalarCreate := supportsLookup && createPlan != nil
-		supportsScalarUpdate := supportsLookup && supportsUpdate
-		supportsHTTPCollectionWrite := len(predicatePlan.LegacyUpdateArrays) != 0 || len(predicatePlan.LegacyUpdateMaps) != 0
-		supportsHTTPCreate := supportsScalarCreate || createPlan != nil && supportsHTTPCollectionWrite
-		supportsHTTPUpdate := supportsScalarUpdate || supportsHTTPCollectionWrite
-		supportsHTTPDelete := supportsLookup || supportsSearchIDLookup && supportsHTTPCollectionWrite
+		supportsCollectionWrite := len(predicatePlan.LegacyUpdateArrays) != 0 || len(predicatePlan.LegacyUpdateMaps) != 0
+		supportsTransportCreate := createPlan != nil && (supportsLookup || supportsCollectionWrite)
+		supportsTransportUpdate := supportsUpdate && (supportsLookup || supportsCollectionWrite)
+		supportsTransportDelete := supportsLookup || supportsSearchIDLookup && supportsCollectionWrite
 		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.HttpGET)) &&
-				!(supportsHTTPCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
-				!(supportsHTTPUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
-				!(supportsHTTPDelete && strings.EqualFold(method, string(types.HttpDELETE)))
+				!(supportsTransportCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
+				!(supportsTransportUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
+				!(supportsTransportDelete && strings.EqualFold(method, string(types.HttpDELETE)))
 		})
 		hasUnsupportedMCPMethods := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
 			return !strings.EqualFold(method, string(types.MCPGet)) &&
 				!strings.EqualFold(method, string(types.MCPSearch)) &&
-				!(supportsScalarCreate && strings.EqualFold(method, string(types.MCPCreate))) &&
-				!(supportsScalarUpdate && strings.EqualFold(method, string(types.MCPUpdate))) &&
-				!(supportsLookup && strings.EqualFold(method, string(types.MCPDelete)))
+				!(supportsTransportCreate && strings.EqualFold(method, string(types.MCPCreate))) &&
+				!(supportsTransportUpdate && strings.EqualFold(method, string(types.MCPUpdate))) &&
+				!(supportsTransportDelete && strings.EqualFold(method, string(types.MCPDelete)))
 		})
 		supportsRootLookup := supportsLookup ||
 			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0 ||

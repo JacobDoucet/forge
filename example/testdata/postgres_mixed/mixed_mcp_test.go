@@ -6,13 +6,16 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/audit_record_api"
 	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/mcp_register"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
+	"example.com/forge-bootstrap-fixture/generated/profile_record_api"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,17 +24,23 @@ import (
 func TestMixedMCPReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
-		OnDelete: func(_ context.Context, _ permissions.Actor, id string, err error) error {
-			if id == mixedReadSecondID {
-				return coded_error.NewUnauthorizedError("fixture veto")
-			}
-			return err
-		},
-	}}}})
+	vetoDelete := func(_ context.Context, _ permissions.Actor, id string, err error) error {
+		if id == mixedReadSecondID {
+			return coded_error.NewUnauthorizedError("fixture veto")
+		}
+		return err
+	}
+	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{
+		WorkRecord:    work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{OnDelete: vetoDelete}}},
+		AuditRecord:   audit_record_api.PostgresClientOptions{Hooks: []audit_record_api.Hooks{{OnDelete: vetoDelete}}},
+		ProfileRecord: profile_record_api.PostgresClientOptions{Hooks: []profile_record_api.Hooks{{OnDelete: vetoDelete}}},
+	})
 	server := mcp.NewServer(&mcp.Implementation{Name: "forge-mixed-fixture", Version: "1"}, nil)
+	var superReader atomic.Bool
 	if err := mcp_register.RegisterTools(server, root, mcp_register.RegisterProps{
-		ResolveActor: func(context.Context) (permissions.Actor, error) { return &tenantActor{}, nil },
+		ResolveActor: func(context.Context) (permissions.Actor, error) {
+			return &tenantActor{super: superReader.Load()}, nil
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +68,11 @@ func TestMixedMCPReads(t *testing.T) {
 	}
 	slices.Sort(names)
 	wantNames := []string{
-		"create_work_record", "delete_work_record",
+		"create_audit_record", "create_profile_record", "create_work_record",
+		"delete_audit_record", "delete_profile_record", "delete_work_record",
 		"get_audit_record", "get_directory_record", "get_profile_record", "get_work_record",
 		"search_audit_records", "search_directory_records", "search_profile_records", "search_work_records",
-		"update_work_record",
+		"update_audit_record", "update_profile_record", "update_work_record",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("registered tools %v, want %v", names, wantNames)
@@ -235,6 +245,181 @@ func TestMixedMCPReads(t *testing.T) {
 		call(t, "get_profile_record", map[string]any{"id": "invalid-id"}, "INVALID_REQUEST")
 		call(t, "search_profile_records", map[string]any{"query": map[string]any{"secretEq": "hidden"}}, "UNAUTHORIZED")
 	})
+	t.Run("exact int64 Search operand", func(t *testing.T) {
+		if result := call(t, "search_work_records", nil, ""); !strings.Contains(result, `"total":2`) {
+			t.Fatalf("MCP Search without arguments returned %s", result)
+		}
+		const low = "000000000000000000000010"
+		const high = "000000000000000000000011"
+		audit := stores["audit"]
+		table := pgx.Identifier{audit.Schema, "records"}.Sanitize()
+		if _, err := audit.Pool.Exec(ctx, "INSERT INTO "+table+
+			` (id,label,"tenantId",samples) VALUES ($1,'exact low','alpha',$3),($2,'exact high','alpha',$4)`,
+			low, high, []int64{9007199254740992}, []int64{9007199254740993}); err != nil {
+			t.Fatal(err)
+		}
+		superReader.Store(true)
+		defer superReader.Store(false)
+		for _, value := range []json.Number{"9007199254740993", "9.007199254740993e15"} {
+			result := call(t, "search_audit_records", map[string]any{
+				"query": map[string]any{"idIn": []string{low, high}, "samplesEq": value},
+				"limit": json.Number("1.0"),
+			}, "")
+			var page pageResponse
+			if err := json.Unmarshal([]byte(result), &page); err != nil || page.Total != 1 ||
+				len(page.Data) != 1 || page.Data[0]["auditRecord"]["id"] != high ||
+				!strings.Contains(result, "9007199254740993") {
+				t.Fatalf("MCP Search rounded an exact int64 operand: %s, decode error %v", result, err)
+			}
+		}
+		call(t, "search_audit_records", map[string]any{"query": map[string]any{
+			"idIn": []string{low, high}, "samplesEq": json.Number("9007199254740993.1"),
+		}}, "INVALID_REQUEST")
+	})
+	for _, tc := range []struct {
+		model, table, field, protected       string
+		empty, replacement, secret, overflow any
+	}{
+		{
+			model: "audit_record", table: "records", field: "tags", protected: "samples",
+			empty: []any{}, replacement: []any{"mcp-array", "", "mcp-array"},
+			secret:   []any{json.Number("9007199254740993"), json.Number("9223372036854775807"), json.Number("-9223372036854775808")},
+			overflow: []any{json.Number("9223372036854775808")},
+		},
+		{
+			model: "profile_record", table: "profile_records", field: "labels", protected: "counts",
+			empty: map[string]any{}, replacement: map[string]any{"literal.key": "", "$literal": "kept"},
+			secret:   map[string]any{"exact": json.Number("9007199254740993"), "min": json.Number("-9223372036854775808"), "max": json.Number("9223372036854775807")},
+			overflow: map[string]any{"invalid": json.Number("9223372036854775808")},
+		},
+	} {
+		t.Run(tc.model+" collection writes", func(t *testing.T) {
+			create, update, remove, get := "create_"+tc.model, "update_"+tc.model, "delete_"+tc.model, "get_"+tc.model
+			audit := stores["audit"]
+			table := pgx.Identifier{audit.Schema, tc.table}.Sanitize()
+			field := pgx.Identifier{tc.field}.Sanitize()
+			protected := pgx.Identifier{tc.protected}.Sanitize()
+			actorID := (&tenantActor{}).GetActorId()
+			record := func(payload string) map[string]any {
+				t.Helper()
+				var value map[string]any
+				err := json.Unmarshal([]byte(payload), &value)
+				if _, exposed := value[tc.protected]; err != nil || exposed {
+					t.Fatalf("collection write or read returned %s, decode error %v", payload, err)
+				}
+				return value
+			}
+			checkStored := func(id, wantLabel string, want any) string {
+				t.Helper()
+				var display []byte
+				var label, tenant, secret, trace string
+				err := audit.Pool.QueryRow(ctx, `SELECT label,"tenantId",to_jsonb(`+field+")::text,to_jsonb("+protected+
+					")::text,COALESCE(updated::text,'') FROM "+table+" WHERE id=$1", id).
+					Scan(&label, &tenant, &display, &secret, &trace)
+				var stored any
+				if display != nil {
+					if err := json.Unmarshal(display, &stored); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var storedProtected any
+				decoder := json.NewDecoder(strings.NewReader(secret))
+				decoder.UseNumber()
+				if decodeErr := decoder.Decode(&storedProtected); decodeErr != nil {
+					t.Fatalf("decode stored protected fixture value: %v, query error %v", decodeErr, err)
+				}
+				if err != nil || label != wantLabel || tenant != "alpha" ||
+					!reflect.DeepEqual(stored, want) || !reflect.DeepEqual(storedProtected, tc.secret) {
+					t.Fatalf("stored collection has label %q, tenant %q, value %#v, protected fixture value %q and error %v",
+						label, tenant, stored, secret, err)
+				}
+				return trace
+			}
+			for _, sample := range []struct {
+				name string
+				want any
+			}{{"omitted", nil}, {"empty", tc.empty}} {
+				label := "mcp-collection-" + sample.name
+				data := map[string]any{"label": label, "tenantId": "alpha", tc.protected: tc.secret}
+				if sample.want != nil {
+					data[tc.field] = sample.want
+				}
+				value := record(call(t, create, map[string]any{"data": data}, ""))
+				id, _ := value["id"].(string)
+				trace, _ := value["created"].(map[string]any)
+				selected, present := value[tc.field]
+				if len(id) != 24 || value["label"] != label || trace["actorId"] != actorID ||
+					present != (sample.want != nil) || !reflect.DeepEqual(selected, sample.want) {
+					t.Fatalf("collection Create returned %+v", value)
+				}
+				if checkStored(id, label, sample.want) != "" {
+					t.Fatal("collection Create wrote an update trace")
+				}
+			}
+			call(t, create, map[string]any{"data": map[string]any{
+				"label": "mcp-denied-collection", "tenantId": "beta", tc.field: tc.empty,
+			}}, "UNAUTHORIZED")
+			call(t, create, map[string]any{"data": map[string]any{
+				"label": "mcp-denied-collection", "tenantId": "alpha", tc.protected: tc.overflow,
+			}}, "INVALID_REQUEST")
+			call(t, create, map[string]any{"data": map[string]any{
+				"label": "mcp-denied-collection", "tenantId": "alpha", tc.field: true,
+			}}, "validating")
+			const label = "mcp-collection-source"
+			created := record(call(t, create, map[string]any{"data": map[string]any{
+				"label": label, "tenantId": "alpha", tc.field: tc.replacement, tc.protected: tc.secret,
+			}}, ""))
+			id, _ := created["id"].(string)
+			if len(id) != 24 || !reflect.DeepEqual(created[tc.field], tc.replacement) {
+				t.Fatalf("collection Update fixture Create returned %+v", created)
+			}
+			call(t, update, map[string]any{"data": map[string]any{"id": id, tc.protected: tc.secret}}, "UNAUTHORIZED")
+			call(t, update, map[string]any{"data": map[string]any{"id": mixedReadForeignID, tc.field: tc.empty}}, "NOT_FOUND")
+			if checkStored(id, label, tc.replacement) != "" {
+				t.Fatal("rejected collection Update changed the stored trace")
+			}
+			const revised = "mcp-collection-patched"
+			sparse := record(call(t, update, map[string]any{"data": map[string]any{"id": id, "label": revised, "tenantId": "beta"}}, ""))
+			if _, selected := sparse[tc.field]; selected || sparse["label"] != revised {
+				t.Fatalf("sparse Update returned %+v", sparse)
+			}
+			checkStored(id, revised, tc.replacement)
+			for _, want := range []any{tc.empty, tc.replacement} {
+				input := map[string]any{"data": map[string]any{"id": id, tc.field: want}}
+				value := record(call(t, update, input, ""))
+				trace, _ := value["updated"].(map[string]any)
+				if value["id"] != id || !reflect.DeepEqual(value[tc.field], want) || trace["actorId"] != actorID {
+					t.Fatalf("collection Update returned %+v", value)
+				}
+				storedTrace := checkStored(id, revised, want)
+				retry := record(call(t, update, input, ""))
+				if !reflect.DeepEqual(retry, map[string]any{"id": id, tc.field: want}) || checkStored(id, revised, want) != storedTrace {
+					t.Fatalf("unchanged collection Update returned %+v or changed the stored trace", retry)
+				}
+				selected := record(call(t, get, map[string]any{"id": id}, ""))
+				if selected["id"] != id || selected["tenantId"] != "alpha" || !reflect.DeepEqual(selected[tc.field], want) {
+					t.Fatalf("collection lookup returned %+v", selected)
+				}
+			}
+			call(t, remove, map[string]any{"id": mixedReadForeignID}, "NOT_FOUND")
+			call(t, remove, map[string]any{"id": mixedReadSecondID}, "UNAUTHORIZED")
+			arguments := map[string]any{"id": id}
+			deleted := record(call(t, remove, arguments, ""))
+			if !reflect.DeepEqual(deleted, map[string]any{"ok": true, "id": id}) {
+				t.Fatalf("collection Delete returned %+v", deleted)
+			}
+			call(t, get, arguments, "NOT_FOUND")
+			call(t, remove, arguments, "NOT_FOUND")
+			var removed, kept, deniedCreates int
+			err := audit.Pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE id=$1), count(*) FILTER (WHERE id IN ($2,$3)), "+
+				"count(*) FILTER (WHERE label=$4) FROM "+table,
+				id, mixedReadForeignID, mixedReadSecondID, "mcp-denied-collection").Scan(&removed, &kept, &deniedCreates)
+			if err != nil || removed != 0 || kept != 2 || deniedCreates != 0 {
+				t.Fatalf("collection storage after Delete has target=%d, preserved=%d and denied Create=%d, error %v",
+					removed, kept, deniedCreates, err)
+			}
+		})
+	}
 	t.Run("workRecord scalar Create", func(t *testing.T) {
 		const tool = "create_work_record"
 		for _, invalid := range []struct {
