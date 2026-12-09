@@ -269,7 +269,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
 		supportsSearch := record.SupportsInsert && len(model.ListRefFields()) == 0 &&
 			supportsPostgresSearchDocuments(record, predicatePlan.PageMembers, embedded)
-		supportsCollectionLookup := supportsSearch && !record.HasDocuments && (record.HasArrays || record.HasMaps)
+		scalarCollections := !record.HasDocuments && (record.HasArrays || record.HasMaps)
+		scalarDocuments := record.HasDocuments && !record.HasArrays && !record.HasMaps &&
+			predicatePlan.HasObjectPageMembers && !predicatePlan.HasPageCollections &&
+			!predicatePlan.HasListPageMembers && !predicatePlan.HasMapPageMembers && len(predicatePlan.SearchDocumentLists) == 0
+		supportsSearchIDLookup := supportsSearch && (scalarCollections || scalarDocuments)
 		var uniqueLookups []postgresUniqueLookup
 		if supportsLookup && supportsSearch {
 			uniqueLookups = planPostgresUniqueLookups(table.Indexes, predicatePlan.Fields)
@@ -277,16 +281,16 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		if supportsLookup || supportsSearch {
 			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
 				postgresPredicatePlan
-				Resource                                                 string
-				SupportsLookup, SupportsCollectionLookup, SupportsSearch bool
-				UniqueLookups                                            []postgresUniqueLookup
+				Resource                                               string
+				SupportsLookup, SupportsSearchIDLookup, SupportsSearch bool
+				UniqueLookups                                          []postgresUniqueLookup
 			}{
-				postgresPredicatePlan:    predicatePlan,
-				Resource:                 utils.LCC(table.Model),
-				SupportsLookup:           supportsLookup,
-				SupportsCollectionLookup: supportsCollectionLookup,
-				SupportsSearch:           supportsSearch,
-				UniqueLookups:            uniqueLookups,
+				postgresPredicatePlan:  predicatePlan,
+				Resource:               utils.LCC(table.Model),
+				SupportsLookup:         supportsLookup,
+				SupportsSearchIDLookup: supportsSearchIDLookup,
+				SupportsSearch:         supportsSearch,
+				UniqueLookups:          uniqueLookups,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("model %q PostgreSQL read client: %w", table.Model, err)
@@ -324,12 +328,12 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			})
 		}
 		mutationClient, err := renderPostgresTemplate("postgres_mutation_client", postgresMutationClientTemplate, struct {
-			Package, PkgRoot                                                                         string
-			SupportsCreate, SupportsLookup, SupportsCollectionLookup, SupportsSearch, SupportsUpdate bool
-			UniqueLookups                                                                            []postgresUniqueLookup
+			Package, PkgRoot                                                                       string
+			SupportsCreate, SupportsLookup, SupportsSearchIDLookup, SupportsSearch, SupportsUpdate bool
+			UniqueLookups                                                                          []postgresUniqueLookup
 		}{
 			Package: record.Package, PkgRoot: params.PkgRoot,
-			SupportsCreate: create != nil, SupportsLookup: supportsLookup, SupportsCollectionLookup: supportsCollectionLookup,
+			SupportsCreate: create != nil, SupportsLookup: supportsLookup, SupportsSearchIDLookup: supportsSearchIDLookup,
 			SupportsSearch: supportsSearch, SupportsUpdate: supportsUpdate, UniqueLookups: uniqueLookups,
 		})
 		if err != nil {
