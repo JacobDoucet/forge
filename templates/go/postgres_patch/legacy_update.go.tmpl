@@ -4,6 +4,9 @@ package {{.Package}}_api
 import (
     "context"
     "errors"
+    {{- if .LegacyUpdateMaps }}
+    "maps"
+    {{- end }}
     {{- if .LegacyUpdateArrays }}
     "slices"
     {{- end }}
@@ -35,7 +38,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         if hook.OnBeforeUpdate == nil {
             continue
         }
-        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .LegacyUpdateArrays}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
+        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .HasLegacyUpdateCollections}}postgresReadHookModel(Model{Model: obj}).Model{{else}}obj{{end}}, projection)
         if err != nil {
             return model.Model{}, model.Projection{}, err
         }
@@ -82,7 +85,7 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         if hook.OnUpdate == nil {
             continue
         }
-        if hookErr := hook.OnUpdate(ctx, actor, {{if .LegacyUpdateArrays}}postgresReadHookModel(Model{Model: value}).Model{{else}}value{{end}}, visible, err); hookErr != nil {
+        if hookErr := hook.OnUpdate(ctx, actor, {{if .HasLegacyUpdateCollections}}postgresReadHookModel(Model{Model: value}).Model{{else}}value{{end}}, visible, err); hookErr != nil {
             if err != nil {
                 return model.Model{}, model.Projection{}, errors.Join(err, hookErr)
             }
@@ -139,11 +142,18 @@ func (client *postgresMutationClient) prepareLegacyUpdate(ctx context.Context, a
     {{- range .LegacyUpdateArrays }}
     if permitted.{{.Accessor}} {
         value.{{.Accessor}} = slices.Clone(obj.{{.Accessor}})
-        request.Operations = append(request.Operations, postgresLegacyArrayAssignment({{quote $.Model}}, {{quote .Name}}, value.{{.Accessor}}))
+        request.Operations = append(request.Operations, postgresLegacyCollectionAssignment({{quote $.Model}}, {{quote .Name}}, value.{{.Accessor}}, value.{{.Accessor}} == nil))
         visible.{{.Accessor}} = true
     }
     {{- end }}
-    patch, err := record.{{if .LegacyUpdateArrays}}PrepareAuthorizedLegacyPatch{{else}}PrepareAuthorizedPatch{{end}}(ctx, client.store, actor, request)
+    {{- range .LegacyUpdateMaps }}
+    if permitted.{{.Accessor}} {
+        value.{{.Accessor}} = maps.Clone(obj.{{.Accessor}})
+        request.Operations = append(request.Operations, postgresLegacyCollectionAssignment({{quote $.Model}}, {{quote .Name}}, value.{{.Accessor}}, value.{{.Accessor}} == nil))
+        visible.{{.Accessor}} = true
+    }
+    {{- end }}
+    patch, err := record.{{if .HasLegacyUpdateCollections}}PrepareAuthorizedLegacyPatch{{else}}PrepareAuthorizedPatch{{end}}(ctx, client.store, actor, request)
     if err != nil {
         return legacyPostgresUpdate{}, err
     }
@@ -155,11 +165,11 @@ func postgresLegacyAssignment[T any](modelName, name string, value T) core.Opera
     return field.Set(value)
 }
 
-{{- if .LegacyUpdateArrays }}
+{{- if .HasLegacyUpdateCollections }}
 
-func postgresLegacyArrayAssignment[T any](modelName, name string, value []T) core.Operation {
-    field := core.NewField[[]T](core.FieldSpec{Model: modelName, Name: name})
-    if value == nil {
+func postgresLegacyCollectionAssignment[T any](modelName, name string, value T, unset bool) core.Operation {
+    field := core.NewField[T](core.FieldSpec{Model: modelName, Name: name})
+    if unset {
         return field.Unset()
     }
     return field.Set(value)

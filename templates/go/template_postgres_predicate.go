@@ -52,6 +52,7 @@ type postgresPredicatePlan struct {
 	SearchDocuments         []postgresSearchDocumentField
 	SearchArrays            []postgresPredicateField
 	LegacyUpdateArrays      []postgresPredicateField
+	LegacyUpdateMaps        []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
 	SearchDocumentMaps      []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
@@ -70,6 +71,10 @@ type postgresPredicatePlan struct {
 	SearchArrayText         bool
 	SearchDocumentNormalize bool
 	SearchDocumentImports   []string
+}
+
+func (plan postgresPredicatePlan) HasLegacyUpdateCollections() bool {
+	return len(plan.LegacyUpdateArrays) != 0 || len(plan.LegacyUpdateMaps) != 0
 }
 
 func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan) (postgresPredicatePlan, error) {
@@ -199,6 +204,10 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 		field.RequiredText = column.Kind == postgres.Text && column.Required
 		plan.Fields = append(plan.Fields, field)
 	}
+	if record.SupportsInsert && !record.HasArrays && !record.HasDocuments &&
+		len(plan.SearchDocumentMaps) == 0 && len(obj.ListRefFields()) == 0 {
+		plan.LegacyUpdateMaps = planPostgresLegacyUpdateMaps(obj, plan.SearchScalarMaps)
+	}
 	for _, index := range table.Indexes {
 		for _, key := range index.Keys {
 			if len(key.JSONPath) == 0 {
@@ -212,4 +221,25 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 	}
 	plan.Imports = slices.Sorted(maps.Keys(imports))
 	return plan, nil
+}
+
+func planPostgresLegacyUpdateMaps(obj types.Object, candidates []postgresPredicateField) []postgresPredicateField {
+	var fields []postgresPredicateField
+	for _, field := range candidates {
+		normalize := "nil"
+		switch types.FieldType(field.GoType) {
+		case types.FieldTypeString:
+			normalize = "postgres_value.Text"
+		case types.FieldTypeBool, types.FieldTypeInt32, types.FieldTypeInt64, types.FieldTypeInt:
+		default:
+			return nil
+		}
+		logical, _ := obj.GetField(field.Name)
+		if mutationProtected(obj, logical) {
+			continue
+		}
+		field.Encode = fmt.Sprintf("postgres_json_map.EncodeAssignment[%s](%s)", field.GoType, normalize)
+		fields = append(fields, field)
+	}
+	return fields
 }

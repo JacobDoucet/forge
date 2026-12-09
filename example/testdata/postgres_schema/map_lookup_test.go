@@ -20,10 +20,15 @@ import (
 type mapLookupActor struct {
 	postgres_search_fixture.Worker
 	tenant string
+	super  bool
 }
 
 func (actor *mapLookupActor) GetActorRoles() []actor_role.Model {
-	return []actor_role.Model{{Role: enum_role.TenantUser, TenantId: actor.tenant}}
+	roles := []actor_role.Model{{Role: enum_role.TenantUser, TenantId: actor.tenant}}
+	if actor.super {
+		roles = append(roles, actor_role.Model{Role: enum_role.Super})
+	}
+	return roles
 }
 
 func (actor *mapLookupActor) GetRoleMap() permissions.RoleMap {
@@ -43,10 +48,10 @@ func TestGeneratedScalarMapSelectById(t *testing.T) {
 	const missing = "000000000000000000000005"
 	const exact = int64(9007199254740993)
 	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
-        (id,"tenantId",large,ranks)
-        VALUES ($1,'alpha',NULL,NULL), ($2,'alpha','{}','{}'),
-               ($3,'alpha','{"exact":9007199254740993,"null":null}','{"private":7}'),
-               ($4,'beta','{"hidden":1}','{"private":8}')`, absent, empty, present, denied)
+        (id,"tenantId",large,ranks,flags)
+        VALUES ($1,'alpha',NULL,NULL,'{}'), ($2,'alpha','{}','{}','{}'),
+               ($3,'alpha','{"exact":9007199254740993,"null":null}','{"private":7}','{}'),
+               ($4,'beta','{"hidden":1}','{"private":8}','{}')`, absent, empty, present, denied)
 	if err != nil {
 		t.Fatal(err)
 	}
