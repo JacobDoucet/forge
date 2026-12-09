@@ -252,7 +252,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q patch policy: %w", table.Model, err)
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/patch_policy.go", Data: policy})
-		create, err := renderPostgresCreate(params, table, record)
+		create, err := renderPostgresCreate(params, table, record, embedded)
 		if err != nil {
 			return nil, fmt.Errorf("model %q authorized PostgreSQL create: %w", table.Model, err)
 		}
