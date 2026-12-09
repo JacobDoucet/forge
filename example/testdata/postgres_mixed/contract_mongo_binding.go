@@ -8,6 +8,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
 	"example.com/forge-bootstrap-fixture/generated/work_record_api"
+	"example.com/forge-bootstrap-fixture/generated/work_record_mongo"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -22,6 +23,9 @@ func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record
 		t.Fatal(err)
 	}
 	directory, work := fixtureMongo(t, ctx), fixtureMongo(t, ctx)
+	if err := work_record_mongo.CreateIndexes(ctx, work); err != nil {
+		t.Fatal(err)
+	}
 	client, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
 		"directory": api.BindMongoStore(directory),
 		"audit":     api.BindPostgresStore(stores["audit"]),

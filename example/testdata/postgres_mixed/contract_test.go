@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/http_server"
 	"example.com/forge-bootstrap-fixture/generated/mcp_register"
+	"example.com/forge-bootstrap-fixture/generated/mutation"
 	"example.com/forge-bootstrap-fixture/generated/permissions"
 	"example.com/forge-bootstrap-fixture/generated/scope_link"
 	"example.com/forge-bootstrap-fixture/generated/scope_link_api"
@@ -433,5 +435,82 @@ func TestStoreEngineContractReadHooks(t *testing.T) {
 	_, _, err = client.Search(ctx, actor, work_record.WhereClause{LabelEq: &label}, work_record_api.QueryOptions{})
 	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
 		t.Fatalf("Search with actor rewrite returned %v", err)
+	}
+}
+
+func TestStoreEngineContractCreateHooks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	callbackError := errors.New("create callback")
+	var succeeded, rejected int
+	root, _, _ := bindContractFixture(t, ctx, work_record_api.Hooks{
+		OnBeforeCreate: func(_ context.Context, _ permissions.Actor, value work_record.Model, projection work_record.Projection) (work_record.Model, work_record.Projection, error) {
+			switch value.Label {
+			case "invalid rewrite":
+				value.Label = ""
+			case "outside scope":
+				value.TenantId = "beta"
+			}
+			return value, projection, nil
+		},
+		OnCreate: func(_ context.Context, _ permissions.Actor, value work_record.Model, projection work_record.Projection, err error) error {
+			if err != nil {
+				if value.Id != "" || projection.Secret {
+					t.Errorf("rejected Create exposed data: %+v %+v", value, projection)
+				}
+				rejected++
+				return nil
+			}
+			succeeded++
+			if value.Id == "" || value.Secret != "" || projection.Secret || value.Created.ActorId == "" {
+				t.Errorf("Create observer returned an unauthorized or incomplete view: %+v %+v", value, projection)
+			}
+			if value.Label == "committed callback error" {
+				return callbackError
+			}
+			return nil
+		},
+	})
+	client := root.WorkRecord()
+	actor := &tenantActor{}
+	selected := work_record.Projection{Label: true, TenantId: true, Secret: true}
+	create := func(label string) (work_record.Model, work_record.Projection, error) {
+		return client.Create(ctx, actor, work_record.Model{Label: label, TenantId: "alpha", Secret: "private"}, selected)
+	}
+	for _, tc := range []struct {
+		label string
+		code  coded_error.Code
+	}{
+		{"invalid rewrite", coded_error.CodeInvalidRequest},
+		{"outside scope", coded_error.CodeUnauthorized},
+	} {
+		if _, _, err := create(tc.label); coded_error.ResolveErrorCode(err) != tc.code {
+			t.Errorf("rewritten Create %q returned %v, want %s", tc.label, err, tc.code)
+		}
+	}
+	if succeeded != 0 || rejected != 0 {
+		t.Fatalf("storage observer ran for rejected rewrites: %d/%d", succeeded, rejected)
+	}
+	created, visible, err := create("successful create")
+	if err != nil || created.Id == "" || created.Secret != "" || visible.Secret {
+		t.Fatalf("public Create returned %+v %+v %v", created, visible, err)
+	}
+	if _, _, err := create("successful create"); err == nil || errors.Is(err, mutation.ErrUnknownOutcome) {
+		t.Fatalf("duplicate Create acknowledgement returned %v", err)
+	}
+	committed, _, err := create("committed callback error")
+	var afterCommit *mutation.PostCommitError
+	if !errors.As(err, &afterCommit) || !errors.Is(err, callbackError) || committed.Id == "" || committed.Secret != "" {
+		t.Fatalf("post-commit callback returned %+v, error=%v", committed, err)
+	}
+	admin := &tenantActor{super: true}
+	page, _, err := client.Search(ctx, admin, work_record.WhereClause{}, work_record_api.QueryOptions{})
+	if err != nil || page.Total != 2 || len(page.Data) != 2 || succeeded != 2 || rejected != 1 {
+		t.Fatalf("storage or hook outcomes: %+v %v and %d/%d callbacks", page, err, succeeded, rejected)
+	}
+	for _, row := range page.Data {
+		if row.Secret != "private" || row.TenantId != "alpha" || row.Created.ActorId != actor.GetActorId() {
+			t.Fatalf("authorized readback lost stored data or trace: %+v", row)
+		}
 	}
 }

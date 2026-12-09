@@ -44,6 +44,7 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 						registry.GetGoPkgRoot() + "coded_error",
 						registry.GetGoPkgRoot() + "permissions",
 						registry.GetGoPkgRoot() + "mutation/mongocompiler",
+						registry.GetGoPkgRoot() + "mutation",
 						packageErrors,
 						packageMongo,
 						packageContext,

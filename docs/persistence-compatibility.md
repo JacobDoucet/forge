@@ -20,6 +20,8 @@ MongoDB uses the shared grant-tuple evaluator for record scope. Search results a
 
 Generated Search and ordinary lookup hooks run through the same dispatch on both engines. Each observer receives an isolated copy of the authorized records and projections. Lookup filters must still identify the requested key after a before-Search hook, and changes to actor authority are rejected. The storage error stays available even when an observer returns nil. Legacy custom readers that accept only flat queries reject scopes with independently varying grant attributes. [Read lifecycle #412](https://github.com/JacobDoucet/forge/issues/412)
 
+Create uses shared hook dispatch and validates the final native write selection. MongoDB acknowledges writes with durable write concern, returns only readable values, and preserves confirmed storage rejections when an observer returns nil. A failure after an acknowledged write is surfaced separately from an unknown acknowledgement, which triggers no completion observer or application retry. Explicit MongoDB session writes remain gated pending a verified transaction lifecycle. [Create lifecycle #415](https://github.com/JacobDoucet/forge/issues/415)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

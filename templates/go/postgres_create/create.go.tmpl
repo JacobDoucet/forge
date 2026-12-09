@@ -69,23 +69,10 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
     if err != nil {
         return model.Model{}, model.Projection{}, coded_error.NewUnauthorizedError("no create permissions")
     }
-    {{- if .HasRequired }}
-    obj, projection, err = ValidateBeforeCreate(ctx, snapshot, obj, projection)
+    checkActor := checkReadAuthority(actor, snapshot.SameActor, coded_error.NewUnauthorizedError("actor changed during creation"))
+    obj, projection, err = beforeCreate(ctx, actor, client.hooks, obj, projection, checkActor)
     if err != nil {
         return model.Model{}, model.Projection{}, err
-    }
-    {{- end }}
-    for _, hook := range client.hooks {
-        if hook.OnBeforeCreate == nil {
-            continue
-        }
-        obj, projection, err = hook.OnBeforeCreate(ctx, actor, {{if .HasDocuments}}postgresCreateHookModel(obj){{else if or .HasArrays .HasMaps}}model.CloneModel(obj){{else}}obj{{end}}, projection)
-        if err != nil {
-            return model.Model{}, model.Projection{}, err
-        }
-        if !snapshot.SameActor(actor) {
-            return model.Model{}, model.Projection{}, coded_error.NewUnauthorizedError("actor changed before creation")
-        }
     }
 
     prepared, err := prepareAuthorizedPostgresCreate(ctx, snapshot, obj, projection, snapshot.Trace())
@@ -107,39 +94,13 @@ func (client *postgresCreateClient) Create(ctx context.Context, actor permission
         err = postgresCreateStorageError(err)
     }
 
-    for _, hook := range client.hooks {
-        if hook.OnCreate == nil {
-            continue
-        }
-        hookErr := hook.OnCreate(ctx, actor, {{if .HasDocuments}}postgresCreateHookModel(result.Value){{else if or .HasArrays .HasMaps}}model.CloneModel(result.Value){{else}}result.Value{{end}}, result.Projection, err)
-        if !snapshot.SameActor(actor) {
-            if err != nil {
-                return model.Model{}, model.Projection{}, errors.Join(err, hookErr, coded_error.NewUnauthorizedError("actor changed after creation"))
-            }
-            return model.Model{}, model.Projection{}, &mutation.PostCommitError{Err: errors.Join(hookErr, mutation.ErrUnauthorized)}
-        }
-        if hookErr != nil {
-            if err != nil {
-                return model.Model{}, model.Projection{}, errors.Join(err, hookErr)
-            }
-            return result.Value, result.Projection, &mutation.PostCommitError{Err: hookErr}
-        }
+    observerErr, actorChanged := observeCreate(ctx, actor, client.hooks, result.Value, result.Projection, err, checkActor)
+    if actorChanged {
+        return model.Model{}, model.Projection{}, observerErr
     }
-    return result.Value, result.Projection, err
+    return result.Value, result.Projection, observerErr
 }
 
-{{- if .HasDocuments }}
-
-func postgresCreateHookModel(value model.Model) model.Model {
-    {{- range .Fields }}
-    {{- if .DocumentList }}
-    value.{{ .GoName }} = slices.Clone(value.{{ .GoName }})
-    {{- end }}
-    {{- end }}
-    return value
-}
-
-{{- end }}
 
 type preparedPostgresCreate struct {
     row postgres_record.FullRow

@@ -158,13 +158,16 @@ func (m *mongoClient) Create(ctx context.Context, obj {{ $modelPkg }}.Model, pro
     if err != nil {
         return {{ $modelPkg }}.Model{}, err
     }
-    var id primitive.ObjectID
-    id, err = {{ $mongoPkg }}.Create(ctx, m.db, createRecord)
+    id, err := mongocompiler.Insert(ctx, m.db.Collection({{ $mongoPkg }}.CollectionName), createRecord)
     if err != nil {
         return {{ $modelPkg }}.Model{}, err
     }
     createRecord.Id = &id
-    return createRecord.ToModel()
+    value, err := createRecord.ToModel()
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, &mutation.PostCommitError{Err: err}
+    }
+    return value, nil
 }
 
 func (m *mongoClient) Update(ctx context.Context, obj {{ $modelPkg }}.Model, where {{ $modelPkg }}.WhereClause, projection {{ $modelPkg }}.Projection) ({{ $modelPkg }}.Model, error) {
