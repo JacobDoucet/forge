@@ -3,12 +3,15 @@ package {{.Package}}
 
 import (
     "context"
-    {{- if .LegacyUpdateArrays }}
+    {{- if .HasLegacyUpdateCollections }}
     "maps"
     {{- end }}
 
     {{quote (print .PkgRoot "actor_trace")}}
     {{quote (print .PkgRoot "internal/postgres_binding")}}
+    {{- if .LegacyUpdateMaps }}
+    {{quote (print .PkgRoot "internal/postgres_json_map")}}
+    {{- end }}
     {{quote (print .PkgRoot "internal/postgres_patch")}}
     {{- range .Imports}}
     {{quote .}}
@@ -56,10 +59,10 @@ var patchTable = postgres_patch.Table{
     },
 }
 
-{{- if .LegacyUpdateArrays }}
+{{- if .HasLegacyUpdateCollections }}
 
-// Native arrays are complete SQL values in legacy Update. Keep their assignment
-// descriptors out of the scalar guard and typed mutation schemas.
+// Legacy Update assigns complete collection values. Keep their descriptors out
+// of the scalar guard and typed mutation schemas.
 var legacyPatchTable = func() postgres_patch.Table {
     table := patchTable
     table.Columns = maps.Clone(table.Columns)
@@ -74,6 +77,20 @@ var legacyPatchTable = func() postgres_patch.Table {
             Writable: true,
             Required: {{.Required}},
             Encode: postgres_patch.EncodeArrayValue[{{.GoType}}, {{.ArrayStorageType}}]({{.Encode}}),
+        },
+    }
+    {{- end }}
+    {{- range .LegacyUpdateMaps }}
+    table.Columns[{{quote .Name}}] = postgres_predicate.Column{
+        SQL: {{quote .SQL}},
+        Type: "pg_catalog.jsonb",
+        Spec: mutation.FieldSpec{
+            Model: {{quote $.Model}},
+            Name: {{quote .Name}},
+            Path: {{quote .Name}},
+            Writable: true,
+            Required: {{.Required}},
+            Encode: {{.Encode}},
         },
     }
     {{- end }}

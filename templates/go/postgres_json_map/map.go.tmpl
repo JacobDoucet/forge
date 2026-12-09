@@ -25,6 +25,25 @@ func Encode[T any](value map[string]*T, normalize func(*T) (*T, error)) ([]byte,
     return json.Marshal(normalized)
 }
 
+// EncodeAssignment binds a complete scalar map. The caller uses Unset for nil.
+func EncodeAssignment[T any](normalize func(*T) (*T, error)) func(any) (any, error) {
+    return func(raw any) (any, error) {
+        value, ok := raw.(map[string]T)
+        if !ok || value == nil {
+            return nil, fmt.Errorf("expected a non-nil scalar map")
+        }
+        entries := make(map[string]*T, len(value))
+        for key, element := range value {
+            entries[key] = &element
+        }
+        encoded, err := Encode(entries, normalize)
+        if err != nil {
+            return nil, err
+        }
+        return postgres_value.JSONBArgument(encoded), nil
+    }
+}
+
 // Decode reads a typed object from pgx without converting integers to floats.
 func Decode[T any](data []byte, normalize func(*T) (*T, error)) (map[string]*T, error) {
     decoded, err := parse[T](data)
