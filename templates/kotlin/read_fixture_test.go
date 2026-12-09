@@ -50,7 +50,9 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 			object.Fields = append(object.Fields, types.Field{Name: "tags", Type: "List<string>"}, types.Field{Name: "samples", Type: "List<int64>"})
 		case "ProfileRecord":
 			object.Collection[0].Name = "profile_records"
-			object.Fields = append(object.Fields, types.Field{Name: "labels", Type: "KeyVal<string>"}, types.Field{Name: "counts", Type: "KeyVal<int64>"})
+			object.Fields = append(object.Fields, types.Field{Name: "code", Type: "string"},
+				types.Field{Name: "labels", Type: "KeyVal<string>"}, types.Field{Name: "counts", Type: "KeyVal<int64>"})
+			object.Indexes = []types.Index{{Name: "by_code", Unique: true, Fields: []types.IndexField{{Name: "code"}}}}
 		default:
 			object.Indexes = []types.Index{{Name: "by_label", Unique: true, Fields: []types.IndexField{{Name: "label"}}}}
 		}
