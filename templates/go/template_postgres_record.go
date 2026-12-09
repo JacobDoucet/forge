@@ -270,6 +270,15 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		supportsLookup := record.SupportsInsert && !record.HasArrays && !record.HasMaps && !record.HasDocuments
 		supportsSearch := record.SupportsInsert && len(model.ListRefFields()) == 0 &&
 			supportsPostgresSearchDocuments(record, predicatePlan.PageMembers, embedded)
+		if supportsSearch && record.HasDocuments {
+			nested, err := renderPostgresNestedLookups(params, model, table, predicatePlan, utils.LCC(table.Model))
+			if err != nil {
+				return nil, fmt.Errorf("model %q PostgreSQL nested lookup: %w", table.Model, err)
+			}
+			if nested != nil {
+				files = append(files, templates.OutFile{Path: params.OutDir + record.Package + "_api/nested_lookup.go", Data: nested})
+			}
+		}
 		supportsSearchIDLookup := supportsSearch && !supportsLookup
 		var uniqueLookups []postgresUniqueLookup
 		supportsArrayLookups := record.HasArrays && !record.HasMaps && !record.HasDocuments
