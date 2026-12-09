@@ -195,6 +195,12 @@ func TestMixedHTTPReads(t *testing.T) {
 			!reflect.DeepEqual(payload["auditRecord"], map[string]any{"id": mixedReadArrayID}) {
 			t.Fatalf("unselected audit arrays returned %d %s, decode error %v", unselected.Code, unselected.Body.String(), err)
 		}
+		unique := request(http.MethodPost, "/audit/label/populated", arrayProjection)
+		payload = nil
+		if err := json.Unmarshal(unique.Body.Bytes(), &payload); err != nil || unique.Code != http.StatusOK ||
+			!reflect.DeepEqual(payload["auditRecord"], map[string]any{"id": mixedReadArrayID, "tags": []any{"kept", "", "kept"}}) {
+			t.Fatalf("unique audit lookup returned %d %s, decode error %v", unique.Code, unique.Body.String(), err)
+		}
 		for _, tc := range []struct {
 			body, id    string
 			total, skip int

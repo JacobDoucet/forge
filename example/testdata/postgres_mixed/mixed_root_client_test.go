@@ -34,14 +34,21 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-type tenantActor struct{ permissions.SuperActor }
+type tenantActor struct {
+	permissions.SuperActor
+	super bool
+}
 
 func (actor *tenantActor) Actor() permissions.Actor   { return actor }
 func (*tenantActor) ActorType() permissions.ActorType { return permissions.ActorTypeWorker }
 func (*tenantActor) GetActorId() string               { return "worker:mixed-fixture" }
 func (*tenantActor) GetTenantId() string              { return "alpha" }
-func (*tenantActor) GetActorRoles() []actor_role.Model {
-	return []actor_role.Model{{Role: enum_role.TenantReader, TenantId: "alpha"}}
+func (actor *tenantActor) GetActorRoles() []actor_role.Model {
+	roles := []actor_role.Model{{Role: enum_role.TenantReader, TenantId: "alpha"}}
+	if actor.super {
+		roles = append(roles, actor_role.Model{Role: enum_role.Super})
+	}
+	return roles
 }
 func (actor *tenantActor) GetRoleMap() permissions.RoleMap {
 	return permissions.BuildRoleMap(actor.GetActorRoles())
@@ -89,7 +96,7 @@ func TestMixedRootClient(t *testing.T) {
 		t.Fatalf("MongoDB-only constructor exposed a partial root: %v, %v", client, err)
 	}
 
-	searchCalls := 0
+	searchCalls, auditLookupHooks := 0, 0
 	root, err := api.NewMixedStoreBackedClient(ctx, bindings, api.PostgresClientOptions{
 		WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
 			OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
@@ -97,6 +104,39 @@ func TestMixedRootClient(t *testing.T) {
 				return err
 			},
 		}}},
+		AuditRecord: audit_record_api.PostgresClientOptions{Hooks: []audit_record_api.Hooks{
+			{
+				OnBeforeSelectByByLabel: func(_ context.Context, _ permissions.Actor, query audit_record.SelectByByLabelQuery, projection audit_record_api.Projection) (audit_record.SelectByByLabelQuery, audit_record_api.Projection, error) {
+					if query.Label == "alias" {
+						query.Label = "native arrays"
+					}
+					return query, projection, nil
+				},
+				OnBeforeSearch: func(_ context.Context, _ permissions.Actor, where audit_record.WhereClause, options audit_record_api.QueryOptions) (audit_record.WhereClause, audit_record_api.QueryOptions, error) {
+					if where.LabelEq != nil && *where.LabelEq == "broaden" {
+						where.LabelEq = nil
+					}
+					return where, options, nil
+				},
+				OnSelectByByLabel: func(_ context.Context, _ permissions.Actor, value audit_record_api.Model, _ audit_record_api.Projection, _ error) error {
+					auditLookupHooks++
+					if len(value.Tags) == 0 {
+						t.Fatalf("unique lookup hook lost the array: %+v", value)
+					}
+					value.Tags[0] = "first hook"
+					return nil
+				},
+			},
+			{
+				OnSelectByByLabel: func(_ context.Context, _ permissions.Actor, value audit_record_api.Model, _ audit_record_api.Projection, _ error) error {
+					auditLookupHooks++
+					if len(value.Tags) == 0 || value.Tags[0] != "kept" {
+						t.Fatalf("the preceding unique lookup hook changed the returned tags: %+v", value)
+					}
+					return nil
+				},
+			},
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -166,12 +206,15 @@ func TestMixedRootClient(t *testing.T) {
 	}
 
 	checkNativeArrayAuditClient(t, ctx, client.AuditRecord(), actor, postgres)
+	if auditLookupHooks != 2 {
+		t.Fatalf("native-array unique lookup invoked %d hooks, want 2", auditLookupHooks)
+	}
 }
 
 func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit_record_api.Client, actor permissions.Actor, bindings postgres_schema.StoreBindings) {
 	t.Helper()
-	selected := audit_record.Projection{Label: true, TenantId: true, Tags: true, Samples: true}
-	input := audit_record.Model{Label: "native arrays", TenantId: "beta", Samples: []int64{9007199254740993}}
+	selected := audit_record.Projection{Label: true, TenantId: true, Secret: true, Tags: true, Samples: true}
+	input := audit_record.Model{Label: "native arrays", TenantId: "beta", Secret: "protected-key", Samples: []int64{9007199254740993}}
 	if _, _, err := client.Create(ctx, actor, input, selected); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
 		t.Fatalf("cross-tenant audit Create returned %v", err)
 	}
@@ -212,6 +255,30 @@ func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit
 	page, _, err = client.Search(ctx, actor, audit_record.WhereClause{SamplesEq: &sample}, options)
 	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || page.Data != nil || page.Total != 0 {
 		t.Fatalf("protected audit array filter returned %+v and %v", page, err)
+	}
+	checkUniqueRow := func(value audit_record_api.Model, visible audit_record_api.Projection, err error) {
+		t.Helper()
+		if err != nil || value.Id != created.Id || !slices.Equal(value.Tags, []string{"kept", "", "kept"}) ||
+			!visible.Tags || visible.Samples || value.Samples != nil {
+			t.Fatalf("audit unique lookup returned %+v, %+v and %v", value, visible, err)
+		}
+	}
+	checkUniqueRow(client.SelectByByLabel(ctx, actor, audit_record.SelectByByLabelQuery{Label: "alias"}, projection))
+	checkUniqueRow(client.SelectByByOwnerLabel(ctx, actor, audit_record.SelectByByOwnerLabelQuery{TenantId: "alpha", Label: input.Label}, projection))
+	secretKey := audit_record.SelectByBySecretLabelQuery{Secret: input.Secret, Label: input.Label}
+	if _, _, err := client.SelectByBySecretLabel(ctx, actor, secretKey, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Fatalf("protected unique key returned %v", err)
+	}
+	onlyTags := audit_record_api.NewProjection(false)
+	onlyTags.Tags = true
+	checkUniqueRow(client.SelectByBySecretLabel(ctx, &tenantActor{super: true}, secretKey, onlyTags))
+	if _, _, err := client.SelectByByOwnerLabel(ctx, actor, audit_record.SelectByByOwnerLabelQuery{TenantId: "beta", Label: input.Label}, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
+		t.Fatalf("cross-tenant compound lookup returned %v", err)
+	}
+	for _, label := range []string{"malformed\x00", "broaden"} {
+		if _, _, err := client.SelectByByLabel(ctx, actor, audit_record.SelectByByLabelQuery{Label: label}, projection); coded_error.ResolveErrorCode(err) != coded_error.CodeInvalidRequest {
+			t.Fatalf("invalid unique lookup %q returned %v", label, err)
+		}
 	}
 
 	audit, work := bindings["audit"], bindings["work"]
