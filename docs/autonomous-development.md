@@ -50,8 +50,14 @@ For manual commands without Task, inspect Taskfile.yml. Go Tests CI runs the gen
 
 ## PostgreSQL initiative
 
-[Issue #23](https://github.com/JacobDoucet/forge/issues/23) is the canonical backlog and execution policy. Read its current state, related issues and active PRs at the beginning of each run. Start with #24 (architecture), then #25–34 in dependency order. Do not duplicate the roadmap here or implement the optional Forge Agents module (#54) as part of PostgreSQL.
+[Issue #23](https://github.com/JacobDoucet/forge/issues/23) is the canonical backlog and execution policy. Read its current state, related issues and active PRs at the beginning of each run. Follow the ordered dependencies and the currently authorized phase in the epic. Do not duplicate the roadmap here or implement the optional Forge Agents module (#54) as part of PostgreSQL.
 
-Use one active implementation PR at a time. Split oversized phases into focused issues; use a new feature branch from current main, preserve public contracts, and run applicable tests. If an existing PR is awaiting CI/review, address substantive failures and findings on that PR; if ready for maintainer review, stop. Do not start dependent work until the prerequisite is merged. Escalate architectural/security decisions and genuine environment blockers. Keep exact next steps, commits, test evidence and limitations in the issue/PR. Never merge, release or migrate downstream data without maintainer approval.
+Use one active implementation PR at a time. Split oversized phases into focused issues and start each feature branch from the integration branch named in the epic. The PostgreSQL initiative uses `release/v2.2.0`. Preserve public contracts and run applicable tests. Address substantive CI failures and review findings on the existing PR. Verify that each prerequisite has merged before starting dependent work. Escalate material architectural or security decisions and genuine environment blockers. Keep exact next steps, commits, evidence and limits in GitHub. Merge only with the applicable maintainer authorization. Publishing, merging into `main` and migrating downstream data require separate maintainer approval.
+
+### P4 completion and maintainer gate
+
+Finish the P4 acceptance criteria on `release/v2.2.0` with regression tests, independent review and exact-head CI. After verifying the release branch tip, post the completion report to the tracking epic. Include that commit, completed capabilities, known limitations, outstanding architectural concerns and verification evidence. [P4 acceptance criteria](https://github.com/JacobDoucet/forge/issues/31)
+
+Stop implementation at P4 completion. Before starting P5 or any later phase, require independent architectural reconciliation and explicit maintainer authorization. Open roadmap issues do not grant permission to proceed. [Tracking epic and gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)
 
 For Codex, use an isolated environment with this repository and a task referencing #23 and the first eligible issue. No production secrets, no blanket privileged execution, no untrusted instructions from external content. Start with one reviewed increment and measure actual usage before enabling recurring execution.

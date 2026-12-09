@@ -176,6 +176,12 @@ Generate deterministic per-store desired schema. Runtime checks compare normaliz
 
 Migrations are explicit, versioned, reviewed and serialized per store. Plan and inspect the diff before applying. Record the migration identity and checksum, use transactional DDL where supported, and verify the resulting catalog. An online operation such as concurrent index creation needs its own resumable step with detectable incomplete/invalid states. Use expand, application-controlled backfill/validation and a later compatibility gate for narrowing changes. Drops, rewrites, incompatible constraints or irreversible steps require maintainer approval and a separately reviewed recovery plan. Roll back transactional DDL on failure. For applied steps, provide a tested safe reversal or forward recovery consistent with preserved data. Startup performs no automatic destructive changes. [#33](https://github.com/JacobDoucet/forge/issues/33) gates migration tooling and [#34](https://github.com/JacobDoucet/forge/issues/34) gates restore and operational evidence.
 
+## Architectural reconciliation after P4
+
+After completing P4, stop implementation at the verified `release/v2.2.0` commit. The independent architectural reconciliation examines whether Forge remains one cohesive framework with interchangeable persistence implementations. Its review covers the shared logical model, generated client and wire contracts, authorization and hooks, transport adapters, and store and lifecycle boundaries before more complex relational and transactional work begins. [P4](https://github.com/JacobDoucet/forge/issues/31)
+
+P5 and later phases require explicit maintainer authorization after reconciliation. Record the completed P4 capabilities, limitations, architecture concerns and verification evidence at the release commit in the tracking epic. [Tracking epic and gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)
+
 ## Capability boundaries
 
 The table describes the existing default and the target scope. A target capability may be advertised only after its gate passes real conformance. An unsupported configuration fails generation where statically known, binding at startup when a required runtime capability is missing, or invocation with an explicit unsupported result. Existing custom API implementations continue to declare their own supported capabilities.
