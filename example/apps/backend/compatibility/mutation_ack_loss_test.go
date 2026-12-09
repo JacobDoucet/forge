@@ -15,6 +15,7 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
 	fields "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/task"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -119,4 +120,28 @@ func TestMutationLostAcknowledgement(t *testing.T){
 	if err!=nil||result.Outcome!=mutation.OutcomeNotMatched||!result.CountsKnown{t.Fatalf("guarded replay must not reapply: %+v %v",result,err)}
 	var doc struct{Tags []string `bson:"tags"`}
 	if err:=col.FindOne(ctx,bson.M{"_id":id}).Decode(&doc);err!=nil||len(doc.Tags)!=2||doc.Tags[0]!="keep"||doc.Tags[1]!="action-id"{t.Fatalf("recovery changed ledger: %+v %v",doc,err)}
+
+	t.Run("legacy Update", func(t *testing.T) {
+		observed := 0
+		legacy := task_api.NewMongoBackedClient(proxy.Database(name), task_api.Hooks{
+			OnUpdate: func(context.Context, permissions.Actor, task.Model, task.Projection, error) error {
+				observed++
+				return nil
+			},
+		})
+		armed.Store(true)
+		value, projection, err := legacy.Update(ctx, actor,
+			task.Model{Id: id.Hex(), Tags: []string{"keep", "action-id", "legacy"}}, task.Projection{Tags: true})
+		if !errors.Is(err, mutation.ErrUnknownOutcome) || value.Id != "" || projection.Updated || observed != 0 {
+			t.Fatalf("legacy Update returned value=%+v, projection=%+v, error=%v, observers=%d", value, projection, err, observed)
+		}
+		select {
+		case <-dropped:
+		default:
+			t.Fatal("legacy update response was not dropped")
+		}
+		if err := col.FindOne(ctx, bson.M{"_id": id, "tags": "legacy"}).Decode(&doc); err != nil || len(doc.Tags) != 3 {
+			t.Fatalf("legacy effect not recoverable from majority read: %+v, %v", doc, err)
+		}
+	})
 }
