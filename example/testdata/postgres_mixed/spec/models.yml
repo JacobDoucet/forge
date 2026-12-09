@@ -26,6 +26,8 @@ objects:
         name: tenantId
         type: string
         required: true
+      - name: note
+        type: string
       - &recordSecret
         name: secret
         type: string
