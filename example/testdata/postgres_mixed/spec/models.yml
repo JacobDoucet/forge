@@ -16,7 +16,7 @@ objects:
       endpoint: work
       methods: [GET, POST, PATCH, DELETE]
     mcp:
-      methods: [GET, SEARCH, CREATE]
+      methods: [GET, SEARCH, CREATE, UPDATE]
     fields: &recordFields
       - &recordLabel
         name: label

@@ -53,6 +53,7 @@ func TestMixedMCPReads(t *testing.T) {
 		"create_work_record",
 		"get_audit_record", "get_directory_record", "get_profile_record", "get_work_record",
 		"search_audit_records", "search_directory_records", "search_profile_records", "search_work_records",
+		"update_work_record",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("registered tools %v, want %v", names, wantNames)
@@ -279,6 +280,72 @@ func TestMixedMCPReads(t *testing.T) {
 		var count int
 		if err := work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 5 {
 			t.Fatalf("work schema stored %d rows after accepted and rejected MCP requests: %v", count, err)
+		}
+	})
+	t.Run("workRecord scalar Update", func(t *testing.T) {
+		const tool = "update_work_record"
+		created := call(t, "create_work_record", map[string]any{"data": map[string]any{
+			"label": "mcp-update-source", "tenantId": "alpha", "secret": "original",
+		}}, "")
+		var source struct{ Id string }
+		if err := json.Unmarshal([]byte(created), &source); err != nil || len(source.Id) != 24 {
+			t.Fatalf("MCP Update fixture returned %s, decode error %v", created, err)
+		}
+		id := source.Id
+		for _, invalid := range []struct {
+			data map[string]any
+			code string
+		}{
+			{map[string]any{"label": "omitted id"}, "INVALID_REQUEST"},
+			{map[string]any{"id": "invalid", "label": "malformed id"}, "INVALID_REQUEST"},
+			{map[string]any{"id": mixedReadForeignID, "label": "outside scope"}, "NOT_FOUND"},
+			{map[string]any{"id": "000000000000000000000099", "label": "missing row"}, "NOT_FOUND"},
+			{map[string]any{"id": id, "secret": "read-protected target"}, "UNAUTHORIZED"},
+		} {
+			call(t, tool, map[string]any{"data": invalid.data}, invalid.code)
+		}
+		patch := map[string]any{"data": map[string]any{
+			"id": id, "label": "mcp-patched", "tenantId": "beta",
+			"created": map[string]any{"actorId": "forged"}, "updated": map[string]any{"actorId": "forged"},
+		}}
+		result := call(t, tool, patch, "")
+		var record map[string]any
+		err := json.Unmarshal([]byte(result), &record)
+		trace, _ := record["updated"].(map[string]any)
+		actorID := (&tenantActor{}).GetActorId()
+		if err != nil || len(record) != 4 || record["id"] != id || record["label"] != "mcp-patched" ||
+			trace["actorId"] != actorID || !reflect.DeepEqual(record["updatedByWorker"], trace) {
+			t.Fatalf("MCP Update returned %s, decode error %v", result, err)
+		}
+
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		readStored := func() string {
+			t.Helper()
+			var label, tenant, secret, creator, updater, traceJSON string
+			err := work.Pool.QueryRow(ctx, `SELECT label,"tenantId",secret,created->>'actorId',updated->>'actorId',updated::text FROM `+table+" WHERE id=$1", id).
+				Scan(&label, &tenant, &secret, &creator, &updater, &traceJSON)
+			if err != nil || label != "mcp-patched" || tenant != "alpha" || secret != "original" || creator != actorID || updater != actorID {
+				t.Fatalf("MCP Update stored %q, tenant %q, secret %q, creator %q, updater %q and error %v", label, tenant, secret, creator, updater, err)
+			}
+			return traceJSON
+		}
+		storedTrace := readStored()
+		unchanged := call(t, tool, patch, "")
+		var unchangedRecord map[string]any
+		if err := json.Unmarshal([]byte(unchanged), &unchangedRecord); err != nil ||
+			!reflect.DeepEqual(unchangedRecord, map[string]any{"id": id, "label": "mcp-patched"}) {
+			t.Fatalf("unchanged MCP Update returned %s, decode error %v", unchanged, err)
+		}
+		if got := readStored(); got != storedTrace {
+			t.Fatalf("unchanged MCP Update changed trace from %s to %s", storedTrace, got)
+		}
+		lookup := call(t, "get_work_record", map[string]any{"id": id}, "")
+		var selected map[string]any
+		err = json.Unmarshal([]byte(lookup), &selected)
+		_, exposed := selected["secret"]
+		if err != nil || selected["id"] != id || selected["label"] != "mcp-patched" || selected["tenantId"] != "alpha" || exposed {
+			t.Fatalf("MCP lookup after Update returned %s, decode error %v", lookup, err)
 		}
 	})
 }
