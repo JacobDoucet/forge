@@ -1,0 +1,55 @@
+package api_test
+
+import (
+	"context"
+	"testing"
+
+	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
+	"example.com/forge-bootstrap-fixture/generated/persistence/postgres_schema"
+	"example.com/forge-bootstrap-fixture/generated/work_record_api"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+)
+
+var baseline = contractBaseline{notePresent: true, unchangedTrace: true}
+
+func bindContractFixture(t *testing.T, ctx context.Context, hooks work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
+	t.Helper()
+	stores := postgres_search_fixture.Bindings(t, ctx, "mongo_contract")
+	delete(stores, "work") // The switched model now binds the Mongo database.
+	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
+		t.Fatal(err)
+	}
+	directory, work := fixtureMongo(t, ctx), fixtureMongo(t, ctx)
+	client, err := api.NewMixedStoreBackedClient(ctx, api.StoreBindings{
+		"directory": api.BindMongoStore(directory),
+		"audit":     api.BindPostgresStore(stores["audit"]),
+		"work":      api.BindMongoStore(work),
+	}, api.PostgresClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, mutationErr := work_record_api.AsMutationClient(client.WorkRecord())
+	// The ordinary root currently has no way to supply Mongo hooks.
+	client.UseWorkRecordClient(work_record_api.NewMongoBackedClient(work, hooks))
+	read := func(id string) storedWorkRecord {
+		t.Helper()
+		key, err := primitive.ObjectIDFromHex(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record struct {
+			Label   string
+			Note    *string
+			Updated struct {
+				ActorID string `bson:"actorId"`
+			}
+		}
+		if err := work.Collection("records").FindOne(ctx, bson.M{"_id": key}).Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		return storedWorkRecord{label: record.Label, notePresent: record.Note != nil, updater: record.Updated.ActorID}
+	}
+	return client, read, mutationErr == nil
+}

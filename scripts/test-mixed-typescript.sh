@@ -35,6 +35,6 @@ if [[ -n "${FORGE_TEST_SCHEMA_POSTGRES_PORT:-}" && -n "${FORGE_TEST_MIXED_MONGO_
   cp -- "$input/"{go.mod,go.sum} "$fixture/"
   mkdir -p generated/internal/postgres_search_fixture
   cp -- "$root/example/testdata/postgres_schema/postgres_search_fixture.go" generated/internal/postgres_search_fixture/fixture.go
-  cp -- "$input/"{mixed_root_client_test.go,mixed_http_test.go} generated/api/
+  cp -- "$input/"{mixed_fixture_test.go,mixed_root_client_test.go,mixed_http_test.go} generated/api/
   GOWORK=off FORGE_TEST_MIXED_TYPESCRIPT_WIRE="$fixture/wire"     go test -mod=readonly -count=1 -v -run '^TestMixedHTTPReads$' ./generated/api
 fi
