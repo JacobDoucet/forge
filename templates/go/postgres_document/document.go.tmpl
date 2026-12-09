@@ -165,8 +165,21 @@ func DecodeProjectedMember[T any](data []byte, parents []bool, required bool, de
     return result, nil
 }
 
-// DecodeProjectedListMember reads one redacted scalar envelope per list element.
+// DecodeProjectedListMember reads a direct scalar field from each list element.
 func DecodeProjectedListMember[T any](data []byte, required bool, decode func([]byte) (*T, error)) ([]Field[T], error) {
+    projected, err := DecodeProjectedListPath(data, nil, required, decode)
+    if err != nil || projected == nil {
+        return nil, err
+    }
+    result := make([]Field[T], len(projected))
+    for i, element := range projected {
+        result[i] = element.Value
+    }
+    return result, nil
+}
+
+// DecodeProjectedListPath reads one redacted path envelope per list element.
+func DecodeProjectedListPath[T any](data []byte, parents []bool, required bool, decode func([]byte) (*T, error)) ([]ProjectedMember[T], error) {
     if data == nil {
         return nil, nil
     }
@@ -175,13 +188,13 @@ func DecodeProjectedListMember[T any](data []byte, required bool, decode func([]
     if err := json.Unmarshal(data, &elements); err != nil || elements == nil {
         return nil, invalid
     }
-    result := make([]Field[T], len(elements))
+    result := make([]ProjectedMember[T], len(elements))
     for i, element := range elements {
-        projected, err := DecodeProjectedMember(element, nil, required, decode)
-        if err != nil || projected.Parents != 1 {
+        projected, err := DecodeProjectedMember(element, parents, required, decode)
+        if err != nil || projected.Parents == 0 {
             return nil, invalid
         }
-        result[i] = projected.Value
+        result[i] = projected
     }
     return result, nil
 }

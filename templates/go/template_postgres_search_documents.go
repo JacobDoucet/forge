@@ -65,16 +65,16 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 	}
 	var fields []postgresSearchDocumentField
 	for _, leaf := range leaves {
-		if len(leaf.Path) != 1 || leaf.StorageType == "" || leaf.JSONList || leaf.JSONMap || leaf.ProjectionOnly {
+		if len(leaf.Path) == 0 || (mapElements && len(leaf.Path) != 1) || leaf.StorageType == "" || leaf.JSONList || leaf.JSONMap || leaf.ProjectionOnly {
 			continue
 		}
-		member, ok := element.GetField(leaf.Path[0])
+		memberRead, ok := documentCollectionMemberRead(element, leaf.Path, registry)
 		if !ok {
 			continue
 		}
 		leaf.ProjectionOnly, leaf.ListElements, leaf.MapElements = true, listElements, mapElements
-		leaf.Read = mutationMergeGroups(read, mutationRoleGroups(member.Permissions.Read))
-		if listElements {
+		leaf.Read = mutationMergeGroups(read, memberRead)
+		if listElements && len(leaf.Path) == 1 {
 			switch leaf.Type {
 			case "pg_catalog.text":
 				leaf.ListScalarMember = leaf.StorageType == "string" || len(leaf.EnumValues) > 0
@@ -85,6 +85,31 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 		fields = append(fields, leaf)
 	}
 	return fields
+}
+
+// documentCollectionMemberRead collects the grants for every field and
+// embedded object along a leaf path within a collection element.
+func documentCollectionMemberRead(object types.Object, path []string, registry types.Registry) ([][]string, bool) {
+	var read [][]string
+	for i, name := range path {
+		field, ok := object.GetField(name)
+		if !ok {
+			return nil, false
+		}
+		read = mutationMergeGroups(read, mutationRoleGroups(field.Permissions.Read))
+		if i == len(path)-1 {
+			return read, true
+		}
+		object, ok = mutationEmbedded(field, registry)
+		if !ok {
+			return nil, false
+		}
+		read = mutationMergeGroups(read, mutationRoleGroups(object.Permissions.Read))
+		if len(object.Abac) > 0 {
+			read = append(read, []string{})
+		}
+	}
+	return nil, false
 }
 
 func appendSearchDocumentBranch(fields []postgresSearchDocumentField, name string, leaves []postgresSearchDocumentField) []postgresSearchDocumentField {

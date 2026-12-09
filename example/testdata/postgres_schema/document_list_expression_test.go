@@ -15,7 +15,7 @@ func TestProjectedListMemberExpressionGuardsMalformedShapes(t *testing.T) {
 	defer cancel()
 	store := postgres_search_fixture.Stores(t, ctx, "list_member_guard")["work"]
 	// Use a derived source to exercise shapes disallowed by the table constraint.
-	query := "SELECT " + projectedListMemberExpression("payload", "$2::pg_catalog.text[]", "number") +
+	query := "SELECT " + projectedListMemberExpression("payload", "$2::pg_catalog.text[]", "number", 1) +
 		" FROM (SELECT $1::pg_catalog.jsonb AS payload) AS fixture"
 	for _, tc := range []struct {
 		payload, want string

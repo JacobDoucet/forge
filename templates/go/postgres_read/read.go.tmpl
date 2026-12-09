@@ -250,7 +250,7 @@ func addMemberProjection(projected *projectedFields, usedAliases map[string]bool
     var expression string
     switch {
     case member.ListElements:
-        expression = projectedListMemberExpression(member.SQL, path, member.Kind)
+        expression = projectedListMemberExpression(member.SQL, path, member.Kind, len(member.Path))
     case member.MapElements:
         expression = projectedMapMemberExpression(member.SQL, path, member.Kind)
     default:
@@ -260,8 +260,8 @@ func addMemberProjection(projected *projectedFields, usedAliases map[string]bool
     return alias
 }
 
-func projectedListMemberExpression(source, path, kind string) string {
-    element := projectedMemberExpression("item.element", path, kind, 1, "'null'::pg_catalog.jsonb")
+func projectedListMemberExpression(source, path, kind string, depth int) string {
+    element := projectedMemberExpression("item.element", path, kind, depth, "'null'::pg_catalog.jsonb")
     return fmt.Sprintf(`CASE WHEN %s IS NULL THEN NULL
         WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.<>) 'array' THEN 'null'::pg_catalog.jsonb
         ELSE (SELECT COALESCE(pg_catalog.jsonb_agg(%s ORDER BY item.ordinal), '[]'::pg_catalog.jsonb)
