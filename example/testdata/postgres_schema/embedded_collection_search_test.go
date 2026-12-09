@@ -159,3 +159,89 @@ func TestGeneratedEmbeddedMapPresenceSearchClient(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedEmbeddedCollectionSelectById(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "embedded_collection_lookup", trace)[record.StoreName]
+	actor := &postgres_search_fixture.Worker{}
+	const absent = "000000000000000000000001"
+	const empty = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,label,detail) VALUES ($1,'absent',NULL),
+        ($2,'empty','{"content":{"labels":[],"values":{}}}'),
+        ($3,'present','{"content":{"labels":["same","same"],"values":{"name":"ready","null":null}},"privateValues":{"name":"protected"}}')`,
+		absent, empty, present)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selection := NewProjection(false)
+	selection.Detail = true
+	selection.DetailFields.Content, selection.DetailFields.PrivateValues = true, true
+	selection.DetailFields.ContentFields.Labels, selection.DetailFields.ContentFields.Values = true, true
+	wantVisible := selection
+	wantVisible.DetailFields.PrivateValues = false
+	emptyContent := collection_branch.Model{Labels: []string{}, Values: map[string]string{}}
+	presentContent := collection_branch.Model{Labels: []string{"same", "same"}, Values: map[string]string{"name": "ready", "null": ""}}
+	checkProjection := func(stage string, row Model, visible Projection) {
+		t.Helper()
+		var want collection_branch.Model
+		switch row.Id {
+		case empty:
+			want = emptyContent
+		case present:
+			want = presentContent
+		}
+		if visible != wantVisible || row.Label != "" || row.Detail.PrivateValues != nil || !reflect.DeepEqual(row.Detail.Content, want) {
+			t.Fatalf("%s received %+v, %+v", stage, row, visible)
+		}
+	}
+
+	var hooks []string
+	client, err := newPostgresMutationClient(store, MutationHooks{}, Hooks{
+		OnSearch: func(_ context.Context, _ permissions.Actor, result QueryResult, visible Projection, err error) error {
+			hooks = append(hooks, "search")
+			if err != nil || len(result.Data) != 1 || result.Total != 1 {
+				t.Fatalf("Search hook received %+v, %v", result, err)
+			}
+			row := result.Data[0]
+			checkProjection("Search hook", row, visible)
+			if row.Id == present {
+				row.Detail.Content.Labels[0], row.Detail.Content.Values["name"] = "changed in Search", "changed in Search"
+			}
+			return nil
+		},
+		OnSelectById: func(_ context.Context, _ permissions.Actor, row Model, visible Projection, _ error) error {
+			hooks = append(hooks, "first ID")
+			checkProjection("first ID hook", row, visible)
+			if row.Id == present {
+				row.Detail.Content.Labels[0] = "changed during lookup"
+				delete(row.Detail.Content.Values, "null")
+			}
+			return nil
+		},
+	}, Hooks{
+		OnSelectById: func(_ context.Context, _ permissions.Actor, row Model, visible Projection, _ error) error {
+			hooks = append(hooks, "second ID")
+			checkProjection("second ID hook", row, visible)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{absent, empty, present} {
+		hooks, trace.Statement = nil, ""
+		row, visible, err := client.SelectById(ctx, actor, collection_search_record.SelectByIdQuery{Id: id}, selection)
+		wantArgs := []any{1, int64(0), []string{"content", "labels"}, []string{"content", "values"}, id}
+		if err != nil || row.Id != id || !slices.Equal(hooks, []string{"search", "first ID", "second ID"}) ||
+			!reflect.DeepEqual(trace.Arguments, wantArgs) || strings.Contains(trace.Statement, `candidate."detail"`) {
+			t.Fatalf("lookup %s returned %+v, %+v, %v, hooks %v, SQL %q, args %v", id, row, visible, err, hooks, trace.Statement, trace.Arguments)
+		}
+		checkProjection("caller", row, visible)
+	}
+}
