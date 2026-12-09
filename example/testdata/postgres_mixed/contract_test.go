@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -29,8 +30,8 @@ import (
 )
 
 type contractBaseline struct {
-	notePresent, typedMutation bool
-	oversizedPage              coded_error.Code
+	typedMutation bool
+	oversizedPage coded_error.Code
 }
 
 type storedWorkRecord struct {
@@ -100,16 +101,16 @@ func TestStoreEngineContract(t *testing.T) {
 	var created struct{ Data map[string]any }
 	err = json.Unmarshal(response.Body.Bytes(), &created)
 	id, _ := created.Data["id"].(string)
-	note, notePresent := created.Data["note"]
+	_, notePresent := created.Data["note"]
 	if err != nil || response.Code != http.StatusOK || len(id) != 24 ||
 		created.Data["label"] != "record-hook" || created.Data["secret"] != "stored" ||
-		notePresent != baseline.notePresent || (notePresent && note != "") {
+		notePresent {
 		t.Fatalf("Create returned %d %s, decode error %v", response.Code, response.Body.String(), err)
 	}
 	if !slices.Equal(lifecycle, []string{"before create", "after create"}) {
 		t.Fatalf("Create hook order = %v", lifecycle)
 	}
-	wantStored := storedWorkRecord{label: "record-hook", notePresent: baseline.notePresent}
+	wantStored := storedWorkRecord{label: "record-hook"}
 	if stored := readStored(id); stored != wantStored {
 		t.Fatalf("stored Create = %+v, want %+v", stored, wantStored)
 	}
@@ -773,5 +774,87 @@ func TestStoreEngineContractTypedMutationLifecycle(t *testing.T) {
 	}
 	if !slices.Equal(observed, []mutation.Outcome{mutation.OutcomeNotMatched, mutation.OutcomeModified, mutation.OutcomeUnchanged}) {
 		t.Errorf("typed observers saw %v", observed)
+	}
+}
+
+func TestStoreEngineContractSparseTransports(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	root, readStored, _, _ := bindContractFixture(t, ctx)
+	actor := &tenantActor{}
+	httpHandler, err := http_server.ServeMux(root, http_server.ServeMuxProps{
+		ResolveActor: func(*http.Request) (permissions.Actor, error) { return actor, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type record struct {
+		Id        string
+		Note      *string
+		Sequences *[]int64
+	}
+	httpWrite := func(method, route, body string) record {
+		t.Helper()
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest(method, route, strings.NewReader(body)).WithContext(ctx)
+		httpHandler.ServeHTTP(response, req)
+		var result struct{ Data record }
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Data.Id == "" {
+			t.Fatalf("%s %s returned %d %s", method, route, response.Code, response.Body.String())
+		}
+		return result.Data
+	}
+	const exact = int64(9007199254740993)
+	viaHTTP := httpWrite(http.MethodPost, "/work/create", `{"data":{"label":"HTTP sparse","tenantId":"alpha","sequences":[9007199254740993]}}`)
+	if viaHTTP.Note != nil || viaHTTP.Sequences == nil || !slices.Equal(*viaHTTP.Sequences, []int64{exact}) || readStored(viaHTTP.Id).notePresent {
+		t.Errorf("HTTP sparse Create returned %+v or materialized note", viaHTTP)
+	}
+	patched := httpWrite(http.MethodPatch, "/work/update", fmt.Sprintf(`{"data":{"id":%q,"note":"","sequences":[0]}}`, viaHTTP.Id))
+	if patched.Note == nil || *patched.Note != "" || patched.Sequences == nil || !slices.Equal(*patched.Sequences, []int64{0}) || !readStored(viaHTTP.Id).notePresent {
+		t.Fatalf("HTTP explicit empty and zero returned %+v", patched)
+	}
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "shared-transport", Version: "1"}, nil)
+	if err := mcp_register.RegisterTools(server, root, mcp_register.RegisterProps{
+		ResolveActor: func(context.Context) (permissions.Actor, error) { return actor, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "shared-transport-test", Version: "1"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	mcpWrite := func(name, data string) record {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: json.RawMessage(data)})
+		if err != nil || result.IsError || len(result.Content) != 1 {
+			t.Fatalf("%s returned %+v, %v", name, result, err)
+		}
+		content, ok := result.Content[0].(*mcp.TextContent)
+		var decoded record
+		if !ok || json.Unmarshal([]byte(content.Text), &decoded) != nil || decoded.Id == "" {
+			t.Fatalf("invalid %s content: %+v", name, result.Content)
+		}
+		return decoded
+	}
+	viaMCP := mcpWrite("create_work_record", `{"data":{"label":"MCP sparse","tenantId":"alpha","sequences":[9.007199254740993e15]}}`)
+	if viaMCP.Note != nil || viaMCP.Sequences == nil || !slices.Equal(*viaMCP.Sequences, []int64{exact}) || readStored(viaMCP.Id).notePresent {
+		t.Errorf("MCP sparse Create returned %+v or materialized note", viaMCP)
+	}
+	changed := mcpWrite("update_work_record", fmt.Sprintf(`{"data":{"id":%q,"note":"","sequences":[-9223372036854775808]}}`, viaMCP.Id))
+	if changed.Note == nil || *changed.Note != "" || changed.Sequences == nil || !slices.Equal(*changed.Sequences, []int64{-9223372036854775808}) || !readStored(viaMCP.Id).notePresent {
+		t.Fatalf("MCP explicit empty and int64 Update returned %+v", changed)
+	}
+	client := root.WorkRecord()
+	final, _, err := client.SelectById(ctx, actor, work_record.SelectByIdQuery{Id: viaMCP.Id}, work_record_api.NewProjection(true))
+	if err != nil || !slices.Equal(final.Sequences, []int64{-9223372036854775808}) || final.Label != "MCP sparse" || final.TenantId != "alpha" {
+		t.Fatalf("MCP sparse Update changed unrelated fields or rounded an integer: %+v, %v", final, err)
 	}
 }

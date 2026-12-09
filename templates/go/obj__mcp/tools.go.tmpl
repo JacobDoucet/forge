@@ -114,15 +114,11 @@ func handleCreate(props HandlerProps) func(ctx context.Context, req *mcp.CallToo
         if err != nil {
             return nil, nil, err
         }
-        {{ if HasPostgresCollection $object -}}
         projection, err := input.Data.ToProjection()
         if err != nil {
             return nil, nil, err
         }
         projection.Id = false
-        {{ else -}}
-        projection := {{ $modelPkg }}.NewProjection(true)
-        {{ end -}}
         model, resultProjection, err := props.Api.Create(ctx, actor, obj, projection)
         if err != nil {
             if props.OnError != nil { props.OnError("{{ GetMCPToolName $object "CREATE" }}", err) }
@@ -161,14 +157,10 @@ func handleUpdate(props HandlerProps) func(ctx context.Context, req *mcp.CallToo
         if err != nil {
             return nil, nil, err
         }
-        {{ if HasPostgresCollection $object -}}
         projection, err := input.Data.ToProjection()
         if err != nil {
             return nil, nil, err
         }
-        {{ else -}}
-        projection := {{ $modelPkg }}.NewProjection(true)
-        {{ end -}}
         model, resultProjection, err := props.Api.Update(ctx, actor, obj, projection)
         if err != nil {
             if props.OnError != nil { props.OnError("{{ GetMCPToolName $object "UPDATE" }}", err) }
@@ -232,49 +224,28 @@ func RegisterTools(server *mcp.Server, props HandlerProps) error {
     }, handleGet(props))
 {{- end }}
 {{- if HasMCPMethod $object "SEARCH" }}
-    {{- if UsesOriginalMCPArguments $object }}
-    if err := postgres_mcp.AddTool(server, &mcp.Tool{
+    if err := mcp_tool.AddTool(server, &mcp.Tool{
         Name:        "{{ GetMCPToolName $object "SEARCH" }}",
         Description: "{{ GetMCPToolDescription $object "SEARCH" }}",
     }, handleSearch(props)); err != nil {
         return err
     }
-    {{- else }}
-    mcp.AddTool(server, &mcp.Tool{
-        Name:        "{{ GetMCPToolName $object "SEARCH" }}",
-        Description: "{{ GetMCPToolDescription $object "SEARCH" }}",
-    }, handleSearch(props))
-    {{- end }}
 {{- end }}
 {{- if HasMCPMethod $object "CREATE" }}
-    {{- if UsesOriginalMCPArguments $object }}
-    if err := postgres_mcp.AddTool(server, &mcp.Tool{
+    if err := mcp_tool.AddTool(server, &mcp.Tool{
         Name:        "{{ GetMCPToolName $object "CREATE" }}",
         Description: "{{ GetMCPToolDescription $object "CREATE" }}",
     }, handleCreate(props)); err != nil {
         return err
     }
-    {{- else }}
-    mcp.AddTool(server, &mcp.Tool{
-        Name:        "{{ GetMCPToolName $object "CREATE" }}",
-        Description: "{{ GetMCPToolDescription $object "CREATE" }}",
-    }, handleCreate(props))
-    {{- end }}
 {{- end }}
 {{- if HasMCPMethod $object "UPDATE" }}
-    {{- if UsesOriginalMCPArguments $object }}
-    if err := postgres_mcp.AddTool(server, &mcp.Tool{
+    if err := mcp_tool.AddTool(server, &mcp.Tool{
         Name:        "{{ GetMCPToolName $object "UPDATE" }}",
         Description: "{{ GetMCPToolDescription $object "UPDATE" }}",
     }, handleUpdate(props)); err != nil {
         return err
     }
-    {{- else }}
-    mcp.AddTool(server, &mcp.Tool{
-        Name:        "{{ GetMCPToolName $object "UPDATE" }}",
-        Description: "{{ GetMCPToolDescription $object "UPDATE" }}",
-    }, handleUpdate(props))
-    {{- end }}
 {{- end }}
 {{- if HasMCPMethod $object "DELETE" }}
     mcp.AddTool(server, &mcp.Tool{

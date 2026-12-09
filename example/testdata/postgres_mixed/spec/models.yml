@@ -32,6 +32,8 @@ objects:
         required: true
       - name: note
         type: string
+      - name: sequences
+        type: List<int64>
       - &recordSecret
         name: secret
         type: string
