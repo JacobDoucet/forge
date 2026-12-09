@@ -401,6 +401,9 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
     projection.Updated = false
     projection.Created = true
     projection.CreatedFields = actor_trace.NewProjection(true)
+    if err := checkActor(); err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
 
     result, err := c.client.Create(ctx, obj, projection)
     {{- if HasMongoCollection .Object }}
