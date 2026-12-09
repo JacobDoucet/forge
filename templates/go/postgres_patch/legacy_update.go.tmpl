@@ -30,42 +30,43 @@ type legacyPostgresUpdate struct {
 }
 
 func (client *postgresMutationClient) Update(ctx context.Context, actor permissions.Actor, obj model.Model, projection model.Projection) (model.Model, model.Projection, error) {
-    prepared, err := client.prepareLegacyUpdate(ctx, actor, obj, projection)
-    if err != nil {
-        return model.Model{}, model.Projection{}, postgresUpdateError(err)
-    }
-    for _, hook := range client.updateHooks {
-        if hook.OnBeforeUpdate == nil {
-            continue
-        }
-        obj, projection, err = hook.OnBeforeUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}model.CloneModel(obj){{else if .HasLegacyUpdateCollections}}model.CloneModel(obj){{else}}obj{{end}}, projection)
+    var prepared legacyPostgresUpdate
+    initialized := false
+    if err := beforeUpdate(ctx, actor, client.updateHooks, obj, projection, func(value model.Model, selected model.Projection) error {
+        revised, err := client.prepareLegacyUpdate(ctx, actor, value, selected)
         if err != nil {
-            return model.Model{}, model.Projection{}, err
+            return legacyUpdateFailure(err)
         }
-        revised, err := client.prepareLegacyUpdate(ctx, actor, obj, projection)
-        if err != nil {
-            return model.Model{}, model.Projection{}, postgresUpdateError(err)
+        if initialized && !prepared.patch.SameActor(revised.patch) {
+            return legacyUpdateFailure(mutation.ErrUnauthorized)
         }
-        if !prepared.patch.SameActor(revised.patch) {
-            return model.Model{}, model.Projection{}, postgresUpdateError(mutation.ErrUnauthorized)
-        }
+        initialized = true
         prepared = revised
+        return nil
+    }); err != nil {
+        return model.Model{}, model.Projection{}, err
     }
-
+    checkActor := func() error {
+        if !prepared.patch.MatchesActor(actor) {
+            return legacyUpdateFailure(mutation.ErrUnauthorized)
+        }
+        return nil
+    }
+    if err := checkActor(); err != nil {
+        return model.Model{}, model.Projection{}, err
+    }
     result, err := prepared.patch.Execute(ctx)
-    if errors.Is(err, mutation.ErrUnknownOutcome) {
-        return model.Model{}, model.Projection{}, postgresUpdateError(err)
-    }
+    committed := result == (mutation.Result{Outcome: mutation.OutcomeModified, CountsKnown: true, MatchedCount: 1, ModifiedCount: 1})
     var value model.Model
     var visible model.Projection
     switch {
     case err != nil:
-        err = postgresUpdateError(err)
+        err = legacyUpdateFailure(err)
     case result == (mutation.Result{Outcome: mutation.OutcomeNotMatched, CountsKnown: true}):
         err = coded_error.NewNotFoundError({{quote .Resource}})
     case result == (mutation.Result{Outcome: mutation.OutcomeUnchanged, CountsKnown: true, MatchedCount: 1}):
         value, visible = prepared.value, prepared.visible
-    case result == (mutation.Result{Outcome: mutation.OutcomeModified, CountsKnown: true, MatchedCount: 1, ModifiedCount: 1}):
+    case committed:
         value, visible = prepared.value, prepared.visible
         value.Updated = prepared.patch.Trace()
         visible.Updated = true
@@ -81,27 +82,11 @@ func (client *postgresMutationClient) Update(ctx context.Context, actor permissi
         err = coded_error.NewUnexpectedError("PostgreSQL update returned an unexpected result")
     }
 
-    for _, hook := range client.updateHooks {
-        if hook.OnUpdate == nil {
-            continue
-        }
-        if hookErr := hook.OnUpdate(ctx, actor, {{if .LegacyUpdateDocuments}}model.CloneModel(value){{else if .HasLegacyUpdateCollections}}model.CloneModel(value){{else}}value{{end}}, visible, err); hookErr != nil {
-            if err != nil {
-                return model.Model{}, model.Projection{}, errors.Join(err, hookErr)
-            }
-            if !prepared.patch.MatchesActor(actor) {
-                return model.Model{}, model.Projection{}, &mutation.PostCommitError{Err: errors.Join(hookErr, mutation.ErrUnauthorized)}
-            }
-            return value, visible, &mutation.PostCommitError{Err: hookErr}
-        }
-        if !prepared.patch.MatchesActor(actor) {
-            if err != nil {
-                return model.Model{}, model.Projection{}, errors.Join(err, postgresUpdateError(mutation.ErrUnauthorized))
-            }
-            return model.Model{}, model.Projection{}, &mutation.PostCommitError{Err: mutation.ErrUnauthorized}
-        }
+    observerErr, actorChanged := observeUpdate(ctx, actor, client.updateHooks, value, visible, err, checkActor, committed)
+    if actorChanged {
+        return model.Model{}, model.Projection{}, observerErr
     }
-    return value, visible, err
+    return value, visible, observerErr
 }
 
 func (client *postgresMutationClient) prepareLegacyUpdate(ctx context.Context, actor permissions.Actor, obj model.Model, projection model.Projection) (legacyPostgresUpdate, error) {
@@ -192,20 +177,3 @@ func postgresLegacyCollectionAssignment[T any](modelName, name string, value T, 
     return field.Set(value)
 }
 {{- end }}
-
-func postgresUpdateError(err error) error {
-    switch {
-    case errors.Is(err, mutation.ErrUnauthorized):
-        return coded_error.NewUnauthorizedError("no update permissions")
-    case errors.Is(err, mutation.ErrInvalid):
-        return coded_error.NewInvalidRequestError("invalid PostgreSQL update request")
-    case errors.Is(err, mutation.ErrUnknownOutcome):
-        return errors.Join(coded_error.NewUnexpectedError("PostgreSQL update outcome is unknown"), mutation.ErrUnknownOutcome)
-    case errors.Is(err, context.Canceled):
-        return context.Canceled
-    case errors.Is(err, context.DeadlineExceeded):
-        return context.DeadlineExceeded
-    default:
-        return coded_error.NewUnexpectedError("PostgreSQL update failed")
-    }
-}

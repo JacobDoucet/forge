@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"go/format"
+	"strings"
 	"text/template"
 
 	"github.com/JacobDoucet/forge/templates"
@@ -23,7 +24,7 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 					return templates.GetApiPackageName(obj)
 				},
 				"MongoReadScopeImports": func(obj types.Object) map[string]string {
-					imports := make(map[string]string)
+					imports := map[string]string{"core": registry.GetGoPkgRoot() + "mutation/core"}
 					add := func(model types.Object) {
 						imports["readFields"+utils.UCC(model.Name)] = registry.GetGoPkgRoot() + "mutation/fields/" + templates.GetGoPackageDirname(model)
 					}
@@ -37,17 +38,35 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 					}
 					return imports
 				},
+				"BsonFieldTag": getBsonFieldTag,
+				"ListActors":   registry.ListActors,
+				"MongoUpdateShape": func(field types.Field) string {
+					return strings.ReplaceAll(mutationShapeLiteral(field, registry, map[string]bool{}), "mutation.Shape", "core.Shape")
+				},
+				"MongoUpdateProtected": func(obj types.Object) []types.Field {
+					var protected []types.Field
+					for _, field := range obj.ListFields() {
+						if mutationProtected(obj, field) {
+							protected = append(protected, field)
+						}
+					}
+					return protected
+				},
 				"GetImports": func(obj types.Object) []string {
 					imports := []string{
 						registry.GetGoPkgRoot() + templates.GetModelPackageName(obj),
 						registry.GetGoPkgRoot() + templates.GetMongoPackageName(obj),
 						registry.GetGoPkgRoot() + "coded_error",
+						registry.GetGoPkgRoot() + "actor_trace",
 						registry.GetGoPkgRoot() + "permissions",
 						registry.GetGoPkgRoot() + "mutation/mongocompiler",
 						registry.GetGoPkgRoot() + "mutation",
 						packageErrors,
 						packageMongo,
 						packageContext,
+						"go.mongodb.org/mongo-driver/bson",
+						"go.mongodb.org/mongo-driver/mongo/options",
+						"go.mongodb.org/mongo-driver/mongo/readpref",
 						packageBsonPrimitive,
 					}
 

@@ -12,7 +12,10 @@ import (
 // fields deliberately excluded from a whole-value replacement.
 func ValidateProjectedRecord(record any,shape Shape)error{
 	raw,err:=bson.Marshal(record);if err!=nil{return err}
-	return validateProjectedValue(bson.RawValue{Type:bsontype.EmbeddedDocument,Value:raw},shape,true,0)
+	return ValidateProjectedField(bson.RawValue{Type:bsontype.EmbeddedDocument,Value:raw},shape,true)
+}
+func ValidateProjectedField(value bson.RawValue, shape Shape, required bool) error {
+    return validateProjectedValue(value, shape, required, 0)
 }
 func validateProjectedValue(v bson.RawValue,s Shape,required bool,depth int)error{
 	if depth>32{return invalid("projected shape too deep")}

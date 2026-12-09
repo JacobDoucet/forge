@@ -189,6 +189,149 @@ func (m *mongoClient) Update(ctx context.Context, obj {{ $modelPkg }}.Model, whe
     return updateRecord.ToModel()
 }
 
+func (c *clientWithPermissions) updateMongo(ctx context.Context, client *mongoClient, actor permissions.Actor, obj {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
+    if ctx == nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, legacyUpdateFailure(mutation.ErrInvalid)
+    }
+    checkActor, err := c.actorAuthorityCheck(actor)
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+    identity, err := mongoReadIdentity(actor)
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+    schema := readFields{{ UCC $object.Name }}.Schema()
+    policy := readFields{{ UCC $object.Name }}.Policy()
+    fields := map[string]mongocompiler.LegacyField{
+        {{- range ListFields $object }}
+        {{ printf "%q" (BsonFieldTag .) }}: {Name: {{ printf "%q" .Name }}, Shape: {{ MongoUpdateShape . }}, Required: {{ .Required }}},
+        {{- end }}
+    }
+    trace := permissions.Trace(actor)
+    traceRecord, err := trace.ToMongoRecord(actor_trace.NewProjection(true))
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, legacyUpdateFailure(err)
+    }
+    specific := ""
+    switch trace.ActorType {
+        {{- range ListActors }}
+    case string(permissions.ActorType{{ UCC .Name }}):
+        specific = "updatedBy{{ UCC .Name }}"
+        {{- end }}
+    }
+
+    var plan mongocompiler.Plan
+    var authorization bson.D
+    var written {{ $modelPkg }}.Projection
+    var id string
+    if err := beforeUpdate(ctx, actor, c.hooks, obj, projection, func(value {{ $modelPkg }}.Model, selected {{ $modelPkg }}.Projection) error {
+        if err := ctx.Err(); err != nil {
+            return err
+        }
+        if mongo.SessionFromContext(ctx) != nil {
+            return legacyUpdateFailure(mutation.ErrUnsupported)
+        }
+        if err := checkActor(); err != nil {
+            return err
+        }
+        permitted := {{ $modelPkg }}.ProjectWritePermissions(selected, actor)
+        {{- range MongoUpdateProtected $object }}
+        permitted.{{ UCC .Name }} = false
+        {{- end }}
+        record, err := value.ToMongoRecord(permitted)
+        if err != nil {
+            return legacyUpdateFailure(errors.Join(mutation.ErrInvalid, err))
+        }
+        plan, authorization, err = mongocompiler.CompileLegacySet(schema, policy, identity, value.Id, record, fields)
+        if err != nil {
+            return legacyUpdateFailure(err)
+        }
+        plan, err = mongocompiler.WithAudit(plan, traceRecord, specific)
+        if err != nil {
+            return legacyUpdateFailure(err)
+        }
+        id = value.Id
+        permitted.Id = selected.Id
+        written = permitted
+        return nil
+    }); err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+    if err := checkActor(); err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+
+    result, err := mongocompiler.ExecuteLegacySet(ctx, client.db.Collection({{ $mongoPkg }}.CollectionName), plan, authorization)
+    var value {{ $modelPkg }}.Model
+    var visible {{ $modelPkg }}.Projection
+    committed := result.Outcome == mutation.OutcomeModified && result.CountsKnown
+    switch {
+    case err != nil:
+        err = legacyUpdateFailure(err)
+    case result.Outcome == mutation.OutcomeNotMatched:
+        err = coded_error.NewNotFoundError("{{ LCC $object.Name }}")
+    default:
+        if committed {
+            written.Updated = true
+            written.UpdatedFields = actor_trace.NewProjection(true)
+            switch trace.ActorType {
+                {{- range ListActors }}
+            case string(permissions.ActorType{{ UCC .Name }}):
+                written.UpdatedBy{{ UCC .Name }} = true
+                written.UpdatedBy{{ UCC .Name }}Fields = written.UpdatedFields
+                {{- end }}
+            }
+        }
+        value, visible, err = client.writeReadback(ctx, actor, id, written, committed)
+    }
+    observerErr, actorChanged := observeUpdate(ctx, actor, c.hooks, value, visible, err, checkActor, committed)
+    if actorChanged {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, observerErr
+    }
+    return value, visible, observerErr
+}
+
+func (m *mongoClient) writeReadback(ctx context.Context, actor permissions.Actor, id string, written {{ $modelPkg }}.Projection, committed bool) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
+    identity, err := mongoReadIdentity(actor)
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+    scope, err := mongoReadScope(identity, {{ $modelPkg }}.WhereClause{IdEq: &id})
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, nil
+    }
+    key, err := primitive.ObjectIDFromHex(id)
+    if err != nil {
+        if committed {
+            err = &mutation.PostCommitError{Err: err}
+        }
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+    requestedID := written.Id
+    written.Id = true
+    visible := {{ $modelPkg }}.ProjectSearchReadPermissions(written, actor.GetRoleMap())
+    collection := m.db.Collection({{ $mongoPkg }}.CollectionName, options.Collection().SetReadPreference(readpref.Primary()))
+    var record {{ $modelPkg }}.MongoRecord
+    err = collection.FindOne(ctx, scope.Constrain(bson.M{"_id": key}), options.FindOne().
+        SetProjection(visible.ToBson()).SetCollation(&options.Collation{Locale: "simple"})).Decode(&record)
+    if errors.Is(err, mongo.ErrNoDocuments) {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, nil
+    }
+    var value {{ $modelPkg }}.Model
+    if err == nil {
+        value, err = record.ToModel()
+    }
+    if err != nil {
+        if committed {
+            err = &mutation.PostCommitError{Err: err}
+        }
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
+    visible.Id = requestedID
+    return value, visible, nil
+}
+
 func (m *mongoClient) authorizedDelete(ctx context.Context, actor permissions.Actor, id string, hooks []Hooks, checkActor func() error) error {
     key, err := primitive.ObjectIDFromHex(id)
     if err != nil {

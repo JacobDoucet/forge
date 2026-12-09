@@ -77,6 +77,74 @@ func Compile(schema mutation.Schema,r mutation.Request) (Plan,error) {
 	},nil
 }
 
+type LegacyField struct {
+    Name string
+    Shape mutation.Shape
+    Required bool
+}
+
+// CompileLegacySet keeps the existing full-value assignments, including BSON
+// collections outside the typed operator subset. Native field policies still
+// apply to each assignment and its descendants.
+func CompileLegacySet(schema mutation.Schema, policy Policy, identity Identity, id string, record any, fields map[string]LegacyField) (Plan, bson.D, error) {
+    key, err := primitive.ObjectIDFromHex(id)
+    if err != nil {
+        return Plan{}, nil, bad("invalid document ID")
+    }
+    access, actor := policy.core(), identity.core()
+    read, err := mutation.ResolveScope(schema, access, actor, access.Read, encodeScope)
+    if err != nil {
+        return Plan{}, nil, err
+    }
+    write, err := mutation.ResolveScope(schema, access, actor, access.Write, encodeScope)
+    if err != nil {
+        return Plan{}, nil, err
+    }
+    packed, err := bson.Marshal(record)
+    if err != nil {
+        return Plan{}, nil, bad("cannot encode legacy update assignment")
+    }
+    values, err := bson.Raw(packed).Elements()
+    if err != nil {
+        return Plan{}, nil, bad("cannot decode legacy update assignment")
+    }
+    if len(values) == 0 {
+        return Plan{}, nil, bad("at least one update assignment is required")
+    }
+    sets := make(bson.D, 0, len(values))
+    changes := make([]any, 0, len(values))
+    for _, value := range values {
+        key := value.Key()
+        spec, ok := fields[key]
+        field, known := access.Fields[spec.Name]
+        if !ok || !known || field.Protected || !actor.Allows(field.Read) || !actor.Allows(field.Write) {
+            return Plan{}, nil, mutation.ErrUnauthorized
+        }
+        if key == "" || strings.ContainsAny(key, ".$\x00") {
+            return Plan{}, nil, mutation.ErrUnsupported
+        }
+        raw := value.Value()
+        if err := mutation.ValidateProjectedField(raw, spec.Shape, spec.Required); err != nil {
+            return Plan{}, nil, err
+        }
+        old, next := "$"+key, literal(raw)
+        differs := changed(old, next)
+        if _, object := raw.DocumentOK(); object {
+            // KeyVal is an unordered Go map. Keep the original BSON value
+            // whenever its members match, regardless of document key order.
+            members := expr("$setEquals", bson.A{expr("$objectToArray", old), expr("$objectToArray", next)})
+            differs = cond(isType(old, "object"), not(members), differs)
+        }
+        sets = append(sets, bson.E{Key: key, Value: cond(differs, next, keep(old))})
+        changes = append(changes, differs)
+    }
+    return Plan{
+        Filter: bson.D{{Key: "_id", Value: key}},
+        Pipeline: mongo.Pipeline{expr("$set", sets)},
+        Changed: or(changes...),
+    }, bson.D{{Key: "$expr", Value: and(scopeExpression(read), scopeExpression(write))}}, nil
+}
+
 func (c *compiler) guardAncestors(path string,write bool){
 	for parent:=path;strings.Contains(parent,".");{
 		parent=parent[:strings.LastIndex(parent,".")]
