@@ -6,12 +6,16 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"example.com/forge-bootstrap-fixture/generated/actor_role"
 	"example.com/forge-bootstrap-fixture/generated/api"
+	"example.com/forge-bootstrap-fixture/generated/audit_record"
+	"example.com/forge-bootstrap-fixture/generated/audit_record_api"
+	"example.com/forge-bootstrap-fixture/generated/coded_error"
 	"example.com/forge-bootstrap-fixture/generated/directory_record"
 	"example.com/forge-bootstrap-fixture/generated/directory_record_api"
 	"example.com/forge-bootstrap-fixture/generated/enum_event_type"
@@ -159,6 +163,67 @@ func TestMixedRootClient(t *testing.T) {
 	}
 	if _, err := work_record_api.AsMutationClient(client.WorkRecord()); err != nil {
 		t.Fatalf("mixed root lost the PostgreSQL mutation capability: %v", err)
+	}
+
+	checkNativeArrayAuditClient(t, ctx, client.AuditRecord(), actor, postgres)
+}
+
+func checkNativeArrayAuditClient(t *testing.T, ctx context.Context, client audit_record_api.Client, actor permissions.Actor, bindings postgres_schema.StoreBindings) {
+	t.Helper()
+	selected := audit_record.Projection{Label: true, TenantId: true, Tags: true, Samples: true}
+	input := audit_record.Model{Label: "native arrays", TenantId: "beta", Samples: []int64{9007199254740993}}
+	if _, _, err := client.Create(ctx, actor, input, selected); coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Fatalf("cross-tenant audit Create returned %v", err)
+	}
+	input.TenantId = "alpha"
+	created, visible, err := client.Create(ctx, actor, input, selected)
+	if err != nil || created.Id == "" || created.Created.ActorId != actor.GetActorId() ||
+		!visible.Tags || visible.Samples || created.Tags != nil || created.Samples != nil {
+		t.Fatalf("native-array audit Create returned %+v, %+v and %v", created, visible, err)
+	}
+
+	projection := audit_record_api.NewProjection(false)
+	projection.Id, projection.Tags, projection.Samples = true, true, true
+	read := func(want []string) {
+		t.Helper()
+		got, visible, err := client.SelectById(ctx, actor, audit_record.SelectByIdQuery{Id: created.Id}, projection)
+		if err != nil || got.Id != created.Id || !visible.Tags || visible.Samples || got.Samples != nil ||
+			!slices.Equal(got.Tags, want) || (got.Tags == nil) != (want == nil) {
+			t.Fatalf("native-array audit SelectById returned %+v, %+v and %v, want tags %v", got, visible, err, want)
+		}
+	}
+	read(nil)
+	for _, tags := range [][]string{{}, {"kept", "", "kept"}} {
+		result, visible, err := client.Update(ctx, actor, audit_record.Model{Id: created.Id, Tags: tags}, audit_record.Projection{Tags: true})
+		if err != nil || !visible.Tags || !visible.Updated || !slices.Equal(result.Tags, tags) || result.Tags == nil {
+			t.Fatalf("native-array audit Update returned %+v, %+v and %v", result, visible, err)
+		}
+		read(tags)
+	}
+
+	tag := "kept"
+	options := audit_record_api.QueryOptions{Projection: &projection}
+	page, visiblePage, err := client.Search(ctx, actor, audit_record.WhereClause{TagsEq: &tag}, options)
+	if err != nil || page.Total != 1 || len(page.Data) != 1 || page.Data[0].Id != created.Id ||
+		!slices.Equal(page.Data[0].Tags, []string{"kept", "", "kept"}) || visiblePage.Samples {
+		t.Fatalf("native-array audit Search returned %+v, %+v and %v", page, visiblePage, err)
+	}
+	sample := input.Samples[0]
+	page, _, err = client.Search(ctx, actor, audit_record.WhereClause{SamplesEq: &sample}, options)
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || page.Data != nil || page.Total != 0 {
+		t.Fatalf("protected audit array filter returned %+v and %v", page, err)
+	}
+
+	audit, work := bindings["audit"], bindings["work"]
+	var storedSamples []int64
+	err = audit.Pool.QueryRow(ctx, "SELECT samples FROM "+pgx.Identifier{audit.Schema, "records"}.Sanitize()+" WHERE id=$1", created.Id).Scan(&storedSamples)
+	if err != nil || !slices.Equal(storedSamples, input.Samples) {
+		t.Fatalf("audit schema stored samples %v and %v", storedSamples, err)
+	}
+	var workCount int
+	err = work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{work.Schema, "records"}.Sanitize()+" WHERE id=$1", created.Id).Scan(&workCount)
+	if err != nil || workCount != 0 {
+		t.Fatalf("audit write reached the work schema: count %d and %v", workCount, err)
 	}
 }
 
