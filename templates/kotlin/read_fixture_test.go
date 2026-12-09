@@ -46,7 +46,7 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 			HTTP:       types.ObjectHTTPDef{Endpoint: model.endpoint, Methods: []string{"GET"}},
 		}
 		if model.name == "WorkRecord" {
-			object.HTTP.Methods = append(object.HTTP.Methods, "POST")
+			object.HTTP.Methods = append(object.HTTP.Methods, "POST", "DELETE")
 		}
 		switch model.name {
 		case "AuditRecord":

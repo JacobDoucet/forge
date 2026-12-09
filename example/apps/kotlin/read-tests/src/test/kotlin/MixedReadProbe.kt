@@ -20,15 +20,17 @@ fun main(args: Array<String>) = runBlocking {
     checkReadClients(baseUrl)
     checkAuditReadClient(baseUrl)
     checkProfileReadClient(baseUrl)
-    checkScalarCreate(baseUrl)
+    val created = checkScalarCreate(baseUrl)
+    checkScalarDelete(baseUrl, created)
     println("Mixed Kotlin clients passed over HTTP")
 }
 
-private suspend fun checkScalarCreate(baseUrl: String) {
+private suspend fun checkScalarCreate(baseUrl: String): String {
     val work = WorkRecordApiClient(baseUrl)
     val data = WorkRecord(label = "kotlin-created", tenantId = "alpha", secret = "private")
     val response = work.createWorkRecord(WorkRecordApiClient.SaveWorkRecordParams(data))
-    assertEquals(24, assertNotNull(response.data.id).length)
+    val id = assertNotNull(response.data.id)
+    assertEquals(24, id.length)
     assertEquals(data.label, response.data.label)
     assertEquals(data.tenantId, response.data.tenantId)
     assertEquals("worker:mixed-fixture", response.data.created?.actorId)
@@ -38,6 +40,20 @@ private suspend fun checkScalarCreate(baseUrl: String) {
         work.createWorkRecord(WorkRecordApiClient.SaveWorkRecordParams(WorkRecord(label = "outside scope", tenantId = "beta")))
     }
     assertEquals("UNAUTHORIZED", denied.message?.trim())
+    return id
+}
+
+private suspend fun checkScalarDelete(baseUrl: String, id: String) {
+    val work = WorkRecordApiClient(baseUrl)
+    work.deleteWorkRecord(WorkRecordApiClient.DeleteWorkRecordParams(id))
+    val missing = assertFailsWith<ApiError> {
+        work.selectWorkRecordById(WorkRecordApiClient.SelectWorkRecordByIdParams(id))
+    }
+    assertEquals("NOT_FOUND", missing.message?.trim())
+    val foreign = assertFailsWith<ApiError> {
+        work.deleteWorkRecord(WorkRecordApiClient.DeleteWorkRecordParams("000000000000000000000003"))
+    }
+    assertEquals("NOT_FOUND", foreign.message?.trim())
 }
 
 private suspend fun checkProfileReadClient(baseUrl: String) {

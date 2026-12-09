@@ -107,16 +107,16 @@ func writeRootFixtureFile(t *testing.T, dir, name string, data []byte) {
 func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	const pkgRoot = "example.com/forge-bootstrap-fixture/generated/"
 	for _, tc := range []struct {
-		name             string
-		exposeHTTPDelete bool
-		mongo            []string
+		name          string
+		exposeHTTPPut bool
+		mongo         []string
 	}{
-		{name: "HTTP DELETE collection", exposeHTTPDelete: true},
+		{name: "HTTP PUT collection", exposeHTTPPut: true},
 		{name: "mixed named stores", mongo: []string{"directory"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files, err := Gen(GenParams{
-				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTPDelete, false),
+				Registry: postgresRootRegistry(t, pkgRoot, tc.exposeHTTPPut, false),
 				PkgRoot:  pkgRoot, OutDir: "generated/", MongoStores: tc.mongo,
 			})
 			if err != nil {
@@ -131,7 +131,7 @@ func TestGeneratedPostgresRootCompositionRemainsGated(t *testing.T) {
 	}
 }
 
-func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPDelete, mixed bool) types.Registry {
+func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPPut, mixed bool) types.Registry {
 	t.Helper()
 	stores := map[string]types.StoreEngine{"work": types.StorePostgres, "audit": types.StorePostgres}
 	if mixed {
@@ -177,10 +177,10 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPDelete, mixed 
 		Permissions: permissions,
 		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 	}
-	if exposeHTTPDelete {
-		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"DELETE"}}
+	if exposeHTTPPut {
+		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"PUT"}}
 	} else if mixed {
-		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET", "POST", "PATCH"}}
+		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET", "POST", "PATCH", "DELETE"}}
 		work.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH"}}
 		work.Indexes = append(work.Indexes, types.Index{Name: "by_secret", Fields: []types.IndexField{{Name: "secret"}}})
 	}

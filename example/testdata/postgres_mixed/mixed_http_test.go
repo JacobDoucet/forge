@@ -98,6 +98,12 @@ func TestMixedHTTPReads(t *testing.T) {
 			workSearches++
 			return err
 		},
+		OnDelete: func(_ context.Context, _ permissions.Actor, id string, err error) error {
+			if id == mixedReadSecondID {
+				return coded_error.NewUnauthorizedError("fixture veto")
+			}
+			return err
+		},
 	}}}})
 	handler, err := http_server.ServeMux(root, http_server.ServeMuxProps{
 		ResolveActor: func(*http.Request) (permissions.Actor, error) { return &tenantActor{}, nil },
@@ -346,9 +352,6 @@ func TestMixedHTTPReads(t *testing.T) {
 		if err := work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 4 {
 			t.Fatalf("work schema stored %d rows after accepted and rejected requests: %v", count, err)
 		}
-		if got := request(http.MethodDelete, "/work/delete/"+id, "{}"); got.Code != http.StatusNotFound {
-			t.Fatalf("unexpected Delete route returned %d", got.Code)
-		}
 	})
 	t.Run("workRecord scalar Update", func(t *testing.T) {
 		create := request(http.MethodPost, "/work/create", `{"data":{"label":"http-update-source","tenantId":"alpha","secret":"original"}}`)
@@ -425,6 +428,64 @@ func TestMixedHTTPReads(t *testing.T) {
 		if err := json.Unmarshal(lookup.Body.Bytes(), &row); err != nil || lookup.Code != http.StatusOK ||
 			!reflect.DeepEqual(row["workRecord"], map[string]any{"id": id, "label": "http-patched", "tenantId": "alpha"}) {
 			t.Fatalf("canonical read after scalar Update returned %d %s, decode error %v", lookup.Code, lookup.Body.String(), err)
+		}
+	})
+
+	t.Run("workRecord scalar Delete", func(t *testing.T) {
+		const route = "/work/delete/"
+		for _, invalid := range []struct {
+			id, code string
+			status   int
+		}{
+			{"invalid", "INVALID_REQUEST", http.StatusBadRequest},
+			{mixedReadForeignID, "NOT_FOUND", http.StatusNotFound},
+			{"000000000000000000000099", "NOT_FOUND", http.StatusNotFound},
+			{mixedReadSecondID, "UNAUTHORIZED", http.StatusUnauthorized},
+		} {
+			response := request(http.MethodDelete, route+invalid.id, "")
+			if response.Code != invalid.status || strings.TrimSpace(response.Body.String()) != invalid.code {
+				t.Fatalf("Delete %q returned %d %s, want %d %s", invalid.id, response.Code, response.Body.String(), invalid.status, invalid.code)
+			}
+		}
+
+		created := request(http.MethodPost, "/work/create", `{"data":{"label":"http-delete-source","tenantId":"alpha"}}`)
+		var result struct {
+			Data struct{ Id string }
+		}
+		if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil || created.Code != http.StatusOK || len(result.Data.Id) != 24 {
+			t.Fatalf("Delete fixture Create returned %d %s, decode error %v", created.Code, created.Body.String(), err)
+		}
+		id := result.Data.Id
+		deleted := request(http.MethodDelete, route+id, "")
+		sent := deleted.Result()
+		defer sent.Body.Close()
+		var response map[string]any
+		if err := json.NewDecoder(sent.Body).Decode(&response); err != nil || sent.StatusCode != http.StatusOK ||
+			sent.Header.Get("Content-Type") != "application/json" ||
+			!reflect.DeepEqual(response, map[string]any{"id": id, "metadata": map[string]any{}}) {
+			t.Fatalf("Delete returned %d %s with headers %v, decode error %v", sent.StatusCode, deleted.Body.String(), sent.Header, err)
+		}
+		for _, response := range []*httptest.ResponseRecorder{
+			request(http.MethodDelete, route+id, ""),
+			request(http.MethodPost, "/work/id/"+id, `{"projection":{"id":true}}`),
+		} {
+			if response.Code != http.StatusNotFound || strings.TrimSpace(response.Body.String()) != "NOT_FOUND" {
+				t.Fatalf("deleted record returned %d %s", response.Code, response.Body.String())
+			}
+		}
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		for _, row := range []struct {
+			id   string
+			want bool
+		}{
+			{id, false}, {mixedReadForeignID, true}, {mixedReadSecondID, true},
+		} {
+			var exists bool
+			err := work.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+table+" WHERE id=$1)", row.id).Scan(&exists)
+			if err != nil || exists != row.want {
+				t.Fatalf("stored row %s exists = %t with error %v, want %t", row.id, exists, err, row.want)
+			}
 		}
 	})
 
