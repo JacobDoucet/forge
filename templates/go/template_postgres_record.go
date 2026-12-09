@@ -324,7 +324,8 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return !strings.EqualFold(method, string(types.MCPGet)) &&
 				!strings.EqualFold(method, string(types.MCPSearch)) &&
 				!(supportsScalarCreate && strings.EqualFold(method, string(types.MCPCreate))) &&
-				!(supportsScalarUpdate && strings.EqualFold(method, string(types.MCPUpdate)))
+				!(supportsScalarUpdate && strings.EqualFold(method, string(types.MCPUpdate))) &&
+				!(supportsLookup && strings.EqualFold(method, string(types.MCPDelete)))
 		})
 		supportsRootLookup := supportsLookup ||
 			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0)

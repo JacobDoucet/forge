@@ -181,7 +181,7 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPPut, mixed boo
 		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"PUT"}}
 	} else if mixed {
 		work.HTTP = types.ObjectHTTPDef{Endpoint: "work", Methods: []string{"GET", "POST", "PATCH", "DELETE"}}
-		work.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH", "CREATE", "UPDATE"}}
+		work.MCP = types.ObjectMCPDef{Methods: []string{"GET", "SEARCH", "CREATE", "UPDATE", "DELETE"}}
 		work.Indexes = append(work.Indexes, types.Index{Name: "by_secret", Fields: []types.IndexField{{Name: "secret"}}})
 	}
 	worker := types.Object{
