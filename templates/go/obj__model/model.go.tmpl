@@ -5,6 +5,12 @@ type Model struct {
 {{- end }}
 }
 
+// CloneModel copies mutable value fields without changing their presence.
+func CloneModel(value Model) Model {
+    {{ CloneModelBody $object }}
+    return value
+}
+
 func (m *Model) ToHTTPRecord(projection Projection) (HTTPRecord, error) {
     r := HTTPRecord{}
     {{- range ListFields $object }}

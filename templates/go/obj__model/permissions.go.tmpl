@@ -208,6 +208,18 @@ func has{{ $field.Name | UCC }}WritePermission(actor permissions.Actor, roleMap 
     {{ end }}
 
 {{- if not (eq (len $object.Abac) 0) }}
+    {{- if and .ReadScope (gt (len $object.Abac) 1) }}
+    // A flat typed query cannot express disjoint compound grants.
+    varyingFields := 0
+    {{- range $object.Abac }}
+    if len({{ .Name | LCC }}In) > 1 {
+        varyingFields++
+    }
+    {{- end }}
+    if varyingFields > 1 {
+        return query, coded_error.NewInvalidRequestError("compound read grants require a correlated storage scope")
+    }
+    {{- end }}
     {{- range $object.Abac }} {{ $field := GetField .Field $object }}
     if err := func() error {
         // If no query, return
@@ -257,9 +269,9 @@ func has{{ $field.Name | UCC }}WritePermission(actor permissions.Actor, roleMap 
 {{ end }}
 
 func ApplyActorReadPermissionsToWhereClause(actor permissions.Actor, query WhereClause) (WhereClause, error) {
-    {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Read }}
+    {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Read "ReadScope" true }}
 }
 
 func ApplyActorWritePermissionsToWhereClause(actor permissions.Actor, query WhereClause) (WhereClause, error) {
-    {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Write }}
+    {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Write "ReadScope" false }}
 }

@@ -35,6 +35,13 @@ func NewObjModelGoGenerator(registry types.Registry) (templates.GoGeneratorFunc,
 					}
 
 					var imports []string
+					clone := cloneModelSource(obj, registry)
+					if clone.slices {
+						imports = append(imports, "slices")
+					}
+					if clone.maps {
+						imports = append(imports, "maps")
+					}
 					if hasTimestampField {
 						imports = append(imports, packageTime)
 					}
@@ -51,6 +58,9 @@ func NewObjModelGoGenerator(registry types.Registry) (templates.GoGeneratorFunc,
 						return imports[i] < imports[j]
 					})
 					return imports
+				},
+				"CloneModelBody": func(obj types.Object) string {
+					return cloneModelSource(obj, registry).code.String()
 				},
 				"GetFieldType": func(field types.Field) string {
 					return getGoModelType(field, registry)
@@ -205,4 +215,59 @@ func abacFieldToWhereClause(abac types.AbacImpl, obj types.Object, registry type
 	}
 
 	return strings.Join(strs, "\n")
+}
+
+type modelClone struct {
+	code         strings.Builder
+	slices, maps bool
+}
+
+func cloneModelSource(model types.Object, registry types.Registry) *modelClone {
+	clone := &modelClone{}
+	for _, field := range model.ListFields() {
+		clone.writeField(registry, model, field, "value."+utils.UCC(field.Name), 0)
+	}
+	return clone
+}
+
+func modelFieldNeedsClone(registry types.Registry, field types.Field) bool {
+	_, list := field.ParseList()
+	_, dictionary := field.ParseKeyVal()
+	_, embedded := registry.Get(field.Type)
+	return list || dictionary || embedded
+}
+
+func (clone *modelClone) writeField(registry types.Registry, owner types.Object, field types.Field, access string, depth int) {
+	if elementType, list := field.ParseList(); list {
+		clone.slices = true
+		fmt.Fprintf(&clone.code, "%s = slices.Clone(%s)\n", access, access)
+		element := types.Field{Type: elementType}
+		if modelFieldNeedsClone(registry, element) {
+			index := fmt.Sprintf("index%d", depth)
+			fmt.Fprintf(&clone.code, "for %s := range %s {\n", index, access)
+			clone.writeField(registry, owner, element, access+"["+index+"]", depth+1)
+			clone.code.WriteString("}\n")
+		}
+		return
+	}
+	if elementType, dictionary := field.ParseKeyVal(); dictionary {
+		clone.maps = true
+		fmt.Fprintf(&clone.code, "%s = maps.Clone(%s)\n", access, access)
+		element := types.Field{Type: elementType}
+		if modelFieldNeedsClone(registry, element) {
+			key, entry := fmt.Sprintf("key%d", depth), fmt.Sprintf("entry%d", depth)
+			fmt.Fprintf(&clone.code, "for %s, %s := range %s {\n", key, entry, access)
+			clone.writeField(registry, owner, element, entry, depth+1)
+			fmt.Fprintf(&clone.code, "%s[%s] = %s\n}\n", access, key, entry)
+		}
+		return
+	}
+	if embedded, ok := registry.Get(field.Type); ok {
+		pkg := templates.GetModelPackageName(embedded)
+		if embedded.Name == owner.Name {
+			fmt.Fprintf(&clone.code, "%s = CloneModel(%s)\n", access, access)
+		} else {
+			fmt.Fprintf(&clone.code, "%s = %s.CloneModel(%s)\n", access, pkg, access)
+		}
+	}
 }

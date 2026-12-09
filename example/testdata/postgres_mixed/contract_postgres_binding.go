@@ -18,7 +18,7 @@ var baseline = contractBaseline{
 	oversizedPage: coded_error.CodeInvalidRequest,
 }
 
-func bindContractFixture(t *testing.T, ctx context.Context, hooks work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
+func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "work_contract")
 	if err := postgres_schema.CreateStoreSchemas(ctx, stores); err != nil {
@@ -29,7 +29,7 @@ func bindContractFixture(t *testing.T, ctx context.Context, hooks work_record_ap
 		"audit":     api.BindPostgresStore(stores["audit"]),
 		"work":      api.BindPostgresStore(stores["work"]),
 	}, api.PostgresClientOptions{
-		WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{hooks}},
+		WorkRecord: work_record_api.PostgresClientOptions{Hooks: hooks},
 	})
 	if err != nil {
 		t.Fatal(err)

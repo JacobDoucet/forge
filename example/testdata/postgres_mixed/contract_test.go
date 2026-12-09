@@ -278,6 +278,13 @@ func TestStoreEngineContractCorrelatedReadScope(t *testing.T) {
 		t.Fatalf("crossed Search returned %+v, error=%v", page, err)
 	}
 
+	t.Run("legacy flat scope fails closed", func(t *testing.T) {
+		_, err := scope_record.ApplyActorReadPermissionsToWhereClause(actor, scope_record.WhereClause{})
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeInvalidRequest {
+			t.Fatalf("flat adapter accepted disjoint compound grants: %v", err)
+		}
+	})
+
 	t.Run("forward and reverse references", func(t *testing.T) {
 		links := root.ScopeLink()
 		selection := scope_link.Projection{Label: true, TenantId: true, ProjectId: true, ScopeRecordId: true}
@@ -345,4 +352,86 @@ func TestStoreEngineContractCorrelatedReadScope(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestStoreEngineContractReadHooks uses the same generated hook contract through
+// both native bindings, including a protected identity change during a rewrite.
+func TestStoreEngineContractReadHooks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var order []string
+	root, _, _ := bindContractFixture(t, ctx,
+		work_record_api.Hooks{
+			OnBeforeSelectByByLabel: func(_ context.Context, _ permissions.Actor, q work_record.SelectByByLabelQuery, p work_record_api.Projection) (work_record.SelectByByLabelQuery, work_record_api.Projection, error) {
+				order = append(order, "before lookup")
+				if q.Label == "alias" {
+					q.Label = "source"
+				}
+				return q, p, nil
+			},
+			OnBeforeSearch: func(_ context.Context, actor permissions.Actor, q work_record.WhereClause, page work_record_api.QueryOptions) (work_record.WhereClause, work_record_api.QueryOptions, error) {
+				order = append(order, "before search")
+				if q.LabelEq != nil {
+					switch *q.LabelEq {
+					case "escalate":
+						actor.(*tenantActor).super = true
+					case "broaden":
+						q.LabelEq = nil
+					}
+				}
+				return q, page, nil
+			},
+			OnSearch: func(_ context.Context, _ permissions.Actor, page work_record_api.QueryResult, projection work_record_api.Projection, err error) error {
+				order = append(order, "first result")
+				if err == nil && len(page.Data) == 1 {
+					if projection.Secret || page.Data[0].Secret != "" {
+						t.Fatal("Search observer saw a protected field")
+					}
+					page.Data[0].Label = "observer edit"
+				}
+				return nil
+			},
+			OnSelectByByLabel: func(_ context.Context, _ permissions.Actor, record work_record_api.Model, _ work_record_api.Projection, _ error) error {
+				order = append(order, "after lookup")
+				if record.Label != "source" {
+					t.Fatalf("lookup observer saw another observer's edit: %+v", record)
+				}
+				return nil
+			},
+		},
+		work_record_api.Hooks{
+			OnSearch: func(_ context.Context, _ permissions.Actor, page work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
+				order = append(order, "second result")
+				if err == nil && len(page.Data) == 1 && page.Data[0].Label != "source" {
+					t.Fatalf("second Search observer saw another observer's edit: %+v", page.Data[0])
+				}
+				return nil
+			},
+		},
+	)
+	client := root.WorkRecord()
+	admin := &tenantActor{super: true}
+	created, _, err := client.Create(ctx, admin, work_record.Model{Label: "source", TenantId: "alpha", Secret: "stored"}, work_record.Projection{Label: true, TenantId: true, Secret: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &tenantActor{}
+	selection := work_record_api.NewProjection(true)
+	found, projection, err := client.SelectByByLabel(ctx, actor, work_record.SelectByByLabelQuery{Label: "alias"}, selection)
+	if err != nil || found.Id != created.Id || found.Label != "source" || projection.Secret {
+		t.Fatalf("lookup returned %+v, visible secret=%t, error=%v", found, projection.Secret, err)
+	}
+	want := []string{"before lookup", "before search", "first result", "second result", "after lookup"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("read hook order = %v, want %v", order, want)
+	}
+	_, _, err = client.SelectByByLabel(ctx, actor, work_record.SelectByByLabelQuery{Label: "broaden"}, selection)
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeInvalidRequest {
+		t.Fatalf("lookup with broadened Search rewrite returned %v", err)
+	}
+	label := "escalate"
+	_, _, err = client.Search(ctx, actor, work_record.WhereClause{LabelEq: &label}, work_record_api.QueryOptions{})
+	if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized {
+		t.Fatalf("Search with actor rewrite returned %v", err)
+	}
 }

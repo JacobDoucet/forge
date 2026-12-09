@@ -142,6 +142,26 @@ func TestMongoClientProjectedReadBaseline(t *testing.T) {
 		t.Fatalf("unexpected projected result: %+v", got)
 	}
 
+	t.Run("mutable read callback data is isolated", func(t *testing.T) {
+		hooked := task_api.NewMongoBackedClient(db,
+			task_api.Hooks{OnSearch: func(_ context.Context, _ permissions.Actor, page task_api.QueryResult, _ task_api.Projection, err error) error {
+				if err == nil && len(page.Data) == 1 {
+					page.Data[0].RequiredTags[0] = "observer edit"
+				}
+				return nil
+			}},
+			task_api.Hooks{OnSearch: func(_ context.Context, _ permissions.Actor, page task_api.QueryResult, _ task_api.Projection, err error) error {
+				if err == nil && len(page.Data) == 1 && !reflect.DeepEqual(page.Data[0].RequiredTags, []string{"test"}) {
+					t.Fatalf("later observer saw edits: %v", page.Data[0].RequiredTags)
+				}
+				return nil
+			}})
+		page, _, err := hooked.Search(ctx, actor, task.WhereClause{IdEq: &created.Id}, task_api.QueryOptions{})
+		if err != nil || len(page.Data) != 1 || !reflect.DeepEqual(page.Data[0].RequiredTags, []string{"test"}) {
+			t.Fatalf("Search returned changed data: %+v, error=%v", page, err)
+		}
+	})
+
 	t.Run("direct actor self-read with no role grants", func(t *testing.T) {
 		own, foreign := primitive.NewObjectID(), primitive.NewObjectID()
 		if _, err := db.Collection("users").InsertMany(ctx, []any{
