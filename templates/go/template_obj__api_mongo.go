@@ -24,7 +24,13 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 					return templates.GetApiPackageName(obj)
 				},
 				"MongoReadScopeImports": func(obj types.Object) map[string]string {
-					imports := map[string]string{"core": registry.GetGoPkgRoot() + "mutation/core"}
+					imports := make(map[string]string)
+					for _, field := range obj.ListFields() {
+						if !mutationProtected(obj, field) {
+							imports["core"] = registry.GetGoPkgRoot() + "mutation/core"
+							break
+						}
+					}
 					add := func(model types.Object) {
 						imports["readFields"+utils.UCC(model.Name)] = registry.GetGoPkgRoot() + "mutation/fields/" + templates.GetGoPackageDirname(model)
 					}
@@ -38,8 +44,9 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 					}
 					return imports
 				},
-				"BsonFieldTag": getBsonFieldTag,
-				"ListActors":   registry.ListActors,
+				"BsonFieldTag":              getBsonFieldTag,
+				"ListActors":                registry.ListActors,
+				"ProtectedMongoUpdateField": mutationProtected,
 				"MongoUpdateShape": func(field types.Field) string {
 					return strings.ReplaceAll(mutationShapeLiteral(field, registry, map[string]bool{}), "mutation.Shape", "core.Shape")
 				},
