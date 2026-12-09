@@ -125,3 +125,96 @@ func TestGeneratedDirectDocumentSearchClient(t *testing.T) {
 		t.Fatalf("changed actor queried storage or received results: %+v, %+v, %v, hooks %v, SQL %q", result, visible, err, calls, trace.Statement)
 	}
 }
+
+func TestGeneratedDirectDocumentSelectById(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	trace := &postgres_search_fixture.QueryTrace{}
+	store := postgres_search_fixture.Stores(t, ctx, "document_lookup", trace)[record.StoreName]
+	actor := &documentSearchActor{tenant: "alpha"}
+	const absent = "000000000000000000000001"
+	const explicitNull = "000000000000000000000002"
+	const present = "000000000000000000000003"
+	const denied = "000000000000000000000004"
+	const missing = "000000000000000000000005"
+	const exact = int64(9007199254740993)
+	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
+        (id,"tenantId",detail)
+        VALUES ($1,'alpha',NULL), ($2,'alpha','{"count":0,"nullableText":null}'),
+               ($3,'alpha','{"count":9007199254740993,"nullableText":"match","privateText":"protected"}'),
+               ($4,'beta','{"count":1,"nullableText":"hidden"}')`, absent, explicitNull, present, denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selection := NewProjection(false)
+	selection.Detail = true
+	selection.DetailFields.Count, selection.DetailFields.NullableText, selection.DetailFields.PrivateText = true, true, true
+	wantVisible := selection
+	wantVisible.DetailFields.PrivateText = false
+	wantDetail := document.Model{Count: exact, NullableText: "match"}
+	assertProjection := func(stage string, row Model, visible Projection) {
+		t.Helper()
+		var detail document.Model
+		if row.Id == present {
+			detail = wantDetail
+		}
+		if visible != wantVisible || row.TenantId != "" || row.Detail != detail {
+			t.Fatalf("%s received %+v, %+v", stage, row, visible)
+		}
+	}
+
+	var calls []string
+	client, err := newPostgresMutationClient(store, MutationHooks{}, Hooks{
+		OnSearch: func(_ context.Context, _ permissions.Actor, result QueryResult, visible Projection, err error) error {
+			calls = append(calls, "search")
+			if err != nil || len(result.Data) > 1 || result.Total != len(result.Data) {
+				t.Fatalf("Search hook received %+v, %v", result, err)
+			}
+			if len(result.Data) == 1 {
+				assertProjection("Search hook", result.Data[0], visible)
+				result.Data[0].Detail.NullableText = "changed during Search"
+			}
+			return nil
+		},
+		OnSelectById: func(_ context.Context, _ permissions.Actor, row Model, visible Projection, _ error) error {
+			calls = append(calls, "first lookup")
+			assertProjection("first lookup hook", row, visible)
+			row.Detail.Count = -1
+			row.Detail.PrivateText = "injected"
+			return nil
+		},
+	}, Hooks{
+		OnSelectById: func(_ context.Context, _ permissions.Actor, row Model, visible Projection, _ error) error {
+			calls = append(calls, "second lookup")
+			assertProjection("second lookup hook", row, visible)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{absent, explicitNull, present} {
+		calls, trace.Statement = nil, ""
+		row, visible, err := client.SelectById(ctx, actor, document_search_record.SelectByIdQuery{Id: id}, selection)
+		hasPrivatePath := slices.ContainsFunc(trace.Arguments, func(argument any) bool {
+			path, ok := argument.([]string)
+			return ok && slices.Contains(path, "privateText")
+		})
+		if err != nil || row.Id != id || !slices.Equal(calls, []string{"search", "first lookup", "second lookup"}) ||
+			strings.Contains(trace.Statement, `candidate."detail"`) || hasPrivatePath ||
+			!slices.Contains(trace.Arguments, any(id)) || !slices.Contains(trace.Arguments, any("alpha")) {
+			t.Fatalf("ID lookup %s returned %+v, %+v, %v, hooks %v, SQL %q, args %v", id, row, visible, err, calls, trace.Statement, trace.Arguments)
+		}
+		assertProjection("caller", row, visible)
+	}
+
+	for _, id := range []string{denied, missing} {
+		calls = nil
+		row, visible, err := client.SelectById(ctx, actor, document_search_record.SelectByIdQuery{Id: id}, selection)
+		if coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound || row.Id != "" || row.Detail != (document.Model{}) ||
+			visible != (Projection{}) || !slices.Equal(calls, []string{"search"}) {
+			t.Fatalf("ID lookup %s returned %+v, %+v, %v, hooks %v", id, row, visible, err, calls)
+		}
+	}
+}
