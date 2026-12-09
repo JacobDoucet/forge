@@ -53,6 +53,13 @@ func TestStoreEngineContract(t *testing.T) {
 			lifecycle = append(lifecycle, "after create")
 			return nil
 		},
+		OnBeforeSearch: func(_ context.Context, _ permissions.Actor, query work_record.WhereClause, options work_record_api.QueryOptions) (work_record.WhereClause, work_record_api.QueryOptions, error) {
+			if query.LabelEq != nil && *query.LabelEq == "rewrite to protected field" {
+				secret := "stored"
+				query = work_record.WhereClause{SecretEq: &secret}
+			}
+			return query, options, nil
+		},
 		OnBeforeDelete: func(_ context.Context, _ permissions.Actor, id string) (string, error) {
 			lifecycle = append(lifecycle, "before delete")
 			return id, nil
@@ -156,6 +163,49 @@ func TestStoreEngineContract(t *testing.T) {
 	if !ok || record["id"] != id || record["label"] != "record-hook" || exposed {
 		t.Fatalf("MCP lookup returned unexpected data: %+v", result.StructuredContent)
 	}
+
+	t.Run("protected predicate dependencies", func(t *testing.T) {
+		secret, rewrite := "stored", "rewrite to protected field"
+		selection := work_record_api.NewProjection(false)
+		selection.Id = true
+		options := work_record_api.QueryOptions{Projection: &selection}
+		predicate := work_record.WhereClause{SecretEq: &secret}
+		page, projection, err := client.Search(ctx, admin, predicate, options)
+		if err != nil || page.Total != 1 || len(page.Data) != 1 || page.Data[0].Id != id || projection.Secret {
+			t.Fatalf("allowed protected predicate returned %+v, visible secret=%t, error=%v", page, projection.Secret, err)
+		}
+		for _, query := range []work_record.WhereClause{predicate, {LabelEq: &rewrite}} {
+			page, _, err := client.Search(ctx, actor, query, options)
+			if coded_error.ResolveErrorCode(err) != coded_error.CodeUnauthorized || page.Total != 0 || len(page.Data) != 0 {
+				t.Errorf("denied protected predicate returned %+v, error=%v", page, err)
+			}
+		}
+	})
+
+	t.Run("default batch terminates for populated and empty results", func(t *testing.T) {
+		missing := "missing"
+		for _, tc := range []struct {
+			query work_record.WhereClause
+			want  []string
+		}{
+			{want: []string{id}},
+			{query: work_record.WhereClause{LabelEq: &missing}},
+		} {
+			streamCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+			rows, failures := client.PaginateAll(streamCtx, actor, tc.query, work_record_api.PaginationOptions{})
+			var got []string
+			for record := range rows {
+				got = append(got, record.Id)
+			}
+			for err := range failures {
+				t.Errorf("default batch failed: %v", err)
+			}
+			if streamCtx.Err() != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("default batch returned %v, context=%v, want %v", got, streamCtx.Err(), tc.want)
+			}
+			stop()
+		}
+	})
 
 	for _, limit := range []int{1000, 1001} {
 		page, projection, err := client.Search(ctx, actor, work_record.WhereClause{}, work_record_api.QueryOptions{Limit: limit})

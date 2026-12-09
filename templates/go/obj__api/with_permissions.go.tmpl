@@ -330,45 +330,47 @@ func (c *clientWithPermissions) Delete(ctx context.Context, actor permissions.Ac
 }
 
 func (c *clientWithPermissions) PaginateAll(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options PaginationOptions) (<-chan Model, <-chan error) {
-    modelCh := make(chan Model)
-    errCh := make(chan error, 1)
+    return paginateSearch(ctx, actor, query, options, c.Search)
+}
 
+// paginateSearch uses authorized Search for every page so filters, hooks and
+// projections follow the same rules as a direct request.
+func paginateSearch(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options PaginationOptions,
+    search func(context.Context, permissions.Actor, {{ $modelPkg }}.WhereClause, QueryOptions) (QueryResult, Projection, error),
+) (<-chan Model, <-chan error) {
+    rows := make(chan Model)
+    failures := make(chan error, 1)
     projection := options.GetProjection()
-
+    page := QueryOptions{Projection: &projection, Sort: options.Sort, Limit: options.BatchSize}
     go func() {
-        defer close(modelCh)
-        defer close(errCh)
-
-        paginationOptions := QueryOptions{
-            Projection: &projection,
-            Sort: options.Sort,
-            Limit: options.BatchSize,
-            Skip: 0,
-        }
-
+        defer close(rows)
+        defer close(failures)
         for {
-            result, _, err := c.Search(ctx, actor, query, paginationOptions)
+            result, _, err := search(ctx, actor, query, page)
             if err != nil {
-                errCh <- err
+                failures <- err
                 return
             }
-
-            for _, model := range result.Data {
+            if result.Skip != page.Skip {
+                failures <- errors.Join(coded_error.NewInvalidRequestError("pagination requires an unchanged page offset"), mutation.ErrUnsupported)
+                return
+            }
+            for _, row := range result.Data {
                 select {
-                case modelCh <- model:
+                case rows <- row:
                 case <-ctx.Done():
                     return
                 }
             }
-
-            if len(result.Data) < paginationOptions.Limit {
+            count := len(result.Data)
+            if count == 0 || (result.Total > 0 && count >= result.Total-page.Skip) ||
+                (result.Total == 0 && page.Limit > 0 && count < page.Limit) {
                 return
             }
-            paginationOptions.Skip += len(result.Data)
+            page.Skip += count
         }
     }()
-
-    return modelCh, errCh
+    return rows, failures
 }
 
 {{ if HasAggregation .Object }}

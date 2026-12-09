@@ -3,7 +3,7 @@
 {{- if HasCollection $object }}
 // ProjectSearchReadPermissions intersects an authorized Search projection at each embedded level.
 func ProjectSearchReadPermissions(p Projection, roleMap map[enum_role.Value]bool) Projection {
-    return projectSearchFields(projectDirectReadPermissions(p, roleMap), roleMap, false)
+    return projectSearchFields(p, roleMap)
 }
 
 {{- end }}
@@ -20,14 +20,14 @@ func ProjectEmbeddedSearchReadPermissions(p Projection, roleMap map[enum_role.Va
         return Projection{}, false
     }
     {{- end }}
-    return projectSearchFields(p, roleMap, true), true
+    return projectSearchFields(p, roleMap), true
 }
 
-func projectSearchFields(p Projection, roleMap map[enum_role.Value]bool, embedded bool) Projection {
+func projectSearchFields(p Projection, roleMap map[enum_role.Value]bool) Projection {
     {{- range ListFields .Object }}{{ $field := . }}{{ $name := .Name | UCC }}
     {{- $nested := IsFieldEmbeddedObject $field }}
     {{- if $field.Permissions.Read }}
-    if {{if not $nested}}embedded && {{end}}!({{ UnconditionalSearchRead $field.Permissions.Read }}) {
+    if !({{ UnconditionalSearchRead $field.Permissions.Read }}) {
         p.{{ $name }} = false
     }
     {{- end }}
@@ -46,7 +46,7 @@ func projectSearchFields(p Projection, roleMap map[enum_role.Value]bool, embedde
 // CanReadSearchFields checks caller predicates and sort paths before storage access.
 func CanReadSearchFields(query WhereClause, sort SortParams, roleMap map[enum_role.Value]bool) bool {
     visible := ProjectSearchReadPermissions(NewProjection(true), roleMap)
-    if !canReadSearchWhere(query, visible, false) {
+    if !canReadSearchWhere(query, visible) {
         return false
     }
     {{- range SearchSortReads $object }}
@@ -60,10 +60,10 @@ func CanReadSearchFields(query WhereClause, sort SortParams, roleMap map[enum_ro
 {{- end }}
 
 func CanReadEmbeddedSearchWhere(query WhereClause, visible Projection) bool {
-    return canReadSearchWhere(query, visible, true)
+    return canReadSearchWhere(query, visible)
 }
 
-func canReadSearchWhere(query WhereClause, visible Projection, embedded bool) bool {
+func canReadSearchWhere(query WhereClause, visible Projection) bool {
     {{- range ListFields .Object }}{{ $field := . }}{{ $name := .Name | UCC }}
     {{- $nested := IsFieldEmbeddedObject $field }}
     {{- if $nested }}{{ $child := GetRefFieldObj $field }}
@@ -74,7 +74,7 @@ func canReadSearchWhere(query WhereClause, visible Projection, embedded bool) bo
     {{- end }}
     {{- if or $nested (gt (len $field.Permissions.Read) 0) }}
     {{- with SearchWhereReadOptions $field }}
-    if {{if not $nested}}embedded && {{end}}!visible.{{ $name }} && ({{ . }}) {
+    if !visible.{{ $name }} && ({{ . }}) {
         return false
     }
     {{- end }}
