@@ -31,14 +31,15 @@ fun main(args: Array<String>) = runBlocking {
     checkReadClients(baseUrl)
     checkAuditReadClient(baseUrl)
     checkProfileReadClient(baseUrl)
-    checkAuditCreate(baseUrl)
+    val auditId = checkAuditCreate(baseUrl)
+    checkAuditPatch(baseUrl, auditId)
     val created = checkScalarCreate(baseUrl)
     checkScalarPatch(baseUrl, created)
     checkScalarDelete(baseUrl, created)
     println("Mixed Kotlin clients passed over HTTP")
 }
 
-private suspend fun checkAuditCreate(baseUrl: String) {
+private suspend fun checkAuditCreate(baseUrl: String): String {
     val audit = AuditRecordApiClient(baseUrl)
     val tags = listOf("kotlin-array", "", "kotlin-array")
     val data = AuditRecord(label = "kotlin-array-created", tenantId = "alpha", tags = tags, samples = listOf(7L))
@@ -54,6 +55,26 @@ private suspend fun checkAuditCreate(baseUrl: String) {
     assertEquals(tags, selected.auditRecord.tags)
     assertNull(selected.auditRecord.samples)
     println("Mixed Kotlin native-array Create passed over HTTP")
+    return id
+}
+
+private suspend fun checkAuditPatch(baseUrl: String, id: String) {
+    val audit = AuditRecordApiClient.withTransport(baseUrl, patchTransport(fixtureAuthorization))
+    val tags = listOf("kotlin-array-patched", "", "kotlin-array-patched")
+    val data = AuditRecord(id = id, tags = tags)
+    val params = AuditRecordApiClient.SaveAuditRecordParams(data)
+    val response = audit.updateAuditRecord(params)
+    assertEquals(id, response.data.id)
+    assertEquals(tags, response.data.tags)
+    assertEquals("worker:mixed-fixture", response.data.updated?.actorId)
+    assertNull(response.data.tenantId)
+    assertNull(audit.updateAuditRecord(params).data.updated)
+
+    val selected = AuditRecordApiClient(baseUrl).selectAuditRecordById(AuditRecordApiClient.SelectAuditRecordByIdParams(id))
+    assertEquals(tags, selected.auditRecord.tags)
+    assertEquals("alpha", selected.auditRecord.tenantId)
+    assertNull(selected.auditRecord.samples)
+    println("Mixed Kotlin native-array PATCH passed over HTTP")
 }
 
 private suspend fun checkScalarCreate(baseUrl: String): String {
@@ -80,9 +101,9 @@ private suspend fun checkScalarCreate(baseUrl: String): String {
     return id
 }
 
-private suspend fun checkScalarPatch(baseUrl: String, id: String) {
+private fun patchTransport(authorization: String?): RequestTransport {
     val http = HttpClient.newHttpClient()
-    fun client(authorization: String?) = WorkRecordApiClient.withTransport(baseUrl, RequestTransport { url, method, headers, body ->
+    return RequestTransport { url, method, headers, body ->
         assertEquals("PATCH", method)
         val request = HttpRequest.newBuilder(URI.create(url))
         headers.forEach { (name, value) -> request.header(name, value) }
@@ -90,8 +111,11 @@ private suspend fun checkScalarPatch(baseUrl: String, id: String) {
         val publisher = body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
         val response = http.send(request.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString())
         TransportResponse(response.statusCode(), response.body())
-    })
+    }
+}
 
+private suspend fun checkScalarPatch(baseUrl: String, id: String) {
+    fun client(authorization: String?) = WorkRecordApiClient.withTransport(baseUrl, patchTransport(authorization))
     val data = WorkRecord(id = id, label = "kotlin-patched")
     val params = WorkRecordApiClient.SaveWorkRecordParams(data)
     val unauthenticated = assertFailsWith<ApiError> { client(null).updateWorkRecord(params) }
