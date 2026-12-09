@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 
-	"github.com/JacobDoucet/forge/templates"
 	model_template_go "github.com/JacobDoucet/forge/templates/go"
 	model_template_kotlin "github.com/JacobDoucet/forge/templates/kotlin"
 	model_template_ts "github.com/JacobDoucet/forge/templates/ts"
@@ -363,21 +361,14 @@ func runBuild(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("goPkgRoot is required when generating Go code")
 		}
 		goFiles, err := model_template_go.Gen(model_template_go.GenParams{
-			Registry:    modelRegistry,
-			OutDir:      goOutDir,
-			MongoStores: mongoStores,
-			PkgRoot:     goPkgRoot,
+			Registry:                   modelRegistry,
+			RequirePostgresComposition: hasPostgres,
+			OutDir:                     goOutDir,
+			MongoStores:                mongoStores,
+			PkgRoot:                    goPkgRoot,
 		})
 		if err != nil {
 			return errors.Join(err, fmt.Errorf("failed to generate Go files"))
-		}
-		if hasPostgres {
-			rootClient := filepath.Join(goOutDir, "api", "postgres.go")
-			if !slices.ContainsFunc(goFiles, func(file templates.OutFile) bool {
-				return filepath.Clean(file.Path) == rootClient
-			}) {
-				return fmt.Errorf("PostgreSQL named stores require supported Go model shapes and transport methods")
-			}
 		}
 		targets = append(targets, generatedTarget{name: "go", dir: goOutDir, files: goFiles})
 		fileCount += len(goFiles)

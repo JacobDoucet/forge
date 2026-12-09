@@ -3,6 +3,7 @@ package model_template_go
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"go/format"
 	"maps"
@@ -75,6 +76,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 	}
 	var files []templates.OutFile
 	var rootModels []postgresRootModel
+	var compositionErrors []error
 	if len(tables) != 0 {
 		compiler, err := renderPostgresTemplate("postgres_predicate", postgresPredicateCompilerTemplate, params.PkgRoot)
 		if err != nil {
@@ -301,7 +303,7 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		var uniqueLookups []postgresUniqueLookup
 		supportsArrayLookups := record.HasArrays && !record.HasMaps && !record.HasDocuments
 		if supportsSearch && (supportsLookup || supportsArrayLookups || len(predicatePlan.LegacyUpdateMaps) != 0) {
-			uniqueLookups = planPostgresUniqueLookups(table.Indexes, predicatePlan.Fields)
+			uniqueLookups = planPostgresUniqueLookups(model, table.Indexes, predicatePlan.Fields)
 		}
 		if supportsLookup || supportsSearch {
 			lookup, err := renderPostgresTemplate("postgres_lookup_client", postgresLookupClientTemplate, struct {
@@ -343,25 +345,17 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		supportsTransportCreate := createPlan != nil && (supportsLookup || supportsCollectionWrite)
 		supportsTransportUpdate := supportsUpdate && (supportsLookup || supportsCollectionWrite)
 		supportsTransportDelete := supportsLookup || supportsSearchIDLookup && supportsCollectionWrite
-		hasUnsupportedHTTPMethods := slices.ContainsFunc(model.HTTP.Methods, func(method string) bool {
-			return !strings.EqualFold(method, string(types.HttpGET)) &&
-				!(supportsTransportCreate && strings.EqualFold(method, string(types.HttpPOST))) &&
-				!(supportsTransportUpdate && strings.EqualFold(method, string(types.HttpPATCH))) &&
-				!(supportsTransportDelete && strings.EqualFold(method, string(types.HttpDELETE)))
-		})
-		hasUnsupportedMCPMethods := slices.ContainsFunc(model.MCP.Methods, func(method string) bool {
-			return !strings.EqualFold(method, string(types.MCPGet)) &&
-				!strings.EqualFold(method, string(types.MCPSearch)) &&
-				!(supportsTransportCreate && strings.EqualFold(method, string(types.MCPCreate))) &&
-				!(supportsTransportUpdate && strings.EqualFold(method, string(types.MCPUpdate))) &&
-				!(supportsTransportDelete && strings.EqualFold(method, string(types.MCPDelete)))
-		})
 		supportsRootLookup := supportsLookup ||
 			supportsSearchIDLookup && (record.HasArrays || len(predicatePlan.LegacyUpdateMaps) != 0 ||
 				len(predicatePlan.LegacyUpdateDocuments) != 0)
-		if supportsRootLookup && supportsSearch && createPlan != nil && supportsUpdate &&
-			!model.HasAggregation() && !hasUnsupportedHTTPMethods && !hasUnsupportedMCPMethods &&
-			hasPostgresRootLookups(model, uniqueLookups) {
+		operations := postgresRootOperations{
+			selectByID: supportsRootLookup, search: supportsSearch, create: createPlan != nil, update: supportsUpdate,
+			transportCreate: supportsTransportCreate, transportUpdate: supportsTransportUpdate, transportDelete: supportsTransportDelete,
+			uniqueLookups: uniqueLookups,
+		}
+		if err := operations.validate(model, record); err != nil {
+			compositionErrors = append(compositionErrors, err)
+		} else {
 			rootModels = append(rootModels, postgresRootModel{
 				Model: utils.UCC(table.Model), Package: record.Package, Store: table.Store,
 			})
@@ -423,6 +417,14 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 	hasMongo := slices.ContainsFunc(params.Registry.ListCollections(), func(collection types.Collection) bool {
 		return collection.Type == string(types.CollectionTypeMongo)
 	})
+	if params.RequirePostgresComposition && len(tables) != 0 {
+		if hasMongo != (len(params.MongoStores) != 0) {
+			return nil, fmt.Errorf("PostgreSQL root composition requires named MongoDB bindings for the declared stores")
+		}
+		if err := errors.Join(compositionErrors...); err != nil {
+			return nil, err
+		}
+	}
 	if len(rootModels) != 0 && len(rootModels) == len(tables) && hasMongo == (len(params.MongoStores) != 0) {
 		root, err := renderPostgresRootClient(params, rootModels, hasMongo)
 		if err != nil {
@@ -550,15 +552,20 @@ type postgresUniqueLookup struct {
 	Accessors []string
 }
 
-func planPostgresUniqueLookups(indexes []postgres.Index, fields []postgresPredicateField) []postgresUniqueLookup {
+func planPostgresUniqueLookups(model types.Object, indexes []postgres.Index, fields []postgresPredicateField) []postgresUniqueLookup {
 	byColumn := make(map[string]string, len(fields))
 	for _, field := range fields {
 		byColumn[field.Name] = field.Accessor
 	}
 
+	enabled := make(map[string]bool, len(model.Indexes))
+	for _, index := range templates.ListIndexes(model) {
+		enabled[index.Name] = index.ExposesLookup()
+	}
+
 	var lookups []postgresUniqueLookup
 	for _, index := range indexes {
-		if !index.Unique || len(index.Keys) == 0 || !index.EqualityOnKeysImpliesPredicate() || strings.EqualFold(index.DeclaredName, "id") {
+		if !enabled[index.DeclaredName] || !index.Unique || len(index.Keys) == 0 || !index.EqualityOnKeysImpliesPredicate() || strings.EqualFold(index.DeclaredName, "id") {
 			continue
 		}
 		accessors := make([]string, 0, len(index.Keys))

@@ -272,6 +272,9 @@ objects:
 
 ## Indexes
 
+Set `lookup: false` on a declared index when the application needs the physical index without generated lookup methods or routes. Unique indexes still enforce uniqueness at storage. Omitting `lookup` preserves the existing generated lookup behavior.
+
+
 Define database indexes to optimize query performance. Indexes are applied to your configured database backend.
 
 ### Simple Index

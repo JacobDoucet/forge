@@ -21,6 +21,7 @@ type GenParams struct {
 	OutDir   string
 	PkgRoot  string
 	MongoStores []string
+	RequirePostgresComposition bool
 }
 
 func Gen(params GenParams) ([]templates.OutFile, error) {

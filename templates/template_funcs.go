@@ -341,7 +341,7 @@ func NewTemplateFuncs(registry types.Registry, customFuncs template.FuncMap) tem
 			var enumFields []types.Field
 			foundFields := map[string]bool{}
 			for _, idx := range obj.Indexes {
-				if !idx.Unique {
+				if !idx.Unique || !idx.ExposesLookup() {
 					continue
 				}
 				for _, f := range idx.Fields {
@@ -432,6 +432,9 @@ type LookupMethod struct {
 func GetLookupMethods(obj types.Object) []LookupMethod {
 	var methods []LookupMethod
 	for _, idx := range obj.Indexes {
+		if !idx.ExposesLookup() {
+			continue
+		}
 		fieldNames := make([]string, 0)
 		fields := make([]types.Field, 0)
 		for i, field := range idx.Fields {
@@ -470,7 +473,7 @@ func ListIndexes(obj types.Object) []types.Index {
 	// Nested unique lookups have a separate typed Go capability. The
 	// historical HTTP/Kotlin/TS route generator expects top-level fields.
 	for _, idx := range obj.Indexes {
-		if idx.Unique && idx.HasNestedFields() { continue }
+		if !idx.ExposesLookup() || idx.Unique && idx.HasNestedFields() { continue }
 		indexes = append(indexes, idx)
 	}
 	return indexes

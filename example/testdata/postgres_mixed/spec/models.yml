@@ -61,6 +61,26 @@ objects:
       - name: by_secret
         fields:
           - name: secret
+  - name: PhysicalRecord
+    http:
+      endpoint: physical
+      methods: [GET]
+    permissions:
+      read: [{rbac: Super}]
+      write: [{rbac: Super}]
+    fields:
+      - name: key
+        type: string
+        required: true
+    collection:
+      - name: physical_records
+        store: work
+    indexes:
+      - name: by_key
+        unique: true
+        lookup: false
+        fields:
+          - name: key
   - name: AuditRecord
     http:
       endpoint: audit
