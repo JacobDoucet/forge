@@ -260,15 +260,21 @@ func TestMixedMCPReads(t *testing.T) {
 		}
 		superReader.Store(true)
 		defer superReader.Store(false)
-		result := call(t, "search_audit_records", map[string]any{"query": map[string]any{
-			"idIn": []string{low, high}, "samplesEq": json.Number("9007199254740993"),
-		}}, "")
-		var page pageResponse
-		if err := json.Unmarshal([]byte(result), &page); err != nil || page.Total != 1 ||
-			len(page.Data) != 1 || page.Data[0]["auditRecord"]["id"] != high ||
-			!strings.Contains(result, "9007199254740993") {
-			t.Fatalf("MCP Search rounded an exact int64 operand: %s, decode error %v", result, err)
+		for _, value := range []json.Number{"9007199254740993", "9.007199254740993e15"} {
+			result := call(t, "search_audit_records", map[string]any{
+				"query": map[string]any{"idIn": []string{low, high}, "samplesEq": value},
+				"limit": json.Number("1.0"),
+			}, "")
+			var page pageResponse
+			if err := json.Unmarshal([]byte(result), &page); err != nil || page.Total != 1 ||
+				len(page.Data) != 1 || page.Data[0]["auditRecord"]["id"] != high ||
+				!strings.Contains(result, "9007199254740993") {
+				t.Fatalf("MCP Search rounded an exact int64 operand: %s, decode error %v", result, err)
+			}
 		}
+		call(t, "search_audit_records", map[string]any{"query": map[string]any{
+			"idIn": []string{low, high}, "samplesEq": json.Number("9007199254740993.1"),
+		}}, "INVALID_REQUEST")
 	})
 	for _, tc := range []struct {
 		model, table, field, protected       string

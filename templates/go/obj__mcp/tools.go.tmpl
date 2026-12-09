@@ -221,29 +221,6 @@ func handleDelete(props HandlerProps) func(ctx context.Context, req *mcp.CallToo
 }
 {{ end }}
 
-{{ if UsesOriginalMCPArguments $object }}
-func addPostgresTool[In any](server *mcp.Server, tool *mcp.Tool, handle mcp.ToolHandlerFor[In, any]) error {
-    schema, err := jsonschema.For[In](&jsonschema.ForOptions{})
-    if err != nil {
-        return err
-    }
-    tool.InputSchema = schema
-    // The SDK validates inputs by round-tripping through interface values.
-    // Decode the original, validated arguments into the generated type to
-    // preserve int64 values outside the exact range of float64.
-    mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, _ json.RawMessage) (*mcp.CallToolResult, any, error) {
-        var input In
-        if len(req.Params.Arguments) != 0 {
-            if err := json.Unmarshal(req.Params.Arguments, &input); err != nil {
-                return nil, nil, coded_error.NewInvalidRequestError("invalid MCP arguments")
-            }
-        }
-        return handle(ctx, req, input)
-    })
-    return nil
-}
-{{ end }}
-
 // RegisterTools registers all MCP tools generated for the {{ UCC $object.Name }}
 // object on the supplied server. It delegates to the same api.Client used by
 // the HTTP layer, so hooks and permissions are applied uniformly.
@@ -256,7 +233,7 @@ func RegisterTools(server *mcp.Server, props HandlerProps) error {
 {{- end }}
 {{- if HasMCPMethod $object "SEARCH" }}
     {{- if UsesOriginalMCPArguments $object }}
-    if err := addPostgresTool(server, &mcp.Tool{
+    if err := postgres_mcp.AddTool(server, &mcp.Tool{
         Name:        "{{ GetMCPToolName $object "SEARCH" }}",
         Description: "{{ GetMCPToolDescription $object "SEARCH" }}",
     }, handleSearch(props)); err != nil {
@@ -271,7 +248,7 @@ func RegisterTools(server *mcp.Server, props HandlerProps) error {
 {{- end }}
 {{- if HasMCPMethod $object "CREATE" }}
     {{- if UsesOriginalMCPArguments $object }}
-    if err := addPostgresTool(server, &mcp.Tool{
+    if err := postgres_mcp.AddTool(server, &mcp.Tool{
         Name:        "{{ GetMCPToolName $object "CREATE" }}",
         Description: "{{ GetMCPToolDescription $object "CREATE" }}",
     }, handleCreate(props)); err != nil {
@@ -286,7 +263,7 @@ func RegisterTools(server *mcp.Server, props HandlerProps) error {
 {{- end }}
 {{- if HasMCPMethod $object "UPDATE" }}
     {{- if UsesOriginalMCPArguments $object }}
-    if err := addPostgresTool(server, &mcp.Tool{
+    if err := postgres_mcp.AddTool(server, &mcp.Tool{
         Name:        "{{ GetMCPToolName $object "UPDATE" }}",
         Description: "{{ GetMCPToolDescription $object "UPDATE" }}",
     }, handleUpdate(props)); err != nil {
