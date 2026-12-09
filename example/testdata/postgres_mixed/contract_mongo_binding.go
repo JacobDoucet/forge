@@ -14,7 +14,7 @@ import (
 
 var baseline = contractBaseline{notePresent: true, unchangedTrace: true}
 
-func bindContractFixture(t *testing.T, ctx context.Context, hooks work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
+func bindContractFixture(t *testing.T, ctx context.Context, hooks ...work_record_api.Hooks) (*api.CustomClient, func(string) storedWorkRecord, bool) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "mongo_contract")
 	delete(stores, "work") // The switched model now binds the Mongo database.
@@ -32,7 +32,7 @@ func bindContractFixture(t *testing.T, ctx context.Context, hooks work_record_ap
 	}
 	_, mutationErr := work_record_api.AsMutationClient(client.WorkRecord())
 	// The ordinary root currently has no way to supply Mongo hooks.
-	client.UseWorkRecordClient(work_record_api.NewMongoBackedClient(work, hooks))
+	client.UseWorkRecordClient(work_record_api.NewMongoBackedClient(work, hooks...))
 	read := func(id string) storedWorkRecord {
 		t.Helper()
 		key, err := primitive.ObjectIDFromHex(id)

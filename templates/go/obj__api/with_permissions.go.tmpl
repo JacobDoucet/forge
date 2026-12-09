@@ -49,14 +49,30 @@ type Hooks struct {
 }
 
 func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions) (QueryResult, Projection, error) {
-    for _, hook := range c.hooks {
-        if hook.OnBeforeSearch != nil {
-            var err error
-            query, options, err = hook.OnBeforeSearch(ctx, actor, query, options)
-            if err != nil {
-                return QueryResult{}, Projection{}, err
-            }
+    return c.search(ctx, actor, query, options, nil)
+}
+
+func (c *clientWithPermissions) search(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions, lookupShape func({{ $modelPkg }}.WhereClause, QueryOptions) error) (QueryResult, Projection, error) {
+    checkActor, err := c.readActorCheck(actor)
+    if err != nil {
+        return QueryResult{}, Projection{}, err
+    }
+    query, options, err = beforeReadSearch(ctx, actor, c.hooks, query, options, func(query {{ $modelPkg }}.WhereClause, options QueryOptions) error {
+        if err := checkActor(); err != nil {
+            return err
         }
+        {{- if HasMongoCollection .Object }}
+        if !{{ $modelPkg }}.CanReadSearchFields(query, options.Sort, actor.GetRoleMap()) {
+            return coded_error.NewUnauthorizedError("no read permissions for search field")
+        }
+        {{- end }}
+        if lookupShape != nil {
+            return lookupShape(query, options)
+        }
+        return nil
+    })
+    if err != nil {
+        return QueryResult{}, Projection{}, err
     }
 
     {{- if HasMongoCollection .Object }}
@@ -70,15 +86,29 @@ func (c *clientWithPermissions) Search(ctx context.Context, actor permissions.Ac
     {{- end }}
     result, projection, err := c.readSearch(ctx, actor, query, options, projection)
 
-    for _, hook := range c.hooks {
-        if hook.OnSearch != nil {
-            if hookErr := hook.OnSearch(ctx, actor, result, projection, err); hookErr != nil {
-                return QueryResult{}, Projection{}, errors.Join(err, hookErr)
-            }
-        }
+    if err := observeSearch(ctx, actor, c.hooks, result, projection, err, checkActor); err != nil {
+        return QueryResult{}, Projection{}, err
     }
+    return result, projection, nil
+}
 
-    return result, projection, err
+func (c *clientWithPermissions) readActorCheck(actor permissions.Actor) (func() error, error) {
+    {{- if HasMongoCollection .Object }}
+    if _, ok := c.client.(*mongoClient); ok {
+        identity, err := mongoReadIdentity(actor)
+        if err != nil {
+            return nil, err
+        }
+        return func() error {
+            current, err := mongoReadIdentity(actor)
+            if err != nil || !reflect.DeepEqual(identity, current) {
+                return coded_error.NewUnauthorizedError("read hook changed actor authority")
+            }
+            return nil
+        }, nil
+    }
+    {{- end }}
+    return func() error { return nil }, nil
 }
 
 func (c *clientWithPermissions) readSearch(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.WhereClause, options QueryOptions, projection Projection) (QueryResult, Projection, error) {
@@ -112,23 +142,28 @@ func (c *clientWithPermissions) readSearch(ctx context.Context, actor permission
 {{ range ListIndexes .Object }}
 {{- if .Unique }}
 func (c *clientWithPermissions) SelectBy{{ .Name | UCC }}(ctx context.Context, actor permissions.Actor, query {{ $modelPkg }}.SelectBy{{ .Name | UCC }}Query, projection Projection) (Model, Projection, error) {
-    for _, hook := range c.hooks {
-        if hook.OnBeforeSelectBy{{ .Name | UCC }} != nil {
-            var err error
-            query, projection, err = hook.OnBeforeSelectBy{{ .Name | UCC }}(ctx, actor, query, projection)
-            if err != nil {
-                return Model{}, Projection{}, err
-            }
-        }
+    checkActor, err := c.readActorCheck(actor)
+    if err != nil {
+        return Model{}, Projection{}, err
     }
-
-    result, resultProjection, err := c.Search(ctx, actor, {{ $modelPkg }}.WhereClause{
+    query, projection, err = beforeReadLookup(ctx, actor, c.hooks, query, projection, func(h Hooks) lookupBefore[{{ $modelPkg }}.SelectBy{{ .Name | UCC }}Query] {
+        return lookupBefore[{{ $modelPkg }}.SelectBy{{ .Name | UCC }}Query](h.OnBeforeSelectBy{{ .Name | UCC }})
+    }, checkActor)
+    if err != nil {
+        return Model{}, Projection{}, err
+    }
+    where := {{ $modelPkg }}.WhereClause{
         {{- range .Fields }}
         {{ .Name | UCC }}Eq: &query.{{ .Name | UCC }},
         {{- end }}
-    }, QueryOptions{
-        Projection: &projection,
-        Limit: 1,
+    }
+    options := QueryOptions{Projection: &projection, Limit: 1}
+    result, resultProjection, err := c.search(ctx, actor, where, options, func(query {{ $modelPkg }}.WhereClause, options QueryOptions) error {
+        hasAllKeys := {{ range $i, $key := .Fields }}{{ if $i }} && {{ end }}query.{{ $key.Name | UCC }}Eq != nil{{ end }}
+        {{- range .Fields }}
+        query.{{ .Name | UCC }}Eq = nil
+        {{- end }}
+        return requireLookupShape(hasAllKeys, query, options)
     })
     if err != nil {
         return Model{}, Projection{}, err
@@ -136,20 +171,151 @@ func (c *clientWithPermissions) SelectBy{{ .Name | UCC }}(ctx context.Context, a
     if len(result.Data) == 0 {
         return Model{}, Projection{}, coded_error.NewNotFoundError("{{ LCC $object.Name }}")
     }
-
-    for _, hook := range c.hooks {
-        if hook.OnSelectBy{{ .Name | UCC }} != nil {
-            err = hook.OnSelectBy{{ .Name | UCC }}(ctx, actor, result.Data[0], resultProjection, err)
-            if err != nil {
-                return Model{}, Projection{}, err
-            }
-        }
+    if result.Total > 1 {
+        return Model{}, Projection{}, coded_error.NewUnexpectedError("unique lookup returned multiple matches")
     }
-
-    return result.Data[0], resultProjection, nil
+    value := result.Data[0]
+    err = observeLookup(ctx, actor, c.hooks, value, resultProjection, func(h Hooks) lookupAfter {
+        return lookupAfter(h.OnSelectBy{{ .Name | UCC }})
+    }, checkActor)
+    if err != nil {
+        return Model{}, Projection{}, err
+    }
+    return value, resultProjection, nil
 }
 {{ end }}
 {{- end }}
+
+func requireLookupShape(hasAllKeys bool, where {{ $modelPkg }}.WhereClause, options QueryOptions) error {
+    if !hasAllKeys || !reflect.DeepEqual(where, {{ $modelPkg }}.WhereClause{}) || options.Limit != 1 ||
+        options.Skip != 0 || !reflect.DeepEqual(options.Sort, {{ $modelPkg }}.SortParams{}) {
+        return errors.Join(coded_error.NewInvalidRequestError("unique lookup requires equality on every key and one unoffset result"), mutation.ErrUnsupported)
+    }
+    return nil
+}
+
+func checkReadAuthority(actor permissions.Actor, matches func(permissions.Actor) bool, denied error) func() error {
+    return func() error {
+        if !matches(actor) {
+            return denied
+        }
+        return nil
+    }
+}
+
+func beforeReadSearch(ctx context.Context, actor permissions.Actor, hooks []Hooks, where {{ $modelPkg }}.WhereClause, options QueryOptions,
+    validate func({{ $modelPkg }}.WhereClause, QueryOptions) error,
+) ({{ $modelPkg }}.WhereClause, QueryOptions, error) {
+    if options.Projection != nil {
+        projection := cloneReadProjection(*options.Projection)
+        options.Projection = &projection
+    }
+    for _, hook := range hooks {
+        if hook.OnBeforeSearch == nil {
+            continue
+        }
+        var err error
+        where, options, err = hook.OnBeforeSearch(ctx, actor, where, options)
+        if err != nil {
+            return where, options, err
+        }
+        if err := validate(where, options); err != nil {
+            return where, options, err
+        }
+    }
+    return where, options, nil
+}
+
+func observeSearch(ctx context.Context, actor permissions.Actor, hooks []Hooks, result QueryResult, projection Projection, operationErr error, checkActor func() error) error {
+    for _, hook := range hooks {
+        if hook.OnSearch == nil {
+            continue
+        }
+        observed := result
+        observed.Data = slices.Clone(result.Data)
+        for i := range observed.Data {
+            observed.Data[i] = cloneReadValue(observed.Data[i])
+        }
+        if err := hook.OnSearch(ctx, actor, observed, cloneReadProjection(projection), operationErr); err != nil {
+            return errors.Join(operationErr, err)
+        }
+        if err := checkActor(); err != nil {
+            return errors.Join(operationErr, err)
+        }
+    }
+    return operationErr
+}
+
+type lookupBefore[Query any] func(context.Context, permissions.Actor, Query, Projection) (Query, Projection, error)
+type lookupAfter func(context.Context, permissions.Actor, Model, Projection, error) error
+
+func beforeReadLookup[Query any](ctx context.Context, actor permissions.Actor, hooks []Hooks, query Query, projection Projection, before func(Hooks) lookupBefore[Query], checkActor func() error) (Query, Projection, error) {
+    projection = cloneReadProjection(projection)
+    for _, hook := range hooks {
+        callback := before(hook)
+        if callback == nil {
+            continue
+        }
+        var err error
+        query, projection, err = callback(ctx, actor, query, projection)
+        if err != nil {
+            return query, projection, err
+        }
+        if err := checkActor(); err != nil {
+            return query, projection, err
+        }
+    }
+    return query, projection, nil
+}
+
+func observeLookup(ctx context.Context, actor permissions.Actor, hooks []Hooks, value Model, projection Projection, after func(Hooks) lookupAfter, checkActor func() error) error {
+    for _, hook := range hooks {
+        callback := after(hook)
+        if callback == nil {
+            continue
+        }
+        if err := callback(ctx, actor, cloneReadValue(value), cloneReadProjection(projection), nil); err != nil {
+            return err
+        }
+        if err := checkActor(); err != nil {
+            return err
+        }
+    }
+    return nil
+}
+
+func cloneReadValue(value Model) Model {
+    value.Model = {{ $modelPkg }}.CloneModel(value.Model)
+    {{- range ListToOneRefFields $object }}
+    {{- $name := .Name | UCC | TrimIdSuffix }}
+    if value.{{ $name }} != nil {
+        related := {{ . | GetRefFieldObj | GetModelPackageName }}.CloneModel(*value.{{ $name }})
+        value.{{ $name }} = &related
+    }
+    {{- end }}
+    {{- range ListToManyRefFields $object }}
+    {{- $name := .Name | UCC }}
+    if value.{{ $name }} != nil {
+        related := slices.Clone(*value.{{ $name }})
+        for i := range related {
+            related[i] = {{ . | GetRefFieldObj | GetModelPackageName }}.CloneModel(related[i])
+        }
+        value.{{ $name }} = &related
+    }
+    {{- end }}
+    return value
+}
+
+func cloneReadProjection(projection Projection) Projection {
+    {{- range ListRefFields $object }}
+    {{- $name := .Name | UCC | TrimIdSuffix }}
+    if projection.{{ $name }} != nil {
+        related := *projection.{{ $name }}
+        projection.{{ $name }} = &related
+    }
+    {{- end }}
+    return projection
+}
 
 func (c *clientWithPermissions) CanWrite(ctx context.Context, actor permissions.Actor, obj {{ $modelPkg }}.Model) error {
     ok := {{ $modelPkg }}.HasWritePermissions(obj, actor)
