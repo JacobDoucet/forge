@@ -273,5 +273,5 @@ func ApplyActorReadPermissionsToWhereClause(actor permissions.Actor, query Where
 }
 
 func ApplyActorWritePermissionsToWhereClause(actor permissions.Actor, query WhereClause) (WhereClause, error) {
-    {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Write }}
+    {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Write "ReadScope" false }}
 }
