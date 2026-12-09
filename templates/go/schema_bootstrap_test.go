@@ -729,6 +729,8 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Indexes: []types.Index{
 			{Name: "by_detail_count", Fields: []types.IndexField{{Name: "detail.count"}}},
 			{Name: "by_detail_private_count", Fields: []types.IndexField{{Name: "detail.privateCount"}}},
+			{Name: "by_detail_signed_rank", Fields: []types.IndexField{{Name: "detail.signedRank"}}},
+			{Name: "by_detail_size", Fields: []types.IndexField{{Name: "detail.size"}}},
 		},
 		Permissions: types.ObjectPermissions{
 			Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}},

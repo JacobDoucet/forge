@@ -219,7 +219,7 @@ func TestGeneratedDirectDocumentSelectById(t *testing.T) {
 	}
 }
 
-func TestGeneratedEmbeddedInt64SearchOrdering(t *testing.T) {
+func TestGeneratedEmbeddedIntegerSearchOrdering(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	trace := &postgres_search_fixture.QueryTrace{}
@@ -233,10 +233,10 @@ func TestGeneratedEmbeddedInt64SearchOrdering(t *testing.T) {
 	const denied = "000000000000000000000006"
 	_, err := store.Executor().Exec(ctx, "INSERT INTO "+store.Table(record.TableName)+`
         (id,"tenantId",label,detail,"__forge_sort_0")
-        VALUES ($1,'alpha','absent',NULL,'stored'), ($2,'alpha','negative','{"count":-7,"privateCount":4}','stored'),
-               ($3,'alpha','first','{"count":9007199254740992,"privateCount":5}','stored'),
-               ($4,'alpha','tied','{"count":9007199254740992,"privateCount":2}','stored'),
-               ($5,'alpha','larger','{"count":9007199254740993,"privateCount":1}','stored'),
+        VALUES ($1,'alpha','absent',NULL,'stored'), ($2,'alpha','negative','{"count":-7,"privateCount":4,"signedRank":50,"size":20}','stored'),
+               ($3,'alpha','first','{"count":9007199254740992,"privateCount":5,"signedRank":-2147483648,"size":9007199254740992}','stored'),
+               ($4,'alpha','tied','{"count":9007199254740992,"privateCount":2,"signedRank":0,"size":-9}','stored'),
+               ($5,'alpha','larger','{"count":9007199254740993,"privateCount":1,"signedRank":2147483647,"size":9007199254740993}','stored'),
                ($6,'beta','other tenant','{"count":2,"privateCount":3}','stored')`, absent, negative, first, tied, larger, denied)
 	if err != nil {
 		t.Fatal(err)
@@ -261,19 +261,21 @@ func TestGeneratedEmbeddedInt64SearchOrdering(t *testing.T) {
 
 	for _, tc := range []struct {
 		name        string
-		sort        int8
+		sort        document_search_record.SortParams
 		limit, skip int
 		want        []string
 	}{
-		{"ascending", 1, 5, 0, []string{absent, negative, first, tied, larger}},
-		{"descending", -1, 5, 0, []string{larger, first, tied, negative, absent}},
-		{"across tie", 1, 2, 2, []string{first, tied}},
-		{"after first tie", 1, 2, 3, []string{tied, larger}},
-		{"exhausted", -1, 2, 6, nil},
+		{"ascending", document_search_record.SortParams{DetailCount: 1}, 5, 0, []string{absent, negative, first, tied, larger}},
+		{"descending", document_search_record.SortParams{DetailCount: -1}, 5, 0, []string{larger, first, tied, negative, absent}},
+		{"across tie", document_search_record.SortParams{DetailCount: 1}, 2, 2, []string{first, tied}},
+		{"after first tie", document_search_record.SortParams{DetailCount: 1}, 2, 3, []string{tied, larger}},
+		{"exhausted", document_search_record.SortParams{DetailCount: -1}, 2, 6, nil},
+		{"int32 ascending", document_search_record.SortParams{DetailSignedRank: 1}, 5, 0, []string{absent, first, tied, negative, larger}},
+		{"int descending", document_search_record.SortParams{DetailSize: -1}, 5, 0, []string{larger, first, negative, tied, absent}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, visible, err := client.Search(ctx, actor, document_search_record.WhereClause{}, QueryOptions{
-				Projection: &selection, Sort: document_search_record.SortParams{DetailCount: tc.sort}, Limit: tc.limit, Skip: tc.skip,
+				Projection: &selection, Sort: tc.sort, Limit: tc.limit, Skip: tc.skip,
 			})
 			got := make([]string, len(page.Data))
 			for i, row := range page.Data {
