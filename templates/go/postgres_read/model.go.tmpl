@@ -325,7 +325,7 @@ func scanReadProjection(fields []string, scan func(...any) (string, error)) (Ful
         {{- else if $field.MapElements}}
         members, err := postgres_json_map.DecodeValues(member{{$index}}, projectedMapEntry(
             []bool{ {{- range $field.Parents}}{{.Required}},{{- end}} }, {{$field.Required}},
-            postgres_document.ScalarDecoder[{{$field.StorageType}}]({{$field.Normalize}})))
+            {{template "decodeProjectedLeaf" $field}}))
         if err != nil {
             return FullRow{}, fmt.Errorf("field %q: invalid projected JSONB map member", {{quote $field.Name}})
         }

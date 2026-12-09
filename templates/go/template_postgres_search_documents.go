@@ -65,7 +65,7 @@ func documentCollectionProjectionFields(field types.Field, leaves []postgresSear
 	}
 	var fields []postgresSearchDocumentField
 	for _, leaf := range leaves {
-		if len(leaf.Path) == 0 || leaf.StorageType == "" || leaf.ProjectionOnly || (mapElements && (leaf.JSONList || leaf.JSONMap)) {
+		if len(leaf.Path) == 0 || leaf.StorageType == "" || leaf.ProjectionOnly {
 			continue
 		}
 		memberRead, ok := documentCollectionMemberRead(element, leaf.Path, registry)
