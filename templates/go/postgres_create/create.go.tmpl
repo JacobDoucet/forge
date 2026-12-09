@@ -7,7 +7,7 @@ import (
     {{- if .HasMaps }}
     "maps"
     {{- end }}
-    {{- if or .HasArrays .HasDocumentLists }}
+    {{- if .HasArrays }}
     "slices"
     {{- end }}
 
