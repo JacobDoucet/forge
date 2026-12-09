@@ -246,20 +246,7 @@ func preparePostgresCreateRow(obj model.Model, selection model.Projection) (post
     {{- range .Fields }}
     if selection.{{ .GoName }} {
         {{- if .Document }}
-        if obj.{{ .GoName }} != nil {
-            row.{{ .GoName }} = make([]{{ .Document }}.Record, len(obj.{{ .GoName }}))
-            result.{{ .GoName }} = make([]{{ .Element }}.Model, len(obj.{{ .GoName }}))
-            for index, item := range obj.{{ .GoName }} {
-                {{- $field := . }}
-                {{- range .Members }}
-                if selection.{{ $field.GoName }}Fields.{{ . }} {
-                    value := item.{{ . }}
-                    row.{{ $field.GoName }}[index].{{ . }} = postgres_document.Present(&value)
-                    result.{{ $field.GoName }}[index].{{ . }} = value
-                }
-                {{- end }}
-            }
-        }
+        row.{{ .GoName }}, result.{{ .GoName }} = postgres{{ .GoName }}DocumentList(obj.{{ .GoName }}, selection.{{ .GoName }}Fields)
         {{- else if .MapValue }}
         value := maps.Clone(obj.{{ .GoName }})
         result.{{ .GoName }} = value
@@ -306,3 +293,26 @@ func preparePostgresCreateRow(obj model.Model, selection model.Projection) (post
 
     return row, result, nil
 }
+
+{{- range .Fields }}
+{{- if .Document }}
+
+func postgres{{ .GoName }}DocumentList(items []{{ .Element }}.Model, selection {{ .Element }}.Projection) ([]{{ .Document }}.Record, []{{ .Element }}.Model) {
+    if items == nil {
+        return nil, nil
+    }
+    records := make([]{{ .Document }}.Record, len(items))
+    selected := make([]{{ .Element }}.Model, len(items))
+    for index, item := range items {
+        {{- range .Members }}
+        if selection.{{ . }} {
+            value := item.{{ . }}
+            records[index].{{ . }} = postgres_document.Present(&value)
+            selected[index].{{ . }} = value
+        }
+        {{- end }}
+    }
+    return records, selected
+}
+{{- end }}
+{{- end }}

@@ -23,7 +23,8 @@ var postgresPredicateModelTemplate string
 
 type postgresPredicateField struct {
 	Name, SQL, Type, Encode, GoType, EnumPackage, Accessor string
-	ArrayStorageType                                       string
+	ArrayStorageType, Document                             string
+	DocumentMembers                                        []string
 	Ordered, Writable, Required, RequiredText              bool
 }
 
@@ -53,6 +54,7 @@ type postgresPredicatePlan struct {
 	SearchArrays            []postgresPredicateField
 	LegacyUpdateArrays      []postgresPredicateField
 	LegacyUpdateMaps        []postgresPredicateField
+	LegacyUpdateDocuments   []postgresPredicateField
 	SearchDocumentLists     []postgresPredicateField
 	SearchDocumentMaps      []postgresPredicateField
 	PageJSONFields          []postgresPredicateField
@@ -74,10 +76,10 @@ type postgresPredicatePlan struct {
 }
 
 func (plan postgresPredicatePlan) HasLegacyUpdateCollections() bool {
-	return len(plan.LegacyUpdateArrays) != 0 || len(plan.LegacyUpdateMaps) != 0
+	return len(plan.LegacyUpdateArrays) != 0 || len(plan.LegacyUpdateMaps) != 0 || len(plan.LegacyUpdateDocuments) != 0
 }
 
-func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan) (postgresPredicatePlan, error) {
+func planPostgresPredicate(params GenParams, table postgres.Table, record postgresRecordPlan, create *postgresCreatePlan) (postgresPredicatePlan, error) {
 	obj, ok := params.Registry.Get(table.Model)
 	if !ok {
 		return postgresPredicatePlan{}, fmt.Errorf("missing model in registry")
@@ -106,6 +108,15 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 		plan.UpdatedBy[actorType] = column
 	}
 	imports := make(map[string]bool)
+	var documentLists map[string]postgresCreateField
+	if create != nil && create.HasDocuments {
+		documentLists = make(map[string]postgresCreateField)
+		for _, field := range create.Fields {
+			if field.Document != "" {
+				documentLists[field.LogicalName] = field
+			}
+		}
+	}
 	for _, column := range table.Columns {
 		name := column.Name.String()
 		field := postgresPredicateField{Name: name, SQL: column.Name.SQL(), Required: column.Required, Accessor: utils.UCC(name)}
@@ -153,6 +164,15 @@ func planPostgresPredicate(params GenParams, table postgres.Table, record postgr
 			if storedField.DocumentList && !storedField.Map && storedField.DocumentPackage != "" {
 				plan.SearchDocumentLists = append(plan.SearchDocumentLists, field)
 				plan.PageJSONFields = append(plan.PageJSONFields, field)
+			}
+			if document, supported := documentLists[name]; supported {
+				logical, _ := obj.GetField(name)
+				if !mutationProtected(obj, logical) {
+					field.Document, field.DocumentMembers = document.Document, document.Members
+					plan.LegacyUpdateDocuments = append(plan.LegacyUpdateDocuments, field)
+					imports[params.PkgRoot+"internal/postgres_document"] = true
+					imports[params.PkgRoot+"internal/postgres_embedded/"+document.Element] = true
+				}
 			}
 			continue
 		case postgres.JSONObject:

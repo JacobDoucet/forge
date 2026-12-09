@@ -32,7 +32,7 @@ type postgresCreatePlan struct {
 	HasArrays, HasMaps, HasDocuments, HasRequired bool
 }
 
-func renderPostgresCreate(params GenParams, table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan) ([]byte, error) {
+func planPostgresCreate(params GenParams, table postgres.Table, record postgresRecordPlan, documents map[string]postgresDocumentPlan) (*postgresCreatePlan, error) {
 	if !record.SupportsInsert || record.HasArrays && record.HasMaps || record.HasDocuments && (record.HasArrays || record.HasMaps) {
 		return nil, nil
 	}
@@ -102,7 +102,7 @@ func renderPostgresCreate(params GenParams, table postgres.Table, record postgre
 		})
 	}
 	plan.DocumentImports = slices.Sorted(maps.Keys(documentImports))
-	return renderPostgresTemplate("postgres_create", postgresCreateTemplate, plan)
+	return &plan, nil
 }
 
 // A direct text document has no descendant-specific grants to propagate through Create.
