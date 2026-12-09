@@ -83,6 +83,7 @@ func Authorize(schema mutation.Schema, policy Policy, identity Identity, request
 // ReadScope is the native filter for complete grants produced by the shared policy.
 type ReadScope struct {
     guard any
+    resolved bool
 }
 
 func ResolveReadScope(schema mutation.Schema, policy Policy, identity Identity) (ReadScope, error) {
@@ -92,9 +93,9 @@ func ResolveReadScope(schema mutation.Schema, policy Policy, identity Identity) 
         return ReadScope{}, err
     }
     if len(read) == 1 && len(read[0]) == 0 {
-        return ReadScope{}, nil
+        return ReadScope{resolved: true}, nil
     }
-    return ReadScope{guard: scopeExpression(read)}, nil
+    return ReadScope{guard: scopeExpression(read), resolved: true}, nil
 }
 
 // Constrain keeps the native query and the trusted scope both in force.

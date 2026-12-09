@@ -73,8 +73,7 @@ func Insert(ctx context.Context, collection *mongo.Collection, record any) (prim
     if err != nil {
         // A server write rejection without a write concern error is
         // definitive. Driver and acknowledgement failures are uncertain.
-        var writeErr mongo.WriteException
-        if errors.As(err, &writeErr) && writeErr.WriteConcernError == nil && len(writeErr.WriteErrors) != 0 {
+        if isWriteRejection(err) {
             return primitive.NilObjectID, err
         }
         return primitive.NilObjectID, errors.Join(mutation.ErrUnknownOutcome, err)
@@ -95,7 +94,7 @@ type DeletePlan struct {
 }
 
 func PrepareDelete(ctx context.Context, collection *mongo.Collection, id primitive.ObjectID, schema mutation.Schema, policy Policy, identity Identity, read ReadScope) (DeletePlan, error) {
-    if ctx == nil || collection == nil {
+    if ctx == nil || collection == nil || !read.resolved {
         return DeletePlan{}, mutation.ErrInvalid
     }
     if err := ctx.Err(); err != nil {
@@ -149,6 +148,9 @@ func (plan DeletePlan) Execute(ctx context.Context) (mutation.Result, error) {
     result, err := plan.collection.DeleteOne(ctx, plan.filter, options.Delete().
         SetCollation(&options.Collation{Locale: "simple"}))
     if err != nil {
+        if isWriteRejection(err) {
+            return rejected, err
+        }
         return mutation.Result{Outcome: mutation.OutcomeUnknown}, errors.Join(mutation.ErrUnknownOutcome, err)
     }
     if result == nil {
@@ -161,6 +163,11 @@ func durableCollection(collection *mongo.Collection, opts ...*options.Collection
     return collection.Clone(append(opts, options.Collection().SetWriteConcern(
         writeconcern.New(writeconcern.WMajority(), writeconcern.J(true)),
     ))...)
+}
+
+func isWriteRejection(err error) bool {
+    var writeErr mongo.WriteException
+    return errors.As(err, &writeErr) && writeErr.WriteConcernError == nil && len(writeErr.WriteErrors) != 0
 }
 
 // classify deliberately treats every driver error after submission as unknown.

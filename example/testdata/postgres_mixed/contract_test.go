@@ -519,8 +519,8 @@ func TestStoreEngineContractDeleteVetoAndScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	veto := errors.New("application delete veto")
-	var allowed, vetoed, raced string
-	var observed []string
+	var allowed, vetoed, raced, racedEarly string
+	var observed, observedAgain []string
 	var moveTenant func(string, string) error
 	root, _, move, _ := bindContractFixture(t, ctx, work_record_api.Hooks{
 		OnBeforeDelete: func(_ context.Context, _ permissions.Actor, id string) (string, error) {
@@ -537,7 +537,15 @@ func TestStoreEngineContractDeleteVetoAndScope(t *testing.T) {
 			switch id {
 			case vetoed:
 				return veto
-			case raced:
+			case racedEarly:
+				return moveTenant(id, "beta")
+			}
+			return nil
+		},
+	}, work_record_api.Hooks{
+		OnDelete: func(_ context.Context, _ permissions.Actor, id string, _ error) error {
+			observedAgain = append(observedAgain, id)
+			if id == raced {
 				return moveTenant(id, "beta")
 			}
 			return nil
@@ -558,6 +566,7 @@ func TestStoreEngineContractDeleteVetoAndScope(t *testing.T) {
 	allowed = create("allowed delete", "alpha")
 	vetoed = create("vetoed delete", "alpha")
 	raced = create("raced delete", "alpha")
+	racedEarly = create("raced delete before later veto", "alpha")
 	outsideScope := create("out of scope delete", "beta")
 	if err := client.Delete(ctx, actor, "rewritten"); err != nil {
 		t.Fatalf("eligible rewritten Delete: %v", err)
@@ -565,15 +574,18 @@ func TestStoreEngineContractDeleteVetoAndScope(t *testing.T) {
 	if err := client.Delete(ctx, actor, vetoed); !errors.Is(err, veto) {
 		t.Fatalf("vetoed Delete: %v", err)
 	}
-	for _, id := range []string{raced, allowed, outsideScope} {
+	for _, id := range []string{raced, racedEarly, allowed, outsideScope} {
 		if err := client.Delete(ctx, actor, id); coded_error.ResolveErrorCode(err) != coded_error.CodeNotFound {
 			t.Errorf("missing or out-of-scope Delete %q returned %v", id, err)
 		}
 	}
-	if !slices.Equal(observed, []string{allowed, vetoed, raced}) {
+	if !slices.Equal(observed, []string{allowed, vetoed, raced, racedEarly}) {
 		t.Errorf("veto hook observed %v", observed)
 	}
-	for id, tenant := range map[string]string{vetoed: "alpha", raced: "beta", outsideScope: "beta"} {
+	if !slices.Equal(observedAgain, []string{allowed, raced}) {
+		t.Errorf("later veto hook observed %v", observedAgain)
+	}
+	for id, tenant := range map[string]string{vetoed: "alpha", raced: "beta", racedEarly: "beta", outsideScope: "beta"} {
 		value, _, err := client.SelectById(ctx, admin, work_record.SelectByIdQuery{Id: id}, work_record_api.Projection{Projection: work_record.Projection{Id: true, TenantId: true}})
 		if err != nil || value.Id != id || value.TenantId != tenant {
 			t.Errorf("Delete changed retained row %q: %+v, %v", id, value, err)
