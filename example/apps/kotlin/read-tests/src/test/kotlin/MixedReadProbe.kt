@@ -3,13 +3,16 @@ import com.forge.readfixture.api.AuditRecordApiClient
 import com.forge.readfixture.api.ProfileRecordApiClient
 import com.forge.readfixture.api.SearchAuditRecordsParams
 import com.forge.readfixture.api.SearchProfileRecordsParams
+import com.forge.readfixture.api.WorkRecordApiClient
 import com.forge.readfixture.model.AuditRecordSearchQuery
 import com.forge.readfixture.model.AuditRecordWithRefsProjection
 import com.forge.readfixture.model.ProfileRecordSearchQuery
 import com.forge.readfixture.model.ProfileRecordWithRefsProjection
+import com.forge.readfixture.model.WorkRecord
 import kotlinx.coroutines.runBlocking
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 fun main(args: Array<String>) = runBlocking {
@@ -17,7 +20,24 @@ fun main(args: Array<String>) = runBlocking {
     checkReadClients(baseUrl)
     checkAuditReadClient(baseUrl)
     checkProfileReadClient(baseUrl)
+    checkScalarCreate(baseUrl)
     println("Mixed Kotlin clients passed over HTTP")
+}
+
+private suspend fun checkScalarCreate(baseUrl: String) {
+    val work = WorkRecordApiClient(baseUrl)
+    val data = WorkRecord(label = "kotlin-created", tenantId = "alpha", secret = "private")
+    val response = work.createWorkRecord(WorkRecordApiClient.SaveWorkRecordParams(data))
+    assertEquals(24, assertNotNull(response.data.id).length)
+    assertEquals(data.label, response.data.label)
+    assertEquals(data.tenantId, response.data.tenantId)
+    assertEquals("worker:mixed-fixture", response.data.created?.actorId)
+    assertNull(response.data.secret)
+
+    val denied = assertFailsWith<ApiError> {
+        work.createWorkRecord(WorkRecordApiClient.SaveWorkRecordParams(WorkRecord(label = "outside scope", tenantId = "beta")))
+    }
+    assertEquals("UNAUTHORIZED", denied.message?.trim())
 }
 
 private suspend fun checkProfileReadClient(baseUrl: String) {

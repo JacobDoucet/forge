@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const {
+    createWorkRecord,
     searchWorkRecords,
     selectWorkRecordById,
 } = require(process.argv[2]);
@@ -76,7 +77,30 @@ async function main() {
     await checkAdapter(searchDirectoryRecords, selectDirectoryRecordById, '/directory', 'directoryRecord');
     await checkAuditAdapter();
     await checkProfileAdapter();
+    await checkScalarCreate();
     process.stdout.write(serviceUrl ? 'Mixed TypeScript clients passed over HTTP\n' : 'Mixed TypeScript read contracts verified\n');
+}
+
+async function checkScalarCreate() {
+    const data = { label: 'typescript-created', tenantId: 'alpha', secret: 'private' };
+    mockPost('/work/create', { data }, {
+        data: { id: first, label: data.label, tenantId: data.tenantId, created: { actorId: 'worker:mixed-fixture' } },
+        metadata: {},
+    });
+    const response = await createWorkRecord({ baseUrl, data });
+    assert.match(response.data.id, /^[0-9a-f]{24}$/);
+    assert.equal(response.data.label, data.label);
+    assert.equal(response.data.tenantId, data.tenantId);
+    assert.equal(response.data.created.actorId, 'worker:mixed-fixture');
+    assert.equal(Object.hasOwn(response.data, 'secret'), false);
+
+    if (!serviceUrl) {
+        global.fetch = async () => new Response('UNAUTHORIZED\n', { status: 401 });
+    }
+    await assert.rejects(
+        createWorkRecord({ baseUrl, data: { label: 'outside scope', tenantId: 'beta' } }),
+        { name: 'ApiError', code: 'UNAUTHORIZED' },
+    );
 }
 
 function mockPost(path, body, payload) {

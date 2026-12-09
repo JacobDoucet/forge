@@ -45,6 +45,9 @@ func TestExportKotlinReadFixtures(t *testing.T) {
 			Collection: []types.Collection{{Type: string(model.engine), Store: model.store, Name: "records"}},
 			HTTP:       types.ObjectHTTPDef{Endpoint: model.endpoint, Methods: []string{"GET"}},
 		}
+		if model.name == "WorkRecord" {
+			object.HTTP.Methods = append(object.HTTP.Methods, "POST")
+		}
 		switch model.name {
 		case "AuditRecord":
 			object.Fields = append(object.Fields, types.Field{Name: "tags", Type: "List<string>"}, types.Field{Name: "samples", Type: "List<int64>"})

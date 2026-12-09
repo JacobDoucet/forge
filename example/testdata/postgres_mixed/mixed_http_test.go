@@ -33,7 +33,7 @@ const (
 	mixedReadMapID     = "000000000000000000000005"
 )
 
-func newMixedReadFixture(t *testing.T, ctx context.Context, options api.PostgresClientOptions) *api.CustomClient {
+func newMixedReadFixture(t *testing.T, ctx context.Context, options api.PostgresClientOptions) (*api.CustomClient, postgres_schema.StoreBindings) {
 	t.Helper()
 	stores := postgres_search_fixture.Bindings(t, ctx, "mixed_read")
 	directory := fixtureMongo(t, ctx)
@@ -85,14 +85,14 @@ func newMixedReadFixture(t *testing.T, ctx context.Context, options api.Postgres
 	if _, err := directory.Collection("records").InsertMany(ctx, documents); err != nil {
 		t.Fatal(err)
 	}
-	return root
+	return root, stores
 }
 
 func TestMixedHTTPReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	workSearches := 0
-	root := newMixedReadFixture(t, ctx, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
+	root, stores := newMixedReadFixture(t, ctx, api.PostgresClientOptions{WorkRecord: work_record_api.PostgresClientOptions{Hooks: []work_record_api.Hooks{{
 		OnSearch: func(_ context.Context, _ permissions.Actor, _ work_record_api.QueryResult, _ work_record_api.Projection, err error) error {
 			workSearches++
 			return err
@@ -169,9 +169,6 @@ func TestMixedHTTPReads(t *testing.T) {
 				}
 			}
 		})
-	}
-	if response := request(http.MethodPost, "/work/create", "{}"); response.Code != http.StatusNotFound {
-		t.Fatalf("unexpected write route response: %d", response.Code)
 	}
 	for _, denied := range []string{
 		`{"query":{"secretEq":"hidden"}}`,
@@ -303,6 +300,59 @@ func TestMixedHTTPReads(t *testing.T) {
 		}
 		if response := request(http.MethodPost, "/profiles/create", "{}"); response.Code != http.StatusNotFound {
 			t.Fatalf("unexpected profile write route response: %d", response.Code)
+		}
+	})
+	t.Run("workRecord scalar Create", func(t *testing.T) {
+		for _, invalid := range []struct {
+			body, code string
+			status     int
+		}{
+			{`{`, "INVALID_REQUEST", http.StatusBadRequest},
+			{`{"data":{"tenantId":"alpha"}}`, "INVALID_REQUEST", http.StatusBadRequest},
+			{`{"data":{"id":"000000000000000000000099","label":"forged","tenantId":"alpha"}}`, "INVALID_REQUEST", http.StatusBadRequest},
+			{`{"data":{"label":"outside scope","tenantId":"beta"}}`, "UNAUTHORIZED", http.StatusUnauthorized},
+		} {
+			response := request(http.MethodPost, "/work/create", invalid.body)
+			if response.Code != invalid.status || strings.TrimSpace(response.Body.String()) != invalid.code {
+				t.Fatalf("invalid scalar Create returned %d %s, want %d %s", response.Code, response.Body.String(), invalid.status, invalid.code)
+			}
+		}
+		response := request(http.MethodPost, "/work/create", `{"data":{
+			"label":"http-created","tenantId":"alpha","secret":"private",
+			"created":{"actorId":"forged"}
+		}}`)
+		var result struct {
+			Data map[string]any
+		}
+		err := json.Unmarshal(response.Body.Bytes(), &result)
+		id, _ := result.Data["id"].(string)
+		created, _ := result.Data["created"].(map[string]any)
+		_, exposed := result.Data["secret"]
+		if err != nil || response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/json" ||
+			len(id) != 24 || result.Data["label"] != "http-created" || result.Data["tenantId"] != "alpha" ||
+			created["actorId"] != (&tenantActor{}).GetActorId() || exposed {
+			t.Fatalf("scalar Create returned %d %s, decode error %v", response.Code, response.Body.String(), err)
+		}
+		work := stores["work"]
+		table := pgx.Identifier{work.Schema, "records"}.Sanitize()
+		var label, tenant, secret, recordedActor string
+		err = work.Pool.QueryRow(ctx, "SELECT label,\"tenantId\",secret,created->>'actorId' FROM "+table+" WHERE id=$1", id).
+			Scan(&label, &tenant, &secret, &recordedActor)
+		if err != nil || label != "http-created" || tenant != "alpha" || secret != "private" || recordedActor != (&tenantActor{}).GetActorId() {
+			t.Fatalf("stored scalar Create = %q, %q, %q, %q and %v", label, tenant, secret, recordedActor, err)
+		}
+		var count int
+		if err := work.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 4 {
+			t.Fatalf("work schema stored %d rows after accepted and rejected requests: %v", count, err)
+		}
+		for _, route := range []struct{ method, path string }{
+			{http.MethodPatch, "/work/update"},
+			{http.MethodDelete, "/work/delete/" + id},
+		} {
+			got := request(route.method, route.path, "{}")
+			if got.Code != http.StatusNotFound {
+				t.Fatalf("unexpected write route %s returned %d", route.path, got.Code)
+			}
 		}
 	})
 
