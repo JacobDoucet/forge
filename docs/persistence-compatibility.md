@@ -14,6 +14,8 @@ The approved consolidation in [#403](https://github.com/JacobDoucet/forge/issues
 | JavaScript integers | TypeScript uses JavaScript `number` for the shared wire contract. | Keep the wire type pending a lossless representation decision. Verify exact values through supported Go and MCP paths. | #403 certification |
 | In-place store change | An old output directory can retain files from the previous engine. | Reconcile only proven Forge-owned output and preserve edited or ambiguous files, disabled targets and the last usable generation. | #12 |
 
+Shared pagination uses the authorized Search path for each page. It stops on an empty page or an exhausted scoped total and rejects a rewritten page offset. MongoDB Search checks read access on top-level predicates and sort fields after before-hooks. The live fixture covers callers with and without permission, including an ID-only response, and default pagination on populated and empty results. Broader read authorization and hook consolidation stay tracked under [#407](https://github.com/JacobDoucet/forge/issues/407). [Verification scope #408](https://github.com/JacobDoucet/forge/issues/408)
+
 Use the baseline to detect unintended changes while moving policy and lifecycle into the shared generated client. When a correction lands, update its expected fixture behavior and document the change and remaining limits. The checkpoint baseline records observations for this fixture and does not certify untested shapes.
 
 P5 requires the certified consolidation checkpoint, an independent architectural review and explicit maintainer authorization. [Tracking gate](https://github.com/JacobDoucet/forge/issues/23#mandatory-gate-after-p4)

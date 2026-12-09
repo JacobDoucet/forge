@@ -82,7 +82,7 @@ func TestGeneratedDocumentListSearchClient(t *testing.T) {
 	wantVisible := selection
 	wantVisible.ProfilesFields.PrivateText = false
 	result, visible, err := client.Search(ctx, worker, document_list_search_record.WhereClause{}, QueryOptions{Projection: &selection})
-	args := []any{defaultPostgresSearchPageSize, int64(0), []string{"count"}, []string{"nullableText"}, []string{"size"}}
+	args := []any{defaultSearchPageSize, int64(0), []string{"count"}, []string{"nullableText"}, []string{"size"}}
 	if err != nil || result.Total != 3 || len(result.Data) != 3 || visible != wantVisible ||
 		!slices.Equal(calls, []string{"first", "second"}) || !reflect.DeepEqual(trace.Arguments, args) ||
 		strings.Contains(trace.Statement, `candidate."profiles"`) {

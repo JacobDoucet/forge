@@ -314,9 +314,6 @@ func searchSortPath(model types.Object, registry types.Registry, path []string) 
 		}
 		access := projection + "." + utils.UCC(field.Name)
 		checks = append(checks, access)
-		if i == 0 && len(field.Permissions.Read) > 0 {
-			checks = append(checks, "("+unconditionalSearchRead(field.Permissions.Read)+")")
-		}
 		child, embedded := mutationEmbedded(field, registry)
 		if i == len(path)-1 {
 			if embedded {

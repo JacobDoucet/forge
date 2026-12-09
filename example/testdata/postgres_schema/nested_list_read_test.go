@@ -61,7 +61,7 @@ func TestGeneratedNestedDocumentListReads(t *testing.T) {
 	}
 
 	page, visible, err := client.Search(ctx, actor, model.WhereClause{}, QueryOptions{Projection: &selection})
-	wantPaths := []any{defaultPostgresSearchPageSize, int64(0), []string{"attached", "document", "count"}, []string{"attached", "document", "nullableText"}}
+	wantPaths := []any{defaultSearchPageSize, int64(0), []string{"attached", "document", "count"}, []string{"attached", "document", "nullableText"}}
 	if err != nil || page.Total != 3 || len(page.Data) != 3 || visible != wantVisible ||
 		!reflect.DeepEqual(trace.Arguments, wantPaths) || strings.Contains(trace.Statement, `candidate."items"`) ||
 		page.Data[0].Id != present || !reflect.DeepEqual(page.Data[0].Items, wantItems) ||
