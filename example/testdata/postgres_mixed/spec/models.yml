@@ -152,6 +152,9 @@ objects:
         unique: true
         fields:
           - name: label
+      - name: by_secret
+        fields:
+          - name: secret
     fields: *recordFields
     abac: *tenantId
     permissions: *tenantAccess

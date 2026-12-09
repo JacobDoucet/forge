@@ -43,13 +43,13 @@ func projectSearchFields(p Projection, roleMap map[enum_role.Value]bool, embedde
 }
 
 {{- if HasCollection $object }}
-// CanReadSearchFields checks caller predicates and nested sort paths before storage access.
+// CanReadSearchFields checks caller predicates and sort paths before storage access.
 func CanReadSearchFields(query WhereClause, sort SortParams, roleMap map[enum_role.Value]bool) bool {
     visible := ProjectSearchReadPermissions(NewProjection(true), roleMap)
     if !canReadSearchWhere(query, visible, false) {
         return false
     }
-    {{- range NestedSearchSortReads $object }}
+    {{- range SearchSortReads $object }}
     if sort.{{ .Property }} != 0 && !({{ .Allowed }}) {
         return false
     }

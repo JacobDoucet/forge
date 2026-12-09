@@ -32,11 +32,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
     }
 
     sortStage := bson.D{}
-    nestedSort := false
     {{ range ListAllIndexFields .Object }}
-    {{- if IsNestedIndexField . }}
-    if lookupOptions.Sort.{{ GetIndexFieldSortParam . }} != 0 { nestedSort = true }
-    {{- end }}
     if lookupOptions.Sort.{{ GetIndexFieldSortParam . }} > 0 {
         sortStage = append(sortStage, bson.E{Key: "{{ GetIndexFieldSortMongoKey . }}", Value: 1 })
     } else if lookupOptions.Sort.{{ GetIndexFieldSortParam . }} < 0 {
@@ -61,17 +57,13 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
         },
     }
 
-    // Nested sort keys must remain available even when not projected.
-    if nestedSort {
-        dataPipeline = append(dataPipeline, bson.D{ {Key: "$sort", Value: sortStage}})
-    }
-    dataPipeline = append(dataPipeline, bson.D{ {Key: "$project", Value: lookupOptions.Projection.ToBson()}})
-
-    if len(sortStage) > 0 && !nestedSort {
+    // Sort while the keys are still available, independently of the response projection.
+    if len(sortStage) > 0 {
         dataPipeline = append(dataPipeline, bson.D{
             {Key: "$sort", Value: sortStage},
         })
     }
+    dataPipeline = append(dataPipeline, bson.D{ {Key: "$project", Value: lookupOptions.Projection.ToBson()}})
 
     if lookupOptions.Skip > 0 {
         dataPipeline = append(dataPipeline, bson.D{
