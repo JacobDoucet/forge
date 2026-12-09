@@ -54,6 +54,9 @@ objects:
         fields:
           - name: secret
   - name: AuditRecord
+    http:
+      endpoint: audit
+      methods: [GET]
     fields:
       - *recordLabel
       - *recordTenant

@@ -1,3 +1,4 @@
+import { searchAuditRecords, selectAuditRecordById } from './generated/api/audit-record-endpoints';
 import { searchDirectoryRecords, selectDirectoryRecordById } from './generated/api/directory-record-endpoints';
 import { searchWorkRecords, selectWorkRecordById } from './generated/api/work-record-endpoints';
 
@@ -12,12 +13,15 @@ type WorkRow = NonNullable<Awaited<ReturnType<typeof searchWorkRecords>>['data']
 type DirectoryRow = NonNullable<Awaited<ReturnType<typeof searchDirectoryRecords>>['data']>[number]['directoryRecord'];
 type WorkLookupRow = Awaited<ReturnType<typeof selectWorkRecordById>>['workRecord'];
 type DirectoryLookupRow = Awaited<ReturnType<typeof selectDirectoryRecordById>>['directoryRecord'];
+type AuditSearch = Parameters<typeof searchAuditRecords>[0];
+type AuditLookupRow = Awaited<ReturnType<typeof selectAuditRecordById>>['auditRecord'];
 
 export type MixedReadContract = [
     Expect<Equal<WorkSearch, DirectorySearch>>,
     Expect<Equal<WorkLookup, DirectoryLookup>>,
     Expect<Equal<WorkRow, DirectoryRow>>,
     Expect<Equal<WorkLookupRow, DirectoryLookupRow>>,
+    Expect<Equal<NonNullable<NonNullable<AuditLookupRow>['tags']>, string[]>>,
 ];
 
 export const mixedSearch = {
@@ -28,3 +32,10 @@ export const mixedSearch = {
     limit: 1,
     skip: 1,
 } satisfies WorkSearch & DirectorySearch;
+
+export const arraySearch = {
+    baseUrl: 'https://forge-fixture.invalid',
+    query: { tagsEq: 'kept', tagsEmpty: false },
+    projection: { id: true, tags: true, samples: true },
+    limit: 1,
+} satisfies AuditSearch;

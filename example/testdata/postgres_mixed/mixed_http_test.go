@@ -29,6 +29,7 @@ const (
 	mixedReadFirstID   = "000000000000000000000001"
 	mixedReadSecondID  = "000000000000000000000002"
 	mixedReadForeignID = "000000000000000000000003"
+	mixedReadArrayID   = "000000000000000000000004"
 )
 
 func newMixedReadFixture(t *testing.T, ctx context.Context, options api.PostgresClientOptions) *api.CustomClient {
@@ -51,6 +52,14 @@ func newMixedReadFixture(t *testing.T, ctx context.Context, options api.Postgres
 	if _, err := work.Pool.Exec(ctx, "INSERT INTO "+table+`(id,label,"tenantId",secret) VALUES
 		($1,'alpha-a','alpha','hidden'),($2,'alpha-b','alpha','hidden'),($3,'foreign','beta','hidden')`,
 		mixedReadFirstID, mixedReadSecondID, mixedReadForeignID); err != nil {
+		t.Fatal(err)
+	}
+	audit := stores["audit"]
+	auditTable := pgx.Identifier{audit.Schema, "records"}.Sanitize()
+	if _, err := audit.Pool.Exec(ctx, "INSERT INTO "+auditTable+`(id,label,"tenantId",tags,samples) VALUES
+		($1,'absent','alpha',NULL,ARRAY[7]),($2,'empty','alpha',ARRAY[]::text[],ARRAY[7]),
+		($3,'foreign','beta',ARRAY['kept'],ARRAY[7]),($4,'populated','alpha',ARRAY['kept','','kept'],ARRAY[7])`,
+		mixedReadFirstID, mixedReadSecondID, mixedReadForeignID, mixedReadArrayID); err != nil {
 		t.Fatal(err)
 	}
 	var documents []any
@@ -163,6 +172,61 @@ func TestMixedHTTPReads(t *testing.T) {
 			t.Fatalf("protected search %s returned %d %s", denied, result.Code, result.Body.String())
 		}
 	}
+	t.Run("auditRecord native arrays", func(t *testing.T) {
+		const arrayProjection = `{"projection":{"id":true,"tags":true,"samples":true}}`
+		for _, tc := range []struct {
+			id   string
+			tags []any
+		}{
+			{mixedReadFirstID, []any{}},
+			{mixedReadSecondID, []any{}},
+			{mixedReadArrayID, []any{"kept", "", "kept"}},
+		} {
+			record := request(http.MethodPost, "/audit/id/"+tc.id, arrayProjection)
+			var payload map[string]map[string]any
+			if err := json.Unmarshal(record.Body.Bytes(), &payload); err != nil || record.Code != http.StatusOK ||
+				!reflect.DeepEqual(payload["auditRecord"], map[string]any{"id": tc.id, "tags": tc.tags}) {
+				t.Fatalf("audit lookup returned %d %s, decode error %v", record.Code, record.Body.String(), err)
+			}
+		}
+		unselected := request(http.MethodPost, "/audit/id/"+mixedReadArrayID, `{"projection":{"id":true}}`)
+		var payload map[string]map[string]any
+		if err := json.Unmarshal(unselected.Body.Bytes(), &payload); err != nil || unselected.Code != http.StatusOK ||
+			!reflect.DeepEqual(payload["auditRecord"], map[string]any{"id": mixedReadArrayID}) {
+			t.Fatalf("unselected audit arrays returned %d %s, decode error %v", unselected.Code, unselected.Body.String(), err)
+		}
+		for _, tc := range []struct {
+			body, id    string
+			total, skip int
+			tags        []any
+		}{
+			{`{"query":{"tagsEq":"kept"},"projection":{"id":true,"tags":true,"samples":true},"limit":1}`, mixedReadArrayID, 1, 0, []any{"kept", "", "kept"}},
+			{`{"query":{"tagsEmpty":true},"projection":{"id":true,"tags":true,"samples":true},"limit":1,"skip":1}`, mixedReadSecondID, 2, 1, []any{}},
+		} {
+			page := request(http.MethodPost, "/audit/search", tc.body)
+			var result pageResponse
+			if err := json.Unmarshal(page.Body.Bytes(), &result); err != nil || page.Code != http.StatusOK ||
+				result.Total != tc.total || result.Skip != tc.skip || len(result.Data) != 1 ||
+				!reflect.DeepEqual(result.Data[0]["auditRecord"], map[string]any{"id": tc.id, "tags": tc.tags}) {
+				t.Fatalf("audit Search returned %d %s, decode error %v", page.Code, page.Body.String(), err)
+			}
+		}
+		for _, failure := range []struct {
+			path, body, code string
+			status           int
+		}{
+			{"/audit/id/" + mixedReadForeignID, arrayProjection, "NOT_FOUND", http.StatusNotFound},
+			{"/audit/search", `{"query":{"samplesEq":7}}`, "UNAUTHORIZED", http.StatusUnauthorized},
+		} {
+			got := request(http.MethodPost, failure.path, failure.body)
+			if got.Code != failure.status || strings.TrimSpace(got.Body.String()) != failure.code {
+				t.Fatalf("%s returned %d %s", failure.path, got.Code, got.Body.String())
+			}
+		}
+		if response := request(http.MethodPost, "/audit/create", "{}"); response.Code != http.StatusNotFound {
+			t.Fatalf("unexpected audit write route response: %d", response.Code)
+		}
+	})
 
 	if wire := os.Getenv("FORGE_TEST_MIXED_TYPESCRIPT_WIRE"); wire != "" {
 		t.Run("TypeScript clients", func(t *testing.T) {
@@ -172,6 +236,7 @@ func TestMixedHTTPReads(t *testing.T) {
 				filepath.Join(wire, "read-client.test.cjs"),
 				filepath.Join(wire, "api", "work-record-endpoints.js"),
 				filepath.Join(wire, "api", "directory-record-endpoints.js"),
+				filepath.Join(wire, "api", "audit-record-endpoints.js"),
 				server.URL,
 			)
 			output, err := command.CombinedOutput()

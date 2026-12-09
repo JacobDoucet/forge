@@ -200,6 +200,9 @@ func postgresRootRegistry(t *testing.T, pkgRoot string, exposeHTTPWrite, mixed b
 		Permissions: permissions,
 		Abac:        []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}},
 	}
+	if mixed {
+		audit.HTTP = types.ObjectHTTPDef{Endpoint: "audit", Methods: []string{"GET"}}
+	}
 	if err := registry.RegisterIfActor(worker); err != nil {
 		t.Fatal(err)
 	}
