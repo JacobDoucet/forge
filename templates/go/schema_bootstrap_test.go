@@ -87,7 +87,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			file.Path == "generated/document_list_search_record_api/legacy_lookup.go" || file.Path == "generated/document_list_search_record_api/legacy_update.go" {
 			t.Errorf("unexpected scalar ID or update path for non-scalar model in %s", file.Path)
 		}
-		if file.Path == "generated/document_list_search_record_api/legacy_search.go" &&
+		if strings.HasPrefix(file.Path, "generated/document_group_api/") &&
 			bytes.Contains(file.Data, []byte("func (client *postgresMutationClient) SelectById(")) {
 			t.Errorf("unexpected ID lookup for unsupported collection shape in %s", file.Path)
 		}
@@ -145,7 +145,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		}
 	}
 
-	for _, model := range []string{"document_search_record", "collection_search_record"} {
+	for _, model := range []string{"document_search_record", "collection_search_record", "document_list_search_record"} {
 		documentRead := generated["generated/"+model+"_api/legacy_search.go"]
 		if !bytes.Contains(documentRead, []byte("func (client *postgresMutationClient) SelectById(")) {
 			t.Errorf("missing PostgreSQL ID lookup for %s", model)

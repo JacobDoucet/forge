@@ -270,10 +270,10 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		supportsSearch := record.SupportsInsert && len(model.ListRefFields()) == 0 &&
 			supportsPostgresSearchDocuments(record, predicatePlan.PageMembers, embedded)
 		scalarCollections := !record.HasDocuments && (record.HasArrays || record.HasMaps)
-		documentObjects := record.HasDocuments && !record.HasArrays && !record.HasMaps &&
-			predicatePlan.HasObjectPageMembers &&
-			!predicatePlan.HasListPageMembers && !predicatePlan.HasMapPageMembers && len(predicatePlan.SearchDocumentLists) == 0
-		supportsSearchIDLookup := supportsSearch && (scalarCollections || documentObjects)
+		documentsOnly := record.HasDocuments && !record.HasArrays && !record.HasMaps && !predicatePlan.HasMapPageMembers
+		documentObjects := predicatePlan.HasObjectPageMembers && !predicatePlan.HasListPageMembers && len(predicatePlan.SearchDocumentLists) == 0
+		documentLists := predicatePlan.HasListPageMembers && !predicatePlan.HasObjectPageMembers && !predicatePlan.HasPageCollections
+		supportsSearchIDLookup := supportsSearch && (scalarCollections || documentsOnly && (documentObjects || documentLists))
 		var uniqueLookups []postgresUniqueLookup
 		if supportsLookup && supportsSearch {
 			uniqueLookups = planPostgresUniqueLookups(table.Indexes, predicatePlan.Fields)
