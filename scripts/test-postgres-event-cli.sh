@@ -20,5 +20,5 @@ fi
 echo "PostgreSQL-only generated packages have no MongoDB driver dependency."
 mkdir -p generated/internal/postgres_search_fixture
 cp -- "$shared/postgres_search_fixture.go" generated/internal/postgres_search_fixture/fixture.go
-cp -- "$input/event_client_test.go" generated/api/
+cp -- "$input/"{event_client_test.go,event_sort_test.go} generated/api/
 GOWORK=off go test -mod=readonly -count=1 -v ./...

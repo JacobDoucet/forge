@@ -220,6 +220,24 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			}
 		}
 		predicatePlan.SearchDocumentImports = slices.Sorted(maps.Keys(documentImports))
+		model, found := params.Registry.Get(table.Model)
+		if !found {
+			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
+		}
+		for _, field := range templates.ListAllIndexFields(model) {
+			parent, child, _ := strings.Cut(field.Name, ".")
+			if child != "at" {
+				continue
+			}
+			audit := slices.IndexFunc(predicatePlan.AuditFields, func(audit postgresAuditField) bool { return audit.Name == parent })
+			if audit == -1 {
+				continue
+			}
+			if predicatePlan.EmbeddedSorts == nil {
+				predicatePlan.EmbeddedSorts = make(map[string]string)
+			}
+			predicatePlan.EmbeddedSorts[field.Name] = postgresAuditTimeSort(predicatePlan.AuditFields[audit].SQL)
+		}
 		predicate, err := renderPostgresTemplate("postgres_predicate_model", postgresPredicateModelTemplate, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q predicate: %w", table.Model, err)
@@ -242,10 +260,6 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 			return nil, fmt.Errorf("model %q delete by ID: %w", table.Model, err)
 		}
 		files = append(files, templates.OutFile{Path: params.OutDir + "internal/postgres_record/" + record.Package + "/delete.go", Data: deleteByID})
-		model, found := params.Registry.Get(table.Model)
-		if !found {
-			return nil, fmt.Errorf("missing PostgreSQL model %q", table.Model)
-		}
 		filter, err := renderPostgresSearchFilter(params, model, predicatePlan)
 		if err != nil {
 			return nil, fmt.Errorf("model %q search filter: %w", table.Model, err)
@@ -631,6 +645,18 @@ func planPostgresAudit(params GenParams, table postgres.Table) (postgresAuditPla
 	}
 	plan.Columns = strings.Join(columns, ", ")
 	return plan, nil
+}
+
+func postgresAuditTimeSort(column string) string {
+	// Shift four-digit wire years by 10,000 before casting. PostgreSQL
+	// has no year zero, and this Gregorian cycle preserves leap dates
+	// and ordering without changing the timestamp stored or returned.
+	const canonical = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:[.][0-9]{1,3})?Z$"
+	return fmt.Sprintf(
+		"CASE WHEN %[1]s IS NULL THEN NULL ELSE ('1' OPERATOR(pg_catalog.||) "+
+			"COALESCE(pg_catalog.substring(pg_catalog.jsonb_extract_path_text(%[1]s, 'at'), '%[2]s'), ''))::pg_catalog.timestamptz END",
+		column, canonical,
+	)
 }
 
 func (field *postgresRecordField) setEnum(enum types.Enum) {
