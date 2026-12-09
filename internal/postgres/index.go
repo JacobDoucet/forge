@@ -31,11 +31,11 @@ func (key IndexKey) SQL() string {
 	if len(key.JSONPath) == 0 {
 		return key.Column.SQL()
 	}
-	path := make([]string, len(key.JSONPath))
-	for i, part := range key.JSONPath {
-		path[i] = quoteText(part)
+	args := key.jsonPathArguments()
+	if key.jsonKind == Text {
+		return "(pg_catalog.jsonb_extract_path_text(" + args + ")" + binaryCollation + ")"
 	}
-	member := "NULLIF(pg_catalog.jsonb_extract_path(" + key.Column.SQL() + ", " + strings.Join(path, ", ") + "), 'null'::pg_catalog.jsonb)"
+	member := "NULLIF(pg_catalog.jsonb_extract_path(" + args + "), 'null'::pg_catalog.jsonb)"
 	if key.jsonKind == Boolean {
 		return "(" + member + "::pg_catalog.bool)"
 	}
@@ -45,6 +45,15 @@ func (key IndexKey) SQL() string {
 	}
 	// Cast through JSON text so strings and fractions are rejected as integers.
 	return "(" + member + "::pg_catalog.text::" + cast + ")"
+}
+
+func (key IndexKey) jsonPathArguments() string {
+	args := make([]string, 1, len(key.JSONPath)+1)
+	args[0] = key.Column.SQL()
+	for _, part := range key.JSONPath {
+		args = append(args, quoteText(part))
+	}
+	return strings.Join(args, ", ")
 }
 
 // EqualityOnKeysImpliesPredicate reports whether a non-null equality on
@@ -127,9 +136,11 @@ func planIndexKeys(columns map[string]Column, index types.Index, model types.Obj
 				jsonKind = Int32
 			case types.FieldTypeInt, types.FieldTypeInt64:
 				jsonKind = Int64
+			case types.FieldTypeString:
+				jsonKind = Text
 			}
 			if !ok || column.Array || column.Kind != JSONObject || err != nil || jsonKind == 0 {
-				return nil, fmt.Errorf("key %q must name a top-level scalar column or a supported embedded integer or boolean leaf", field.Name)
+				return nil, fmt.Errorf("key %q must name a top-level scalar column or a supported embedded integer, boolean or string leaf", field.Name)
 			}
 			path = strings.Split(rest, ".")
 		} else if !ok || column.Array || column.Kind == JSONObject || column.Kind == JSONObjectList {
