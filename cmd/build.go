@@ -142,13 +142,6 @@ func runBuild(cmd *cobra.Command, args []string) error {
 	tsOutDir = sanitizePath(tsOutDir)
 	kotlinOutDir = sanitizePath(kotlinOutDir)
 
-	// ensure out dir
-	if goOutDir != "" {
-		if err := os.MkdirAll(goOutDir, 0755); err != nil {
-			return fmt.Errorf("failed to create Go output directory: %w", err)
-		}
-	}
-
 	// Check if spec directory exists
 	if _, err := os.Stat(specDir); os.IsNotExist(err) {
 		return fmt.Errorf("spec directory %s does not exist", specDir)
@@ -359,7 +352,8 @@ func runBuild(cmd *cobra.Command, args []string) error {
 
 	fmt.Println("Generating models...")
 
-	var outFiles []templates.OutFile
+	var targets []generatedTarget
+	fileCount := 0
 
 	if shouldGenGo {
 		if goOutDir == "" {
@@ -385,7 +379,8 @@ func runBuild(cmd *cobra.Command, args []string) error {
 				return fmt.Errorf("PostgreSQL named stores require supported Go model shapes and transport methods")
 			}
 		}
-		outFiles = append(outFiles, goFiles...)
+		targets = append(targets, generatedTarget{name: "go", dir: goOutDir, files: goFiles})
+		fileCount += len(goFiles)
 	}
 
 	if shouldGenTS {
@@ -401,7 +396,8 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return errors.Join(err, fmt.Errorf("failed to generate TypeScript files"))
 		}
-		outFiles = append(outFiles, tsFiles...)
+		targets = append(targets, generatedTarget{name: "typescript", dir: tsOutDir, files: tsFiles})
+		fileCount += len(tsFiles)
 	}
 
 	if shouldGenKotlin {
@@ -413,20 +409,14 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return errors.Join(err, fmt.Errorf("failed to generate Kotlin files"))
 		}
-		outFiles = append(outFiles, kotlinFiles...)
+		targets = append(targets, generatedTarget{name: "kotlin", dir: kotlinOutDir, files: kotlinFiles})
+		fileCount += len(kotlinFiles)
 	}
 
-	for _, f := range outFiles {
-		fileDir := filepath.Dir(f.Path)
-		if err := os.MkdirAll(fileDir, 0755); err != nil {
-			return errors.Join(err, fmt.Errorf("failed to create directory %s", fileDir))
-		}
-		if err := os.WriteFile(f.Path, f.Data, 0644); err != nil {
-			return errors.Join(err, fmt.Errorf("failed to write file %s", f.Path))
-		}
+	if err := reconcileGeneratedOutputs(targets, cmd.OutOrStdout()); err != nil {
+		return fmt.Errorf("reconcile generated outputs: %w", err)
 	}
-
-	fmt.Printf("✓ Generated %d files\n", len(outFiles))
+	fmt.Printf("✓ Generated %d files\n", fileCount)
 	return nil
 }
 
