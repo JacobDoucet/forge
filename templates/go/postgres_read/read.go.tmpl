@@ -252,7 +252,7 @@ func addMemberProjection(projected *projectedFields, usedAliases map[string]bool
     case member.ListElements:
         expression = projectedListMemberExpression(member.SQL, path, member.Kind, len(member.Path))
     case member.MapElements:
-        expression = projectedMapMemberExpression(member.SQL, path, member.Kind)
+        expression = projectedMapMemberExpression(member.SQL, path, member.Kind, len(member.Path))
     default:
         expression = projectedMemberExpression(member.SQL, path, member.Kind, len(member.Path), "'null'::pg_catalog.jsonb")
     }
@@ -269,9 +269,9 @@ func projectedListMemberExpression(source, path, kind string, depth int) string 
         END`, source, source, element, source)
 }
 
-func projectedMapMemberExpression(source, path, kind string) string {
+func projectedMapMemberExpression(source, path, kind string, depth int) string {
     // A null map entry is valid. An empty envelope marks a malformed entry.
-    element := projectedMemberExpression("item.element", path, kind, 1, "'[]'::pg_catalog.jsonb")
+    element := projectedMemberExpression("item.element", path, kind, depth, "'[]'::pg_catalog.jsonb")
     return fmt.Sprintf(`CASE WHEN %s IS NULL THEN NULL
         WHEN pg_catalog.jsonb_typeof(%s) OPERATOR(pg_catalog.<>) 'object' THEN 'null'::pg_catalog.jsonb
         ELSE (SELECT COALESCE(pg_catalog.jsonb_object_agg(item.key,

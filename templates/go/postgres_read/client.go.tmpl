@@ -580,13 +580,20 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
         {{$projection}}.{{.Accessor}} = true
         {{- $output := printf "value.%s" .ModelPath}}
         {{- if .MapElements}}
-        {{- $output = printf "entry.%s" .Accessor}}
+        {{- $output = "entry"}}
+        {{- range .Parents}}
+        {{- $output = printf "%s.%s" $output .Accessor}}
+        {{- end}}
+        {{- $output = printf "%s.%s" $output .Accessor}}
         if entries := row.{{.Root}}; entries != nil {
             ensurePostgresReadDocumentMap(&value.{{.Root}}, len(entries))
             for key, source := range entries {
                 entry := value.{{.Root}}[key]
-                if source != nil {
-                    member, _ := source.{{.Accessor}}.Value()
+                if parent0 := source; parent0 != nil {
+                    {{- range .Parents}}
+                    if parent{{.Reached}}, _ := parent{{.Previous}}.{{.Accessor}}.Value(); parent{{.Reached}} != nil {
+                    {{- end}}
+                    member, _ := parent{{.Depth}}.{{.Accessor}}.Value()
         {{- else if .ListElements}}
         {{- $output = printf "value.%s[i]" .Root}}
         {{- range .Parents}}
@@ -634,6 +641,9 @@ func postgresReadModel(row record.FullRow, selected []string, request Projection
                 {{- end}}
             }
             {{- if .MapElements}}
+                {{- range .Parents}}
+                }
+                {{- end}}
                 }
                 value.{{.Root}}[key] = entry
             }
