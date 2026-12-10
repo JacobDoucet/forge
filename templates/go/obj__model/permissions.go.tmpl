@@ -1,4 +1,28 @@
 {{ $object := .Object }}
+// AllowsCreateFields validates the fields selected for insertion after hooks.
+func AllowsCreateFields(p Projection, roleMap map[enum_role.Value]bool, embedded bool) bool {
+    {{- if or (HasObjectWritePermissions $object) (ne (len $object.Abac) 0) }}
+    if embedded && !({{ UnconditionalRoleGrant $object.Permissions.Write }}) {
+        return false
+    }
+    {{- end }}
+    {{- range ListFields $object }}
+    {{- $name := UCC .Name }}
+    {{- if .Permissions.Write }}
+    if p.{{ $name }} && !({{ UnconditionalRoleGrant .Permissions.Write }}) {
+        return false
+    }
+    {{- end }}
+    {{- if IsFieldEmbeddedObject . }}
+    if p.{{ $name }} && !{{ . | GetRefFieldObj | GetModelPackageName }}.AllowsCreateFields(p.{{ $name }}Fields, roleMap, true) {
+        return false
+    }
+    {{- end }}
+    {{- end }}
+    return true
+}
+
+{{- if HasCollection $object }}
 {{ if $object.IsActor }}
 
 func (m *Model) Actor() permissions.Actor {
@@ -158,7 +182,7 @@ func has{{ $field.Name | UCC }}WritePermission(actor permissions.Actor, roleMap 
 }
 {{ end }}{{ end }}
 
-// Permissions on query
+{{- end }}
 
 {{ define "applyActorPermissionsToWhereClause" }}
     {{- $object := .OBJ }} {{- $perm := .PERM }}
@@ -268,6 +292,8 @@ func has{{ $field.Name | UCC }}WritePermission(actor permissions.Actor, roleMap 
 {{- end }}
 {{ end }}
 
+{{- if HasCollection $object }}
+// Permissions on query
 func ApplyActorReadPermissionsToWhereClause(actor permissions.Actor, query WhereClause) (WhereClause, error) {
     {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Read "ReadScope" true }}
 }
@@ -275,3 +301,5 @@ func ApplyActorReadPermissionsToWhereClause(actor permissions.Actor, query Where
 func ApplyActorWritePermissionsToWhereClause(actor permissions.Actor, query WhereClause) (WhereClause, error) {
     {{ template "applyActorPermissionsToWhereClause" dict "OBJ" $object "PERM" $object.Permissions.Write "ReadScope" false }}
 }
+
+{{- end }}

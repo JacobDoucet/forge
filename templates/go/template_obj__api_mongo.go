@@ -47,6 +47,7 @@ func NewObjApiMongoGoGenerator(registry types.Registry) (templates.GoGeneratorFu
 				"BsonFieldTag":              getBsonFieldTag,
 				"ListActors":                registry.ListActors,
 				"ProtectedMongoUpdateField": mutationProtected,
+				"CollectionDepth":           collectionDepth,
 				"MongoUpdateShape": func(field types.Field) string {
 					return strings.ReplaceAll(mutationShapeLiteral(field, registry, map[string]bool{}), "mutation.Shape", "core.Shape")
 				},

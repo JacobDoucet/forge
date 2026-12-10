@@ -39,9 +39,10 @@ type contractBaseline struct {
 }
 
 type storedWorkRecord struct {
-	label       string
-	notePresent bool
-	updater     string
+	label                    string
+	notePresent              bool
+	updater                  string
+	workerUpdateTracePresent bool
 }
 
 // TestStoreEngineContract runs unchanged against both normal CLI builds. The

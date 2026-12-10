@@ -55,8 +55,8 @@ func bindContractOptionsFixture(t *testing.T, ctx context.Context, options *api.
 	read := func(id string) storedWorkRecord {
 		t.Helper()
 		var record storedWorkRecord
-		err := binding.Pool.QueryRow(ctx, "SELECT label,note IS NOT NULL,COALESCE(updated->>'actorId','') FROM "+table+" WHERE id=$1", id).
-			Scan(&record.label, &record.notePresent, &record.updater)
+		err := binding.Pool.QueryRow(ctx, `SELECT label,note IS NOT NULL,COALESCE(updated->>'actorId',''),"updatedByWorker" IS NOT NULL FROM `+table+" WHERE id=$1", id).
+			Scan(&record.label, &record.notePresent, &record.updater, &record.workerUpdateTracePresent)
 		if err != nil {
 			t.Fatal(err)
 		}

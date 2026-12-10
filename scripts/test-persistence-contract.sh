@@ -11,6 +11,7 @@ for engine in postgres mongo; do
     mkdir -p "$dir"
     cp -- "$input/"{.forge.yml,go.mod,go.sum} "$dir/"
     cp -R -- "$input/spec" "$dir/spec"
+    cp -- "$input/contract_models.yml" "$dir/spec/contract_models.yml"
     if [[ "$engine" == mongo ]]; then
         sed -i 's/^    work: postgres$/    work: mongo/' "$dir/.forge.yml"
     fi
@@ -61,7 +62,7 @@ for engine in postgres mongo; do
         cd "$fixture/$engine"
         mkdir -p generated/internal/postgres_search_fixture
         cp -- "$root/example/testdata/postgres_schema/postgres_search_fixture.go" generated/internal/postgres_search_fixture/fixture.go
-        cp -- "$input/"{mixed_fixture_test.go,contract_test.go} generated/api/
+        cp -- "$input/"{mixed_fixture_test.go,contract_test.go,contract_review_test.go} generated/api/
         cp -- "$input/contract_${engine}_binding.go" generated/api/contract_binding_test.go
         GOWORK=off go test -mod=readonly -count=1 -v -run '^TestStoreEngineContract' ./generated/api
     )

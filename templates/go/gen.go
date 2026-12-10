@@ -114,8 +114,8 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		}
 		genFile(templates.GetGoPackageDirname(o)+"/http.go", NewObjModelHTTPGoGenerator, objCtx)
 
+		genFile(templates.GetGoPackageDirname(o)+"/permissions.go", NewObjModelPermissionsGoGenerator, objCtx)
 		if o.HasCollection() {
-			genFile(templates.GetGoPackageDirname(o)+"/permissions.go", NewObjModelPermissionsGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_api/with_permissions.go", NewObjModelApiWithPermissionsGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_api/model.go", NewObjModelApiModelGoGenerator, objCtx)
 			genFile(templates.GetGoPackageDirname(o)+"_api/unimplemented.go", NewObjModelApiUnimplementedGoGenerator, objCtx)

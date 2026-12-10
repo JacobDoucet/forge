@@ -71,7 +71,17 @@ func scopeExpression(scope mutation.Scope[any]) any {
             path := "$" + term.Field.Path
             // Aggregation equality cannot match an array containing an
             // allowed scalar ownership value.
-            terms = append(terms, cond(compatible(path, term.Field.BSONType), binary("$eq", path, literal(term.Operand)), literal(false)))
+            operand := literal(term.Operand)
+            var equal any = binary("$eq", path, operand)
+            if term.Field.BSONType == "string" {
+                // Compare the entire byte sequence without changing the
+                // collation used for caller predicates, grouping or sorting.
+                equal = and(
+                    binary("$eq", expr("$strLenBytes", path), expr("$strLenBytes", operand)),
+                    binary("$eq", binary("$indexOfBytes", path, operand), literal(0)),
+                )
+            }
+            terms = append(terms, cond(compatible(path, term.Field.BSONType), equal, literal(false)))
         }
         alternatives = append(alternatives, and(terms...))
     }

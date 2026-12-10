@@ -308,6 +308,12 @@ func checkReadAuthority(actor permissions.Actor, matches func(permissions.Actor)
 func beforeReadSearch(ctx context.Context, actor permissions.Actor, hooks []Hooks, where {{ $modelPkg }}.WhereClause, options QueryOptions,
     validate func({{ $modelPkg }}.WhereClause, QueryOptions) error,
 ) ({{ $modelPkg }}.WhereClause, QueryOptions, error) {
+    if ctx == nil {
+        return where, options, coded_error.NewInvalidRequestError("invalid search context")
+    }
+    if err := ctx.Err(); err != nil {
+        return where, options, err
+    }
     if options.Projection != nil {
         projection := cloneReadProjection(*options.Projection)
         options.Projection = &projection
@@ -479,7 +485,10 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
         return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
     }
 
-    projection = {{ $modelPkg }}.ProjectWritePermissions(projection, actor)
+    projection, err = createWriteSelection(projection, actor)
+    if err != nil {
+        return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
+    }
     {{- if ListRequiredFields $object }}
     obj, projection, err = ValidateBeforeCreate(ctx, actor, obj, projection)
     if err != nil {
@@ -500,9 +509,6 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
     }
 
     obj.Created = permissions.Trace(actor)
-    projection.Updated = false
-    projection.Created = true
-    projection.CreatedFields = actor_trace.NewProjection(true)
     if err := checkActor(); err != nil {
         return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, err
     }
@@ -521,6 +527,22 @@ func (c *clientWithPermissions) Create(ctx context.Context, actor permissions.Ac
         return {{ $modelPkg }}.Model{}, {{ $modelPkg }}.Projection{}, observerErr
     }
     return result, projection, observerErr
+}
+
+func createWriteSelection(projection {{ $modelPkg }}.Projection, actor permissions.Actor) ({{ $modelPkg }}.Projection, error) {
+    projection = {{ $modelPkg }}.ProjectWritePermissions(projection, actor)
+    projection.Updated = false
+    projection.UpdatedFields = actor_trace.Projection{}
+    {{- range ListActors }}
+    projection.UpdatedBy{{ UCC .Name }} = false
+    projection.UpdatedBy{{ UCC .Name }}Fields = actor_trace.Projection{}
+    {{- end }}
+    projection.Created = true
+    projection.CreatedFields = actor_trace.NewProjection(true)
+    if !{{ $modelPkg }}.AllowsCreateFields(projection, actor.GetRoleMap(), false) {
+        return {{ $modelPkg }}.Projection{}, coded_error.NewUnauthorizedError("no write permissions for create field")
+    }
+    return projection, nil
 }
 
 func beforeCreate(ctx context.Context, actor permissions.Actor, hooks []Hooks, obj {{ $modelPkg }}.Model, projection {{ $modelPkg }}.Projection, checkActor func() error) ({{ $modelPkg }}.Model, {{ $modelPkg }}.Projection, error) {
