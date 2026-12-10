@@ -61,7 +61,7 @@ for engine in postgres mongo; do
         cd "$fixture/$engine"
         mkdir -p generated/internal/postgres_search_fixture
         cp -- "$root/example/testdata/postgres_schema/postgres_search_fixture.go" generated/internal/postgres_search_fixture/fixture.go
-        cp -- "$input/"{mixed_fixture_test.go,contract_test.go} generated/api/
+        cp -- "$input/"{mixed_fixture_test.go,contract_test.go,contract_review_test.go} generated/api/
         cp -- "$input/contract_${engine}_binding.go" generated/api/contract_binding_test.go
         GOWORK=off go test -mod=readonly -count=1 -v -run '^TestStoreEngineContract' ./generated/api
     )

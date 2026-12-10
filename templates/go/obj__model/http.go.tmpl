@@ -16,9 +16,38 @@ func (r *HTTPRecord) ToModel() (Model, error) {
 func (r *HTTPRecord) ToProjection() (Projection, error) {
     p := Projection{}
     {{- range ListFields .Object }}
-    if r.{{ .Name | UCC }} != nil {
-        p.{{ .Name | UCC }} = true{{- if . | IsRootObjectType}}
-        p.{{ .Name | UCC }}Fields = {{ . | GetRefFieldObj | GetModelPackageName }}.NewProjection(true)
+    {{- $name := UCC .Name }}
+    if r.{{ $name }} != nil {
+        p.{{ $name }} = true
+        {{- if IsFieldEmbeddedObject . }}
+        {{- if $layers := CollectionDepth . }}
+        // A collection has one projection shared by all of its elements.
+        p.{{ $name }}Fields = {{ . | GetRefFieldObj | GetModelPackageName }}.NewProjection(true)
+        selected := false
+        {{- $item := print "*r." $name }}
+        {{- range $layers }}
+        for _, element{{ . }} := range {{ $item }} {
+        {{- $item = print "element" . }}
+        {{- end }}
+            fields, err := {{ $item }}.ToProjection()
+            if err != nil {
+                return Projection{}, err
+            }
+            if selected && p.{{ $name }}Fields != fields {
+                return Projection{}, coded_error.NewInvalidRequestError("embedded collection {{ .Name }} requires the same selected fields for each element")
+            }
+            p.{{ $name }}Fields = fields
+            selected = true
+        {{- range $layers }}
+        }
+        {{- end }}
+        {{- else }}
+        fields, err := r.{{ $name }}.ToProjection()
+        if err != nil {
+            return Projection{}, err
+        }
+        p.{{ $name }}Fields = fields
+        {{- end }}
         {{- end }}
     }
     {{- end }}

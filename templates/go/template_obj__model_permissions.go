@@ -47,7 +47,7 @@ func newObjModelPermissionsGenerator(registry types.Registry, source string, sea
 				},
 				"GetImports": func(obj types.Object) []string {
 					imports := []string{
-						registry.GetGoPkgRoot() + "permissions",
+						registry.GetGoPkgRoot() + "enum_role",
 					}
 
 					appendIfNotExists := func(pkg string) {
@@ -59,20 +59,19 @@ func newObjModelPermissionsGenerator(registry types.Registry, source string, sea
 						imports = append(imports, pkg)
 					}
 
-					if search {
-						imports = []string{registry.GetGoPkgRoot() + "enum_role"}
-						for _, field := range obj.Fields {
-							if child, ok := mutationEmbedded(field, registry); ok {
-								appendIfNotExists(registry.GetGoPkgRoot() + templates.GetModelPackageName(child))
-							}
+					for _, field := range obj.ListFields() {
+						if child, embedded := mutationEmbedded(field, registry); embedded {
+							appendIfNotExists(registry.GetGoPkgRoot() + templates.GetModelPackageName(child))
 						}
+					}
+					if search || !obj.HasCollection() {
 						return imports
 					}
 
+					appendIfNotExists(registry.GetGoPkgRoot() + "permissions")
 					if len(obj.Permissions.Read) > 0 || len(obj.Permissions.Write) > 0 {
-						appendIfNotExists(registry.GetGoPkgRoot() + "enum_role")
 						appendIfNotExists(registry.GetGoPkgRoot() + "coded_error")
-					} else if obj.HasCollection() && len(obj.Abac) > 0 {
+					} else if len(obj.Abac) > 0 {
 						appendIfNotExists(registry.GetGoPkgRoot() + "coded_error")
 					}
 
@@ -84,25 +83,9 @@ func newObjModelPermissionsGenerator(registry types.Registry, source string, sea
 						appendIfNotExists(packageFmt)
 					}
 
-					for _, field := range obj.Fields {
-						if len(listFieldRBACReadRoles(field)) == 0 && len(listFieldRBACWriteRoles(field)) == 0 {
-							continue
-						}
-						appendIfNotExists(registry.GetGoPkgRoot() + "enum_role")
-						rootType, rootClass, _ := field.ResolveRootType(registry)
-						if rootClass != types.RootFieldTypeObject {
-							continue
-						}
-						_, isRef := field.ParseRef()
-						if isRef {
-							continue
-						}
-						embeddedObj, _ := registry.Get(rootType)
-						appendIfNotExists(registry.GetGoPkgRoot() + templates.GetModelPackageName(embeddedObj))
-					}
 					return imports
 				},
-				"UnconditionalSearchRead": unconditionalSearchRead,
+				"UnconditionalRoleGrant": unconditionalRoleGrant,
 				"SearchWhereReadOptions": func(field types.Field) string {
 					var checks []string
 					for _, option := range getWhereClause(field, registry) {
@@ -277,7 +260,7 @@ func listFieldRBACWriteRoles(field types.Field) []string {
 	return roles
 }
 
-func unconditionalSearchRead(grants []types.ObjectPermissionsDef) string {
+func unconditionalRoleGrant(grants []types.ObjectPermissionsDef) string {
 	checks := []string{"roleMap[enum_role.Super]"}
 	for _, grant := range grants {
 		if grant.Rbac != "" && grant.Rbac != "Super" && len(grant.Abac) == 0 {

@@ -240,6 +240,14 @@ func (c *clientWithPermissions) updateMongo(ctx context.Context, client *mongoCl
         {{- range MongoUpdateProtected $object }}
         permitted.{{ UCC .Name }} = false
         {{- end }}
+        {{- range ListFields $object }}
+        {{- if and (IsFieldEmbeddedObject .) (not (ProtectedMongoUpdateField $object .)) }}
+        {{- $name := UCC .Name }}
+        if permitted.{{ $name }}{{ if CollectionDepth . }} && len(value.{{ $name }}) != 0{{ end }} && !permitted.{{ $name }}Fields.IsFullSearchProjection() {
+            return coded_error.NewInvalidRequestError("embedded field {{ .Name }} requires a complete replacement")
+        }
+        {{- end }}
+        {{- end }}
         record, err := value.ToMongoRecord(permitted)
         if err != nil {
             return legacyUpdateFailure(errors.Join(mutation.ErrInvalid, err))

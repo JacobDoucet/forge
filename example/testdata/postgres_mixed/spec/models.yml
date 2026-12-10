@@ -233,6 +233,33 @@ objects:
     collection:
       - name: scoped_links
         store: directory
+  - name: PackingNote
+    http:
+      endpoint: packing
+      methods: [GET, POST, PATCH]
+    mcp:
+      methods: [CREATE, UPDATE]
+    permissions: *tenantAccess
+    abac: *tenantId
+    collection:
+      - name: packing_notes
+        store: directory
+    fields:
+      - *recordTenant
+      - name: detail
+        type: PackingDetail
+      - name: items
+        type: List<PackingDetail>
+  - name: PackingDetail
+    fields:
+      - name: label
+        type: string
+      - name: color
+        type: string
+      - name: internalNote
+        type: string
+        permissions:
+          write: [{rbac: Super}]
   - name: worker
     actor:
       id: id

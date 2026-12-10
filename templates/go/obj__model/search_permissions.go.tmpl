@@ -29,7 +29,7 @@ func (p Projection) IsFullSearchProjection() bool {
 // ProjectEmbeddedSearchReadPermissions applies the embedded model's unconditional grants.
 func ProjectEmbeddedSearchReadPermissions(p Projection, roleMap map[enum_role.Value]bool) (Projection, bool) {
     {{- if $object.Permissions.Read }}
-    if !({{ UnconditionalSearchRead $object.Permissions.Read }}) {
+    if !({{ UnconditionalRoleGrant $object.Permissions.Read }}) {
         return Projection{}, false
     }
     {{- end }}
@@ -40,7 +40,7 @@ func projectSearchFields(p Projection, roleMap map[enum_role.Value]bool) Project
     {{- range ListFields .Object }}{{ $field := . }}{{ $name := .Name | UCC }}
     {{- $nested := IsFieldEmbeddedObject $field }}
     {{- if $field.Permissions.Read }}
-    if !({{ UnconditionalSearchRead $field.Permissions.Read }}) {
+    if !({{ UnconditionalRoleGrant $field.Permissions.Read }}) {
         p.{{ $name }} = false
     }
     {{- end }}

@@ -68,16 +68,17 @@ func bindContractOptionsFixture(t *testing.T, ctx context.Context, options *api.
 			t.Fatal(err)
 		}
 		var record struct {
-			Label   string
-			Note    *string
-			Updated struct {
+			Label           string
+			Note            *string
+			UpdatedByWorker bson.Raw `bson:"updatedByWorker"`
+			Updated         struct {
 				ActorID string `bson:"actorId"`
 			}
 		}
 		if err := work.Collection("records").FindOne(ctx, bson.M{"_id": key}).Decode(&record); err != nil {
 			t.Fatal(err)
 		}
-		return storedWorkRecord{label: record.Label, notePresent: record.Note != nil, updater: record.Updated.ActorID}
+		return storedWorkRecord{label: record.Label, notePresent: record.Note != nil, updater: record.Updated.ActorID, workerUpdateTracePresent: record.UpdatedByWorker != nil}
 	}
 	moveTenant := func(id, tenant string) error {
 		key, err := primitive.ObjectIDFromHex(id)

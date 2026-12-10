@@ -37,14 +37,7 @@ func NewObjModelHTTPGoGenerator(registry types.Registry) (templates.GoGeneratorF
 				"SelectFieldToModelTransform": func(field types.Field, obj types.Object, receiverVarName, returnVarName string) string {
 					return transformHTTPFieldToModelField(field, obj, registry, receiverVarName, returnVarName)
 				},
-				"IsRootObjectType": func(field types.Field) bool {
-					_, isRef := field.ParseRef()
-					if isRef {
-						return false
-					}
-					_, rootClass, _ := field.ResolveRootType(registry)
-					return rootClass == types.RootFieldTypeObject
-				},
+				"CollectionDepth": collectionDepth,
 				"GetFieldType": func(field types.Field) string {
 					return fmt.Sprintf("%s `json:\"%s\"`", getGoHTTPType(field, registry), utils.LCC(field.Name))
 				},
@@ -191,6 +184,22 @@ func NewObjModelHTTPGoGenerator(registry types.Registry) (templates.GoGeneratorF
 	}, err
 }
 
+// Each layer needs iteration before reaching the embedded HTTP record.
+func collectionDepth(field types.Field) []int {
+	var layers []int
+	for {
+		element, ok := field.ParseList()
+		if !ok {
+			element, ok = field.ParseKeyVal()
+		}
+		if !ok {
+			return layers
+		}
+		layers = append(layers, len(layers)+1)
+		field.Type = element
+	}
+}
+
 func getHTTPFileImports(obj types.Object, registry types.Registry) []string {
 	var hasTimestampField bool
 	for _, field := range obj.Fields {
@@ -205,6 +214,12 @@ func getHTTPFileImports(obj types.Object, registry types.Registry) []string {
 		imports = append(imports, packageTime)
 	}
 
+	for _, field := range obj.ListFields() {
+		if _, embedded := mutationEmbedded(field, registry); embedded && len(collectionDepth(field)) > 0 {
+			imports = append(imports, registry.GetGoPkgRoot()+"coded_error")
+			break
+		}
+	}
 	objFields := obj.ListObjectFields(registry, true)
 	for _, field := range objFields {
 		imports = append(imports, registry.GetGoPkgRoot()+templates.GetModelPackageName(field))

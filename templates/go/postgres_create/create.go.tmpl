@@ -116,14 +116,18 @@ func (prepared preparedPostgresCreate) result(id string) BatchCreateResult {
 }
 
 func prepareAuthorizedPostgresCreate(ctx context.Context, actor permissions.Actor, obj model.Model, selection model.Projection, trace actor_trace.Model) (preparedPostgresCreate, error) {
-    obj, selection, err := postgresCreatePreflight(ctx, actor, obj, selection)
+    selection, err := createWriteSelection(selection, actor)
+    if err != nil {
+        return preparedPostgresCreate{}, err
+    }
+    selection = postgresCreateWriteProjection(selection)
+    obj, selection, err = postgresCreatePreflight(ctx, actor, obj, selection)
     if err != nil {
         return preparedPostgresCreate{}, err
     }
     if !model.HasWritePermissions(obj, actor) {
         return preparedPostgresCreate{}, coded_error.NewUnauthorizedError("no create permissions")
     }
-    selection = postgresCreateWriteProjection(model.ProjectWritePermissions(selection, actor))
     obj.Created = trace
     row, value, err := preparePostgresCreateRow(obj, selection)
     if err != nil {
@@ -145,8 +149,8 @@ func postgresCreateWriteProjection(selection model.Projection) model.Projection 
     {{- end }}
     return model.Projection{
         Id: selection.Id,
-        Created: true,
-        CreatedFields: actor_trace.NewProjection(true),
+        Created: selection.Created,
+        CreatedFields: selection.CreatedFields,
         {{- range .Fields }}
         {{.GoName}}: selection.{{.GoName}},
         {{- if .Document }}
