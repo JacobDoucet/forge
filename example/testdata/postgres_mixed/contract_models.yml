@@ -1,0 +1,38 @@
+objects:
+  - name: PackingNote
+    http:
+      endpoint: packing
+      methods: [GET, POST, PATCH]
+    mcp:
+      methods: [CREATE, UPDATE]
+    permissions:
+      read:
+        - rbac: TenantReader
+          abac: [TenantId]
+      write:
+        - rbac: TenantReader
+          abac: [TenantId]
+    abac:
+      - name: TenantId
+        field: tenantId
+    collection:
+      - name: packing_notes
+        store: directory
+    fields:
+      - name: tenantId
+        type: string
+        required: true
+      - name: detail
+        type: PackingDetail
+      - name: items
+        type: List<PackingDetail>
+  - name: PackingDetail
+    fields:
+      - name: label
+        type: string
+      - name: color
+        type: string
+      - name: internalNote
+        type: string
+        permissions:
+          write: [{rbac: Super}]

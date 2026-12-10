@@ -11,6 +11,7 @@ for engine in postgres mongo; do
     mkdir -p "$dir"
     cp -- "$input/"{.forge.yml,go.mod,go.sum} "$dir/"
     cp -R -- "$input/spec" "$dir/spec"
+    cp -- "$input/contract_models.yml" "$dir/spec/contract_models.yml"
     if [[ "$engine" == mongo ]]; then
         sed -i 's/^    work: postgres$/    work: mongo/' "$dir/.forge.yml"
     fi

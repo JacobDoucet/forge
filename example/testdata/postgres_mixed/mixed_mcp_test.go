@@ -68,11 +68,11 @@ func TestMixedMCPReads(t *testing.T) {
 	}
 	slices.Sort(names)
 	wantNames := []string{
-		"create_audit_record", "create_packing_note", "create_profile_record", "create_work_record",
+		"create_audit_record", "create_profile_record", "create_work_record",
 		"delete_audit_record", "delete_profile_record", "delete_work_record",
 		"get_audit_record", "get_directory_record", "get_profile_record", "get_work_record",
 		"search_audit_records", "search_directory_records", "search_profile_records", "search_work_records",
-		"update_audit_record", "update_packing_note", "update_profile_record", "update_work_record",
+		"update_audit_record", "update_profile_record", "update_work_record",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("registered tools %v, want %v", names, wantNames)
