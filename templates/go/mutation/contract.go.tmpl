@@ -1,7 +1,8 @@
 package mutation
 
 import (
-	"fmt"
+	"encoding/hex"
+ "fmt"
 	"reflect"
 	"strings"
 	"time"
@@ -14,6 +15,9 @@ const (
 	SetProjected Kind = "set_projected"
 	Unset Kind = "unset"
 	AddToSet Kind = "add_to_set"
+	AddByStringKey Kind = "add_by_string_key"
+	RemoveByStringKey Kind = "remove_by_string_key"
+	ContainsStringKey Kind = "contains_string_key"
 	Remove Kind = "remove"
 	Append Kind = "append"
 	ReplaceArray Kind = "replace_array"
@@ -91,6 +95,40 @@ type ArrayField[T any] struct { spec FieldSpec }
 func NewField[T any](s FieldSpec) Field[T] { return Field[T]{s} }
 func NewArrayField[T any](s FieldSpec) ArrayField[T] { return ArrayField[T]{s} }
 
+// ArrayStringKey compares one immediate string member of a structured element.
+// FoldHex48 accepts case and colon or hyphen separators for a 48-bit identifier.
+type ArrayStringKey struct {
+	Field string
+	Value string
+	FoldHex48 bool
+}
+
+func (k ArrayStringKey) Normalize(value string) string {
+	if !k.FoldHex48 { return value }
+	return strings.ToLower(strings.NewReplacer(":", "", "-", "").Replace(value))
+}
+
+func validateArrayStringKey(f FieldSpec, k ArrayStringKey) error {
+	if !f.Array || !f.Object || k.Value=="" || len(k.Value)>256 {
+		return invalid("object array and nonempty string key required")
+	}
+	if k.Field=="" || strings.ContainsAny(k.Field,".$\x00") {
+		return invalid("invalid object array member name")
+	}
+	if k.FoldHex48 {
+		value:=k.Normalize(k.Value)
+		if decoded,err:=hex.DecodeString(value);err!=nil || len(decoded)!=6 {
+			return invalid("invalid 48-bit hexadecimal key")
+		}
+	}
+	for _,child:=range f.ElementShape.Children {
+		if child.Name==k.Field && child.Shape.Type=="string" && len(child.Shape.EnumValues)==0 {
+			return nil
+		}
+	}
+	return invalid("object array key must name a generated string member")
+}
+
 type Predicate struct {
 	kind Kind
 	model, field string
@@ -104,6 +142,7 @@ type Operation struct {
 	projection any
 	condition Predicate
 	sourceModel, sourceField string
+ arrayKey ArrayStringKey
 }
 func (p Predicate) Kind() Kind { return p.kind }
 func (p Predicate) Model() string { return p.model }
@@ -116,6 +155,7 @@ func (o Operation) Field() string { return o.field }
 func (o Operation) Value() any { return o.value }
 func (o Operation) Projection() any {return o.projection}
 func (o Operation) Condition() Predicate { return o.condition }
+func (o Operation) ArrayKey() ArrayStringKey {return o.arrayKey}
 func (o Operation) Source() (model, field string) { return o.sourceModel,o.sourceField }
 
 func pred(s FieldSpec,k Kind,v ...any) Predicate { return Predicate{kind:k,model:s.Model,field:s.Name,values:append([]any(nil),v...)} }
@@ -176,6 +216,19 @@ func (f ArrayField[T]) AddToSetWithOriginal(source Field[T],v T) Operation {
 }
 func (f ArrayField[T]) AddToSet(v T) Operation {return op(f.spec,AddToSet,v,Predicate{})}
 func (f ArrayField[T]) Remove(v T) Operation {return op(f.spec,Remove,v,Predicate{})}
+func (f ArrayField[T]) ContainsStringKey(k ArrayStringKey) Predicate {
+	return pred(f.spec, ContainsStringKey, k)
+}
+func (f ArrayField[T]) AddByStringKey(k ArrayStringKey, v T) Operation {
+	o:=op(f.spec, AddByStringKey, v, Predicate{})
+	o.arrayKey=k
+	return o
+}
+func (f ArrayField[T]) RemoveByStringKey(k ArrayStringKey) Operation {
+	o:=op(f.spec, RemoveByStringKey, nil, Predicate{})
+	o.arrayKey=k
+	return o
+}
 func (f ArrayField[T]) Unset() Operation {return op(f.spec,Unset,nil,Predicate{})}
 func And(p ...Predicate) Predicate {return Predicate{kind:AndKind,children:append([]Predicate(nil),p...)}}
 func Or(p ...Predicate) Predicate {return Predicate{kind:OrKind,children:append([]Predicate(nil),p...)}}
@@ -248,6 +301,11 @@ func (s Schema) Validate(r Request) error {
 			if f.Encode==nil{return invalid("missing field encoder")}
 			for _,v:=range values{if _,err=f.Encode(v);err!=nil{return invalid(f.Name+": "+err.Error())};if f.ValidateWrite!=nil{if err=f.ValidateWrite(v);err!=nil{return invalid(f.Name+": "+err.Error())}}}
 			continue
+		case RemoveByStringKey:
+			if err:=validateArrayStringKey(f,o.arrayKey);err!=nil{return err}
+			continue
+		case AddByStringKey:
+			if err:=validateArrayStringKey(f,o.arrayKey);err!=nil{return err}
 		case AddToSet,Remove,Append:
 			if !f.Array{return invalid("array operation on scalar")}
 		case SetProjected:
@@ -289,6 +347,11 @@ func (s Schema) validatePredicate(p Predicate,depth int,budget *int) error {
 		if f.Object && !f.Array{return nil}
 	case LengthEq,LengthLt,LengthLte,LengthGt,LengthGte:
 		if f.Array && len(p.values)==1 {if n,ok:=p.values[0].(int);ok && n>=0{return nil}}
+	case ContainsStringKey:
+		if len(p.values)!=1 {return invalid("missing object array key")}
+		k,ok:=p.values[0].(ArrayStringKey)
+		if !ok{return invalid("invalid object array key")}
+		return validateArrayStringKey(f,k)
 	case Contains:
 		if !f.Array{return invalid("contains requires array")}
 	case Eq,Ne,In,NotIn:
