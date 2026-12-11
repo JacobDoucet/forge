@@ -50,7 +50,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Errorf("unexpected MongoDB dependency in %s", file.Path)
 		}
 		if strings.HasPrefix(file.Path, "generated/internal/postgres_patch/") ||
-			strings.HasPrefix(file.Path, "generated/internal/postgres_auth/") || strings.HasPrefix(file.Path, "generated/internal/postgres_read/") || strings.HasPrefix(file.Path, "generated/internal/postgres_delete/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
+			strings.HasPrefix(file.Path, "generated/internal/postgres_auth/") || strings.HasPrefix(file.Path, "generated/internal/postgres_read/") || strings.HasPrefix(file.Path, "generated/internal/postgres_reference/") || strings.HasPrefix(file.Path, "generated/internal/postgres_delete/") || file.Path == predicatePath || file.Path == schemaPath || file.Path == valuePath || file.Path == tracePath || file.Path == auditPath || file.Path == arrayPath || file.Path == mapPath || file.Path == documentPath || file.Path == bindingPath ||
 			strings.HasPrefix(file.Path, "generated/mutation/core/") || file.Path == "generated/mutation/typed.go" || file.Path == "generated/mutation/scalar_patch.go" ||
 			strings.HasPrefix(file.Path, "generated/mutation/fields/create_record/") ||
 			strings.HasPrefix(file.Path, "generated/mutation/fields/scoped_patch/") || strings.HasPrefix(file.Path, "generated/scoped_patch/") || strings.HasPrefix(file.Path, recordPath) || strings.HasPrefix(file.Path, embeddedPath) ||
@@ -185,6 +185,17 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		t.Fatal("logical PostgresSchema model was not emitted separately from bootstrap")
 	}
 
+	for _, path := range []string{"reference_task_delegate_id.go", "reference_attempt_task_key.go"} {
+		if len(generated["generated/internal/postgres_reference/"+path]) == 0 {
+			t.Errorf("missing same-store to-one plan %s", path)
+		}
+	}
+	for name := range generated {
+		if strings.HasPrefix(name, "generated/internal/postgres_reference/junction_owner_") {
+			t.Errorf("emitted a to-one read for a junction field: %s", name)
+		}
+	}
+
 	mixedRead := generated["generated/mixed_collection_record_api/legacy_search.go"]
 	for _, method := range []string{"Search", "SelectById"} {
 		if !bytes.Contains(mixedRead, []byte("func (client *postgresMutationClient) "+method+"(")) {
@@ -214,7 +225,7 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_search_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go", "authorized_patch_test.go", "scoped_delete_test.go"} {
+		for _, name := range []string{"bootstrap_test.go", "value_test.go", "record_test.go", "trace_test.go", "array_test.go", "map_test.go", "embedded_test.go", "document_group_test.go", "nested_test.go", "nested_search_test.go", "nested_collection_test.go", "binding_test.go", "audit_test.go", "insert_test.go", "batch_insert_test.go", "predicate_test.go", "scalar_patch_test.go", "authorized_patch_test.go", "scoped_delete_test.go", "reference_read_test.go"} {
 			data, err := os.ReadFile(filepath.Join(fixture, name))
 			if err != nil {
 				t.Fatal(err)
@@ -758,6 +769,40 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		},
 		Collection: []types.Collection{{Name: "map_collection_read_records", Store: "work"}},
 	}
+	tenantRead := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser", Abac: []string{"TenantId"}}}}
+	tenantScope := []types.AbacImpl{{Name: "TenantId", Field: "tenantId"}}
+	referenceAgent := types.Object{
+		Name: "ReferenceAgent",
+		Fields: []types.Field{
+			{Name: "tenantId", Type: "string", Required: true},
+			{Name: "label", Type: "string"},
+			{Name: "privateNote", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
+		},
+		Abac: tenantScope, Permissions: tenantRead,
+		Collection: []types.Collection{{Name: "reference_agents", Store: "work"}},
+	}
+	referenceTask := types.Object{
+		Name: "ReferenceTask",
+		Fields: []types.Field{
+			{Name: "tenantId", Type: "string", Required: true},
+			{Name: "label", Type: "string"},
+			{Name: "delegateId", Type: "Ref<ReferenceAgent>", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "TenantUser"}, {Rbac: "CreateOnly"}}}},
+		},
+		Abac: tenantScope,
+		Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{
+			{Rbac: "TenantUser", Abac: []string{"TenantId"}}, {Rbac: "User"}, {Rbac: "CreateOnly"},
+		}},
+		Collection: []types.Collection{{Name: "reference_tasks", Store: "work"}},
+	}
+	referenceAttempt := types.Object{
+		Name: "ReferenceAttempt",
+		Fields: []types.Field{
+			{Name: "tenantId", Type: "string", Required: true},
+			{Name: "taskKey", Type: "ParentRef<ReferenceTask>", Required: true},
+		},
+		Abac: tenantScope, Permissions: tenantRead,
+		Collection: []types.Collection{{Name: "reference_attempts", Store: "work"}},
+	}
 	documentGroup := types.Object{
 		Name: "DocumentGroup",
 		Fields: []types.Field{
@@ -842,7 +887,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Fields:     []types.Field{{Name: "subjects", Type: "List<RestrictedSubject>"}},
 		Collection: []types.Collection{{Name: "restricted_document_list_create_records", Store: "work"}},
 	}
-	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch, nestedUnique, documentListCreate, restrictedCreate})
+	bindings, err := topology.ResolveBindings([]types.Object{note, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, referenceAgent, referenceTask, referenceAttempt, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, collectionSearchRecord, documentListSearch, nestedUnique, documentListCreate, restrictedCreate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +913,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		t.Fatal(err)
 	}
 	for _, enum := range append(registry.GetEventEnums(),
-		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentMapRecord", "NestedListReadRecord", "NestedMapReadRecord", "ListCollectionReadRecord", "MapCollectionReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord", "NestedUniqueRecord", "DocumentListCreateRecord", "RestrictedDocumentListCreateRecord"}},
+		types.Enum{Name: "Model", Type: types.FieldTypeString, Values: []string{"Note", "worker", "ArrayRecord", "ScopedArrayRecord", "ScopedMapRecord", "MapRecord", "MixedCollectionRecord", "CombinedReadRecord", "DocumentMapRecord", "NestedListReadRecord", "NestedMapReadRecord", "ListCollectionReadRecord", "MapCollectionReadRecord", "DocumentGroup", "NestedRecord", "NestedCollectionRecord", "JunctionOwner", "CreateRecord", "ScopedPatch", "DocumentSearchRecord", "CollectionSearchRecord", "DocumentListSearchRecord", "NestedUniqueRecord", "DocumentListCreateRecord", "RestrictedDocumentListCreateRecord", "ReferenceAgent", "ReferenceTask", "ReferenceAttempt"}},
 		types.Enum{Name: "State", Type: types.FieldTypeString, Values: []string{"draft", "ready"}},
 	) {
 		if err := registry.RegisterEnum(enum); err != nil {
@@ -877,7 +922,7 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 	}
 	eventPermissions := types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "User"}}}
 	objects := append(registry.GetEventObjects(&eventPermissions), note, document, settings, unreferencedLeaf, emptyDetails, documentLink, envelope,
-		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, nestedUnique, nestedUniqueDetail, documentListCreate, restrictedCreate, restrictedSubject, actorRole, types.Object{Name: "PostgresSchema"})
+		collections, collectionBranch, collectionSearchDetail, collectionSearchRecord, worker, arrayRecord, scopedArray, scopedMap, mapRecord, mixedCollection, combinedRead, documentMap, nestedListRead, nestedMapRead, listCollectionRead, mapCollectionRead, documentGroup, referenceAgent, referenceTask, referenceAttempt, nested, nestedCollections, junctionOwner, createRecord, scopedPatch, documentSearch, documentListSearch, nestedUnique, nestedUniqueDetail, documentListCreate, restrictedCreate, restrictedSubject, actorRole, types.Object{Name: "PostgresSchema"})
 	for _, obj := range objects {
 		if binding, ok := byModel[obj.Name]; ok {
 			obj.Collection = []types.Collection{binding}
