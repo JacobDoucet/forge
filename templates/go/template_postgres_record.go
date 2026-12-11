@@ -417,6 +417,11 @@ func renderPostgresRecords(params GenParams) ([]templates.OutFile, error) {
 		return nil, err
 	}
 	files = append(files, documents...)
+	references, err := renderPostgresReferences(params, tables)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, references...)
 	hasMongo := slices.ContainsFunc(params.Registry.ListCollections(), func(collection types.Collection) bool {
 		return collection.Type == string(types.CollectionTypeMongo)
 	})

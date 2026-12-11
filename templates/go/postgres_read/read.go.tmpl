@@ -41,6 +41,7 @@ type Authority struct {
     extraProjectionColumns map[string]string
     policy mutation.AccessPolicy
     identity mutation.Identity
+    scope mutation.Predicate
     values []any
 }
 
@@ -132,11 +133,12 @@ func resolveAuthority(ctx context.Context, store postgres_binding.Store, storeNa
     }
     authority := Authority{
         store: store, columns: columns, policy: policy, identity: identity,
+        scope: postgres_auth.Predicate(policy.Model, scope),
     }
     if !authority.canRead("id") {
         return Authority{}, mutation.Predicate{}, mutation.ErrUnauthorized
     }
-    return authority, postgres_auth.Predicate(policy.Model, scope), nil
+    return authority, authority.scope, nil
 }
 
 func (authority Authority) canRead(name string) bool {
@@ -163,11 +165,54 @@ func (authority Authority) Prepare(id string, selection []string, includeAudit b
     if err != nil {
         return Plan{}, err
     }
-    candidate := scopedSelect(projected.inner, authority.target,
-        idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type + " AND " + authority.filter)
+    filter := idColumn.SQL + " OPERATOR(pg_catalog.=) $1::" + idColumn.Type + " AND " + authority.filter
+    return authority.lookupPlan(projected, filter, append([]any{id}, authority.values...)), nil
+}
+
+func (authority Authority) lookupPlan(projected projectedFields, filter string, args []any) Plan {
+    candidate := scopedSelect(projected.inner, authority.target, filter)
     query := observation + " SELECT " + strings.Join(projected.outer, ", ") + " FROM observation" +
         " LEFT JOIN LATERAL (" + candidate + ") AS candidate ON TRUE"
-    return Plan{store: authority.store, query: query, args: append([]any{id}, authority.values...), fields: projected.visible}, nil
+    return Plan{store: authority.store, query: query, args: args, fields: projected.visible}
+}
+
+// PrepareReference observes the target on the same primary statement as the
+// authorized source link. linkField and linkColumn come from generated metadata.
+func (source Authority) PrepareReference(target Authority, id, linkField, linkColumn string, selection []string) (Plan, error) {
+    if source.target == "" || target.target == "" || source.store != target.store {
+        return Plan{}, mutation.ErrInvalid
+    }
+    if !reflect.DeepEqual(source.identity, target.identity) || !source.canRead(linkField) {
+        return Plan{}, ErrNotFound
+    }
+    id, err := postgres_value.NormalizeID(id)
+    if err != nil {
+        return Plan{}, fmt.Errorf("%w: %w", mutation.ErrInvalid, err)
+    }
+    projected, err := target.projection(selection, true, nil)
+    if err != nil {
+        return Plan{}, err
+    }
+    targetFilter, targetArgs, err := postgres_predicate.Compile(target.columns, target.scope, 1+len(source.values))
+    if err != nil {
+        return Plan{}, err
+    }
+
+    sourceID, targetID := source.columns["id"], target.columns["id"]
+    link := scopedSelect([]string{linkColumn}, source.target,
+        sourceID.SQL + " OPERATOR(pg_catalog.=) $1::" + sourceID.Type + " AND " + source.filter)
+    filter := targetID.SQL + " OPERATOR(pg_catalog.=) (" + link + ") AND " + targetFilter
+    args := append([]any{id}, source.values...)
+    return target.lookupPlan(projected, filter, append(args, targetArgs...)), nil
+}
+
+// ReferenceAccessError uses the missing-record result when either endpoint has
+// no read grant, keeping it indistinguishable from an absent link.
+func ReferenceAccessError(err error) error {
+    if errors.Is(err, mutation.ErrUnauthorized) {
+        return ErrNotFound
+    }
+    return err
 }
 
 type projectedFields struct {

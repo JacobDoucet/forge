@@ -139,12 +139,12 @@ var searchColumns = postgres_read.OrderedSearchColumns(predicateColumns, map[str
 })
 
 type ReadAuthority struct {
-    scope postgres_read.Authority
+    postgres_read.Authority
 }
 
 func AuthorizeRead(ctx context.Context, store postgres_binding.Store, actor permissions.Actor) (ReadAuthority, error) {
     scope, err := postgres_read.Authorize(ctx, store, StoreName, TableName, predicateColumns, readAuditColumns, postgresAccessPolicy, actor)
-    return ReadAuthority{scope: scope}, err
+    return ReadAuthority{Authority: scope}, err
 }
 
 {{- if .TestSupport }}
@@ -153,10 +153,6 @@ func AuthorizeSearchFilter(ctx context.Context, store postgres_binding.Store, ac
 }
 
 {{- end }}
-
-func (authority ReadAuthority) SameActor(actor permissions.Actor) bool {
-    return authority.scope.SameActor(actor)
-}
 
 // ReadScalarByID observes the requested business fields with the canonical ID.
 func ReadScalarByID(ctx context.Context, store postgres_binding.Store, actor permissions.Actor, id string, selection []string) (Row, []string, error) {
@@ -177,11 +173,16 @@ func (authority ReadAuthority) Lookup(ctx context.Context, id string, selection 
 }
 
 func (authority ReadAuthority) read(ctx context.Context, id string, selection []string, includeAudit bool) (FullRow, []string, error) {
-    plan, err := authority.scope.Prepare(id, selection, includeAudit)
+    plan, err := authority.Prepare(id, selection, includeAudit)
     if err != nil {
         return FullRow{}, nil, err
     }
 
+    return ReadProjection(ctx, plan)
+}
+
+// ReadProjection scans the generated read plan for this model.
+func ReadProjection(ctx context.Context, plan postgres_read.Plan) (FullRow, []string, error) {
     fields := plan.Fields()
     row, err := scanReadProjection(fields, func(destinations ...any) (string, error) {
         return plan.Scan(ctx, destinations...)
