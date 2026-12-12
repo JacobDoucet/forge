@@ -8,3 +8,6 @@ errors:
   - name: ProjectNotFound
     code: PROJECT_NOT_FOUND
     message: "The requested project was not found"
+  - code: ACTOR_ACCESS_FORBIDDEN
+    httpStatus: 403
+    message: "Actor access is forbidden"
