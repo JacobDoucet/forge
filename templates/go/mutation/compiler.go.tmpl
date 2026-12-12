@@ -87,6 +87,22 @@ func (c *compiler) guardAncestors(path string,write bool){
 	}
 }
 
+// Filter preserves the original BSON objects, including unknown members and
+// array ordering. Normalize only the declared key, inside the atomic write.
+func filterStringKey(array any,k mutation.ArrayStringKey, matches bool) any {
+	field:="$$element."+k.Field
+	var normalized any=field
+	if k.FoldHex48 {
+		for _,separator:=range []string{":","-"} {
+			normalized=expr("$replaceAll",bson.D{{Key:"input",Value:normalized},{Key:"find",Value:literal(separator)},{Key:"replacement",Value:literal("")}})
+		}
+		normalized=expr("$toLower",normalized)
+	}
+	var match any=cond(isType(field,"string"),binary("$eq",normalized,literal(k.Normalize(k.Value))),literal(false))
+	if !matches {match=not(match)}
+	return expr("$filter",bson.D{{Key:"input",Value:array},{Key:"as",Value:"element"},{Key:"cond",Value:match}})
+}
+
 func (c *compiler) predicate(p mutation.Predicate)(any,error){
 	switch p.Kind(){
 	case mutation.AndKind,mutation.OrKind,mutation.NotKind:
@@ -100,6 +116,9 @@ func (c *compiler) predicate(p mutation.Predicate)(any,error){
 	v:="$"+f.Path
 	c.guards=append(c.guards,fieldShape(v,f))
 	switch p.Kind(){
+	case mutation.ContainsStringKey:
+		key:=p.Values()[0].(mutation.ArrayStringKey)
+		return cond(isType(v,"array"),binary("$gt",expr("$size",filterStringKey(v,key,true)),literal(0)),literal(false)),nil
 	case mutation.Exists:return not(isType(v,"missing")),nil
 	case mutation.IsMissing:return isType(v,"missing"),nil
 	case mutation.IsNull:return isType(v,"null"),nil
@@ -165,6 +184,13 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 	v:="$"+f.Path
 	shape:=fieldShape(v,f)
 	if o.Kind()==mutation.Unset{return "$$REMOVE",shape,nil}
+	if o.Kind()==mutation.RemoveByStringKey {
+		filtered:=filterStringKey(v,o.ArrayKey(),false)
+		if f.Required {
+			shape=and(shape,cond(isType(v,"array"),binary("$gt",expr("$size",filtered),literal(0)),literal(false)))
+		}
+		return cond(absent(v),keep(v),filtered),shape,nil
+	}
 	if o.Kind()==mutation.AppendOriginal{
 		model,name:=o.Source();source,err:=c.schema.Resolve(model,name);if err!=nil{return nil,nil,err}
 		c.guardAncestors(source.Path,true)
@@ -200,6 +226,15 @@ func (c *compiler) operation(f mutation.FieldSpec,o mutation.Operation)(next any
 			cond(binary("$in",original,base),base,expr("$concatArrays",bson.A{base,bson.A{original}})),base)
 		next:=cond(binary("$in",x,addOriginal),addOriginal,expr("$concatArrays",bson.A{addOriginal,bson.A{x}}))
 		return next,and(shape,fieldShape(original,source)),nil
+	case mutation.AddByStringKey:
+		key:=o.ArrayKey()
+		raw,err:=bson.Marshal(value)
+		if err!=nil{return nil,nil,bad("array element cannot be encoded")}
+		member,ok:=bson.Raw(raw).Lookup(key.Field).StringValueOK()
+		if !ok || key.Normalize(member)!=key.Normalize(key.Value){return nil,nil,bad("array element does not match its key")}
+		base:=arrayOrEmpty(v)
+		hasKey:=binary("$gt",expr("$size",filterStringKey(base,key,true)),literal(0))
+		return cond(hasKey,keep(v),expr("$concatArrays",bson.A{base,bson.A{x}})),shape,nil
 	case mutation.AddToSet:
 		return cond(binary("$in",x,arrayOrEmpty(v)),keep(v),expr("$concatArrays",bson.A{arrayOrEmpty(v),bson.A{x}})),shape,nil
 	case mutation.Remove:

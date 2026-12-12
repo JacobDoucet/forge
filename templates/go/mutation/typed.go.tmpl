@@ -107,9 +107,21 @@ func(f ArrayField[M,T]) Append(v T) Operation[M]{return Operation[M]{raw:f.raw.A
 func(f ArrayField[M,T]) AddToSet(v T) Operation[M]{return Operation[M]{raw:f.raw.AddToSet(v)}}
 func(f ArrayField[M,T]) Remove(v T) Operation[M]{return Operation[M]{raw:f.raw.Remove(v)}}
 func(f ArrayField[M,T]) Replace(v ...T) Operation[M]{return Operation[M]{raw:f.raw.Replace(v...)}}
+type ArrayStringKey = core.ArrayStringKey
+
 type ObjectArrayField[M,T any] struct{ArrayField[M,T]}
 func NewObjectArrayField[M,T any](s core.FieldSpec) ObjectArrayField[M,T]{return ObjectArrayField[M,T]{NewArrayField[M,T](s)}}
 func(f ObjectArrayField[M,T]) AppendOriginal(source objectSource[M,T]) Operation[M]{return Operation[M]{raw:f.raw.AppendOriginal(source.objectSource().raw)}}
+func (f ObjectArrayField[M,T]) ContainsStringKey(k ArrayStringKey) Predicate[M] {
+	return Predicate[M]{raw:f.raw.ContainsStringKey(k)}
+}
+func (f ObjectArrayField[M,T]) AddByStringKey(k ArrayStringKey, v T) Operation[M] {
+	return Operation[M]{raw:f.raw.AddByStringKey(k,v)}
+}
+func (f ObjectArrayField[M,T]) RemoveByStringKey(k ArrayStringKey) Operation[M] {
+	return Operation[M]{raw:f.raw.RemoveByStringKey(k)}
+}
+
 type StringArrayField[M,T any] struct{ArrayField[M,T]}
 func NewStringArrayField[M,T any](s core.FieldSpec) StringArrayField[M,T]{return StringArrayField[M,T]{NewArrayField[M,T](s)}}
 func(f StringArrayField[M,T]) AddToSetWithOriginal(source scalarSource[M,T],v T) Operation[M]{return Operation[M]{raw:f.raw.AddToSetWithOriginal(source.scalarSource().raw,v)}}
