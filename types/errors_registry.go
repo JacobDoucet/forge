@@ -71,7 +71,10 @@ func (r errorRegistry) List() []CustomError {
 		errors = append(errors, e)
 	}
 	sort.Slice(errors, func(i, j int) bool {
-		return errors[i].HttpStatus < errors[j].HttpStatus
+		if errors[i].HttpStatus != errors[j].HttpStatus {
+			return errors[i].HttpStatus < errors[j].HttpStatus
+		}
+		return errors[i].Code < errors[j].Code
 	})
 	return errors
 }
