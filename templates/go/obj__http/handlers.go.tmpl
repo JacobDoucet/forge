@@ -16,6 +16,8 @@ type MetadataHooks struct {
 
 type HandlerProps struct {
     Api {{ GetApiPackageName $object }}.Client
+    // ResolveActor returns a coded_error for expected authentication or authorization failures.
+    // Other errors are internal failures (HTTP 500); every operation uses the same mapping.
     ResolveActor func(r *http.Request) (permissions.Actor, error)
     MetadataHooks []MetadataHooks
     OnError func(handler string, e error)
@@ -193,7 +195,7 @@ func GetSelectBy{{ .Name | UCC }}Handler(props HandlerProps) (http.HandlerFunc, 
         if err != nil {
             props.onError("SelectBy{{ .Name | UCC }}", err)
             log.Debug().Err(err).Msg("failed to resolve actor")
-            http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+            http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
             return
         }
 
@@ -281,7 +283,7 @@ func GetCreateHandler(props HandlerProps) (http.HandlerFunc, error) {
         if err != nil {
             props.onError("Create", err)
             log.Debug().Err(err).Msg("failed to resolve actor")
-            http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+            http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
             return
         }
 
@@ -373,7 +375,7 @@ func GetUpdateHandler(props HandlerProps) (http.HandlerFunc, error) {
         if err != nil {
             props.onError("Update", err)
             log.Debug().Err(err).Msg("failed to resolve actor")
-            http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+            http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
             return
         }
 
@@ -470,7 +472,7 @@ func GetDeleteHandler(props HandlerProps) (http.HandlerFunc, error) {
         if err != nil {
             props.onError("Delete", err)
             log.Debug().Err(err).Msg("failed to resolve actor")
-            http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+            http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
             return
         }
 
@@ -631,7 +633,7 @@ func GetAggregateHandler(props HandlerProps) (http.HandlerFunc, error) {
         if err != nil {
             props.onError("Aggregate", err)
             log.Debug().Err(err).Msg("failed to resolve actor")
-            http.Error(w, coded_error.ResolveErrorCodeAsString(err), http.StatusUnauthorized)
+            http.Error(w, coded_error.ResolveErrorCodeAsString(err), coded_error.ResolveHTTPStatus(err))
             return
         }
 
