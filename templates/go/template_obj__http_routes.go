@@ -28,6 +28,7 @@ func NewObjHTTPRoutesGoGenerator(registry types.Registry) (templates.GoGenerator
 					return []string{
 						packageHttp,
 						packageStrings,
+						"fmt",
 					}
 				},
 				"HasHTTPMethod": func(obj types.Object, method types.HttpMethod) bool {

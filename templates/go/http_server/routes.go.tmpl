@@ -7,14 +7,28 @@ type ServeMuxProps struct {
 }
 
 func ServeMux(client api.Client, props ServeMuxProps) (*http.ServeMux, error) {
+    return ServeMuxWithRouteMiddleware(client, props, nil)
+}
+
+// ServeMuxWithRouteMiddleware optionally wraps each registered endpoint using
+// its complete model-relative route template (never a request path).
+// The wrapper runs once per route during registration, and must return a
+// non-nil handler. It does not wrap redirects or unmatched requests. Mount
+// prefixes outside this mux are the responsibility of the caller.
+func ServeMuxWithRouteMiddleware(client api.Client, props ServeMuxProps, wrap func(pattern string, handler http.Handler) http.Handler) (*http.ServeMux, error) {
     serveMux := http.NewServeMux()
     {{ range ListObjects }}
     {{ LCC .Name }}Api := client.{{ UCC .Name }}()
-    {{ LCC .Name }}ServeMux, err := {{ GetHTTPPackageName . }}.RegisterRoutes({{ GetHTTPPackageName . }}.HandlerProps{
+    {{ LCC .Name }}ServeMux, err := {{ GetHTTPPackageName . }}.RegisterRoutesWithMiddleware({{ GetHTTPPackageName . }}.HandlerProps{
         Api: {{ LCC .Name }}Api,
         ResolveActor: props.ResolveActor,
         MetadataHooks: props.{{ UCC .Name }}MetadataHooks,
         OnError: props.OnError,
+    }, func(pattern string, handler http.Handler) http.Handler {
+        if wrap == nil {
+            return handler
+        }
+        return wrap("/{{ .HTTP.Endpoint }}"+pattern, handler)
     })
     if err != nil {
         return nil, err
