@@ -55,11 +55,7 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
     }
     {{- end }}
 
-    dataPipeline := mongo.Pipeline{
-        {
-            {Key: "$match", Value: where{{ $object.Name }}},
-        },
-    }
+    dataPipeline := mongo.Pipeline{}
 
     // Nested sort keys must remain available even when not projected.
     if nestedSort {
@@ -145,19 +141,15 @@ func aggregateWithRefs(ctx context.Context, where WhereClause, collection *mongo
     }
     {{- end }}
 
-    // Add the $facet stage
+    // Filter the root collection before branching so Mongo can use indexes.
+    // Both branches consume the same matched documents.
     pipeline := mongo.Pipeline{
+        bson.D{ {Key: "$match", Value: where{{ $object.Name }}} },
         { {
             Key: "$facet",
             Value: bson.D{
                 {Key: "data", Value: dataPipeline},
                 {Key: "count", Value: bson.A{
-                    bson.D{
-                        {
-                            Key: "$match",
-                            Value: where{{ $object.Name }},
-                        },
-                    },
                     bson.D{
                         {
                             Key: "$count",
