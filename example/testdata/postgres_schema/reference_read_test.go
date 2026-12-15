@@ -14,6 +14,8 @@ import (
 	"example.com/forge-bootstrap-fixture/generated/enum_role"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_binding"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_read"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/reference_agent"
+	"example.com/forge-bootstrap-fixture/generated/internal/postgres_record/reference_task"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_reference"
 	"example.com/forge-bootstrap-fixture/generated/internal/postgres_search_fixture"
 	"example.com/forge-bootstrap-fixture/generated/mutation/core"
@@ -60,7 +62,7 @@ func TestPostgresAuthorizedToOneReference(t *testing.T) {
 	}
 	task := func(key int, tenant string, delegate any) string {
 		t.Helper()
-		execute("INSERT INTO "+work.Table("reference_tasks")+` (id,"tenantId",label,"delegateId") VALUES ($1,$2,$3,$4)`, id(key), tenant, "review", delegate)
+		execute("INSERT INTO "+work.Table(reference_task.TableName)+` (id,"tenantId",label,"delegateId") VALUES ($1,$2,$3,$4)`, id(key), tenant, "review", delegate)
 		return id(key)
 	}
 	alphaAgent, betaAgent := agent(1, "alpha"), agent(2, "beta")
@@ -94,6 +96,15 @@ func TestPostgresAuthorizedToOneReference(t *testing.T) {
 		t.Fatalf("parent outside target scope returned %+v, %v, %v", parent, selected, err)
 	}
 
+	// Both endpoints must be readable so only the link grant can deny this lookup.
+	noLink := &referenceActor{role: enum_role.User}
+	if task, _, err := reference_task.ReadScalarByID(ctx, work, noLink, alphaTask, nil); err != nil || task.Id != alphaTask {
+		t.Fatalf("denied-link actor cannot read source: %+v, %v", task, err)
+	}
+	if agent, _, err := reference_agent.ReadScalarByID(ctx, work, noLink, alphaAgent, nil); err != nil || agent.Id != alphaAgent {
+		t.Fatalf("denied-link actor cannot read target: %+v, %v", agent, err)
+	}
+
 	for _, tc := range []struct {
 		name       string
 		store      postgres_binding.Store
@@ -107,7 +118,7 @@ func TestPostgresAuthorizedToOneReference(t *testing.T) {
 		{"target row denied", work, actor, foreignTarget, postgres_read.ErrNotFound, 1},
 		{"absent link", work, actor, unassigned, postgres_read.ErrNotFound, 1},
 		{"source grant denied", work, &referenceActor{}, alphaTask, postgres_read.ErrNotFound, 0},
-		{"field grant denied", work, &referenceActor{role: enum_role.User}, alphaTask, postgres_read.ErrNotFound, 0},
+		{"field grant denied", work, noLink, alphaTask, postgres_read.ErrNotFound, 0},
 		{"target grant denied", work, &referenceActor{role: enum_role.CreateOnly}, alphaTask, postgres_read.ErrNotFound, 0},
 		{"different logical store", stores["audit"], actor, alphaTask, mutation.ErrInvalid, 0},
 		{"invalid source ID", work, actor, "invalid", mutation.ErrInvalid, 0},

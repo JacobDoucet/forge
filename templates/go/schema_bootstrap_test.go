@@ -3,6 +3,7 @@ package model_template_go
 import (
 	"bytes"
 	"context"
+	"go/build"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -185,13 +186,13 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 		t.Fatal("logical PostgresSchema model was not emitted separately from bootstrap")
 	}
 
-	for _, path := range []string{"reference_task_delegate_id.go", "reference_attempt_task_key.go"} {
+	for _, path := range []string{"reference_task-delegateId_lookup.go", "reference_attempt-taskKey_lookup.go"} {
 		if len(generated["generated/internal/postgres_reference/"+path]) == 0 {
 			t.Errorf("missing same-store to-one plan %s", path)
 		}
 	}
 	for name := range generated {
-		if strings.HasPrefix(name, "generated/internal/postgres_reference/junction_owner_") {
+		if strings.HasPrefix(name, "generated/internal/postgres_reference/junction_owner-") {
 			t.Errorf("emitted a to-one read for a junction field: %s", name)
 		}
 	}
@@ -294,6 +295,48 @@ func TestGeneratedPostgresSchemaBootstrap(t *testing.T) {
 			t.Fatalf("generated PostgreSQL schema bootstrap failed: %v\n%s", err, output)
 		}
 	})
+}
+
+func TestPostgresReferenceLookupFiles(t *testing.T) {
+	const pkgRoot = "example.com/references/"
+	registry := types.NewRegistryWithStores(pkgRoot, "", map[string]types.StoreEngine{"work": types.StorePostgres})
+	for _, object := range []types.Object{
+		{Name: "ActorTrace"},
+		{Name: "Task", Collection: []types.Collection{{Name: "tasks", Type: "postgres", Store: "work"}},
+			Fields: []types.Field{
+				{Name: "groupOwnerId", Type: "Ref<TaskGroup>"},
+				{Name: "integrationTest", Type: "Ref<Task>"},
+				{Name: "agentWindows", Type: "Ref<Task>"},
+			}},
+		{Name: "TaskGroup", Collection: []types.Collection{{Name: "groups", Type: "postgres", Store: "work"}},
+			Fields: []types.Field{{Name: "ownerId", Type: "Ref<Task>"}}},
+	} {
+		if err := registry.RegisterObject(object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := renderPostgresRecords(GenParams{Registry: registry, PkgRoot: pkgRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, file := range files {
+		if strings.HasPrefix(file.Path, "internal/postgres_reference/") {
+			if err := os.WriteFile(filepath.Join(dir, filepath.Base(file.Path)), file.Data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Check the ordinary build, where Go excludes test files and other platforms.
+	ctx := build.Default
+	ctx.GOOS = "linux"
+	pkg, err := ctx.ImportDir(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkg.GoFiles) != 4 {
+		t.Fatalf("expected four distinct lookup files in a regular build, got %v (tests %v, ignored %v)", pkg.GoFiles, pkg.TestGoFiles, pkg.IgnoredGoFiles)
+	}
 }
 
 func TestPostgresMapCodecEmittedForEmbeddedUse(t *testing.T) {
@@ -778,7 +821,10 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 			{Name: "label", Type: "string"},
 			{Name: "privateNote", Type: "string", Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{{Rbac: "Super"}}}},
 		},
-		Abac: tenantScope, Permissions: tenantRead,
+		Abac: tenantScope,
+		Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{
+			{Rbac: "TenantUser", Abac: []string{"TenantId"}}, {Rbac: "User"},
+		}},
 		Collection: []types.Collection{{Name: "reference_agents", Store: "work"}},
 	}
 	referenceTask := types.Object{
@@ -792,7 +838,8 @@ func bootstrapRegistry(t *testing.T, pkgRoot string) types.Registry {
 		Permissions: types.ObjectPermissions{Read: []types.ObjectPermissionsDef{
 			{Rbac: "TenantUser", Abac: []string{"TenantId"}}, {Rbac: "User"}, {Rbac: "CreateOnly"},
 		}},
-		Collection: []types.Collection{{Name: "reference_tasks", Store: "work"}},
+		// Exercise a physical table named like the primary-check CTE as both source and target.
+		Collection: []types.Collection{{Name: "observation", Store: "work"}},
 	}
 	referenceAttempt := types.Object{
 		Name: "ReferenceAttempt",

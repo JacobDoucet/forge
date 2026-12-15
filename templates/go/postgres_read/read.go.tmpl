@@ -357,7 +357,8 @@ func projectedMemberExpression(source, path, kind string, depth int, invalid str
 const observation = "WITH observation AS MATERIALIZED (SELECT pg_catalog.pg_is_in_recovery() AS in_recovery)"
 
 func scopedSelect(columns []string, target, predicate string) string {
-    return "SELECT " + strings.Join(columns, ", ") + " FROM " + target +
+    // A physical table named observation must not shadow the primary check.
+    return "SELECT " + strings.Join(columns, ", ") + " FROM " + target + " AS forge_row" +
         " WHERE NOT observation.in_recovery AND " + predicate
 }
 

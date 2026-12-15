@@ -44,8 +44,10 @@ func renderPostgresReferences(params GenParams, tables []postgres.Table) ([]temp
 			if err != nil {
 				return nil, fmt.Errorf("model %q field %q: render PostgreSQL reference read: %w", table.Model, plan.LinkField, err)
 			}
+			// A hyphen separates the Go package name from the exact field name.
+			// A fixed suffix prevents Go interpreting an alias as a build constraint.
 			files = append(files, templates.OutFile{
-				Path: params.OutDir + "internal/postgres_reference/" + plan.Source + "_" + utils.SC(plan.LinkField) + ".go",
+				Path: params.OutDir + "internal/postgres_reference/" + plan.Source + "-" + plan.LinkField + "_lookup.go",
 				Data: file,
 			})
 		}
