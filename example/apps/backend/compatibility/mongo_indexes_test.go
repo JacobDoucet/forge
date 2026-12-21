@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_mongo"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/index_fixture_mongo"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -28,11 +28,11 @@ func TestMongoStorageIndexes(t *testing.T) {
 	db := mc.Database("forge_storage_indexes_" + primitive.NewObjectID().Hex())
 	defer db.Drop(context.Background())
 	for n := 0; n < 2; n++ {
-		if err := task_mongo.CreateIndexes(ctx, db); err != nil {
+		if err := index_fixture_mongo.CreateIndexes(ctx, db); err != nil {
 			t.Fatal(err)
 		}
 	}
-	c := db.Collection(task_mongo.CollectionName)
+	c := db.Collection(index_fixture_mongo.CollectionName)
 	specs, err := c.Indexes().ListSpecifications(ctx)
 	if err != nil {
 		t.Fatal(err)

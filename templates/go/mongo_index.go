@@ -2,9 +2,10 @@ package model_template_go
 
 import (
 	"fmt"
-	"github.com/JacobDoucet/forge/types"
 	"sort"
 	"strings"
+
+	"github.com/JacobDoucet/forge/types"
 )
 
 // Explicit where is the full predicate. Do not silently conjoin the legacy

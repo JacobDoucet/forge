@@ -16,26 +16,31 @@ func (i Index) StorageOnly() bool {
 	return i.Where != nil || i.Multikey || i.ExpireAfterSeconds != nil
 }
 
-// YAML null must not silently turn a partial unique constraint into a global
-// one or disable a requested TTL. yaml.v3 would decode both as absent.
+// Validate effective values after resolving aliases and merge keys, before
+// yaml.v3 can coerce a fractional TTL to an integer or a null to an absent
+// filter. Checking only the literal mapping misses inherited constraints.
 func (i *Index) UnmarshalYAML(n *yaml.Node) error {
-	type plain Index
-	if err := n.Decode((*plain)(i)); err != nil {
+	var options map[string]any
+	if err := n.Decode(&options); err != nil {
 		return err
 	}
-	for j := 0; j+1 < len(n.Content); j += 2 {
-		name, v := n.Content[j].Value, n.Content[j+1]
-		switch name {
-		case "where", "expireAfterSeconds", "multikey":
-			if v.ShortTag() == "!!null" {
-				return fmt.Errorf("index %s cannot be null", name)
-			}
-			if name == "expireAfterSeconds" && v.ShortTag() != "!!int" {
-				return fmt.Errorf("expireAfterSeconds requires an integer")
-			}
+	if v, ok := options["where"]; ok && v == nil {
+		return fmt.Errorf("index where cannot be null")
+	}
+	if v, ok := options["multikey"]; ok {
+		if _, valid := v.(bool); !valid {
+			return fmt.Errorf("multikey requires a boolean")
 		}
 	}
-	return nil
+	if v, ok := options["expireAfterSeconds"]; ok {
+		switch v.(type) {
+		case int, int64:
+		default:
+			return fmt.Errorf("expireAfterSeconds requires an integer")
+		}
+	}
+	type plain Index
+	return n.Decode((*plain)(i))
 }
 
 func (i Index) validateMongoOptions(registry Registry, obj Object) error {
@@ -50,6 +55,9 @@ func (i Index) validateMongoOptions(registry Registry, obj Object) error {
 	}
 	if i.Where != nil && len(i.Where) == 0 {
 		return fmt.Errorf("empty where clause")
+	}
+	if len(i.Fields) == 1 && i.Fields[0].MongoPath() == "_id" {
+		return fmt.Errorf("cannot change MongoDB's default _id index")
 	}
 	seen := map[string]bool{}
 	lists := 0

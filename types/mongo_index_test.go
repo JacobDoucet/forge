@@ -1,8 +1,9 @@
 package types
 
 import (
-	"gopkg.in/yaml.v3"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestMongoIndexOptions(t *testing.T) {
@@ -24,6 +25,12 @@ func TestMongoIndexOptions(t *testing.T) {
 		{true, "unique: true, fields: [{name: deviceId}], where: {revoked: false}"},
 		{true, "unique: true, fields: [{name: hardware.imeis}], multikey: true, where: {hardware.imeis: {exists: true}}"},
 		{true, "fields: [{name: expires}], expireAfterSeconds: 0"},
+		{true, "fields: [{name: expires}], <<: {expireAfterSeconds: 5}, expireAfterSeconds: 0"},
+		{true, "unique: true, fields: [{name: deviceId}], <<: {where: {revoked: false}}"},
+		{false, "unique: true, fields: [{name: deviceId}], <<: {where: null}"},
+		{false, "fields: [{name: expires}], <<: {expireAfterSeconds: 0.9}"},
+		{false, "fields: [{name: expires}], <<: {expireAfterSeconds: null}"},
+		{false, "fields: [{name: id}], where: {revoked: false}"},
 		{true, "fields: [{name: expires}], expireAfterSeconds: 2147483647"},
 		{true, "fields: [{name: expires}], expiration: true"},
 		{false, "fields: [{name: expires}], expiration: true, expireAfterSeconds: 0"},

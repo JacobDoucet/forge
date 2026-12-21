@@ -44,27 +44,6 @@ objects:
         name: tasks
 
     indexes:
-      # Database-only constraints. None is a globally unique lookup key.
-      - name: active_assignee
-        unique: true
-        fields:
-          - name: assigneeId
-        where:
-          assigneeId: {exists: true}
-          status: in_progress
-      - name: reserved_author
-        unique: true
-        multikey: true
-        fields:
-          - name: comments.authorId
-        where:
-          comments.authorId: {exists: true}
-          status: in_progress
-      - name: expire_cancelled
-        fields:
-          - name: dueDate
-        where: {status: cancelled}
-        expireAfterSeconds: 0
       - name: creator_title
         unique: true
         fields:

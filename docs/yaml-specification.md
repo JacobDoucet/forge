@@ -372,6 +372,9 @@ indexes:
 - `expireAfterSeconds` takes an integer from 0 through 2147483647 for
   one non-unique timestamp. Zero expires at the stored date. MongoDB
   removes expired documents asynchronously. Check expiry on reads too.
+  Options supplied by YAML anchors and merges receive the same validation.
+- A standalone `id` key is reserved for MongoDB's default `_id` index.
+  Use a separate persisted field for custom constraints.
 - Do not combine these settings with legacy `includeNull` or `expiration`.
   Legacy `expiration: true` retains its one-second delay. Index creation
   never drops or rewrites an existing index. Plan changes to deployed
