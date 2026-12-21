@@ -2,7 +2,30 @@
 // is a trusted lowering/validation boundary, not a client-facing API.
 package mutation
 
-import core "FORGE_PKG_ROOT/mutation/core"
+import (
+    "context"
+    "FORGE_PKG_ROOT/internal/mongobatch"
+    core "FORGE_PKG_ROOT/mutation/core"
+)
+
+// Step is an opaque, authorized-model operation built by a generated
+// TransactionStep function. Commit is the only supported transaction boundary.
+type Step = mongobatch.Step
+type TransactionResult = mongobatch.Result
+type TransactionOutcome = mongobatch.Outcome
+const (
+    TransactionRejected = mongobatch.Rejected
+    TransactionAborted = mongobatch.Aborted
+    TransactionUnknown = mongobatch.Unknown
+    TransactionCommitted = mongobatch.Committed
+)
+var ErrNotMatched = mongobatch.ErrNotMatched
+
+// Commit requires every step to match one document. Only a confirmed commit
+// returns counts. A PostCommitError must not be used to retry committed writes.
+func Commit(ctx context.Context, steps ...Step) (TransactionResult,error) {
+    return mongobatch.Commit(ctx, steps)
+}
 
 type Result = core.Result
 type Outcome = core.Outcome

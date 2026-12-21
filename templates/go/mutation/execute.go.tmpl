@@ -25,9 +25,8 @@ func Execute(ctx context.Context, collection *mongo.Collection, plan Plan, autho
 		return rejected,fmt.Errorf("%w: mutation must use a single set stage",mutation.ErrInvalid)
 	}
 	if err:=ctx.Err();err!=nil{return rejected,err}
-	// A transaction can override collection write concern, and its individual
-	// operation result is not evidence of a durable commit. V1 deliberately
-	// excludes explicit session contexts until transaction semantics exist.
+	// Only the separate generated batch coordinator can own a transaction.
+	// A standalone write must never return provisional session counts.
 	if mongo.SessionFromContext(ctx)!=nil{
 		return rejected,fmt.Errorf("%w: explicit Mongo sessions are not supported",mutation.ErrUnsupported)
 	}

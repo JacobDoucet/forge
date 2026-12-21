@@ -128,6 +128,8 @@ jobs:
       - name: Test generated backend and compatibility fixtures
         working-directory: example/apps/backend
         run: go test -count=1 -timeout=10m ./...
+      - name: Test generated transactions with a private replica set
+        run: bash scripts/test-mongo-replica.sh -race
 
   postgres:
     needs: resolve

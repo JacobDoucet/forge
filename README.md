@@ -119,6 +119,7 @@ const { data: products } = useProductQueries().useSearchProducts({});
 | --------------------------------------------------- | ----------------------------------------------------- |
 | [CLI Reference](docs/cli-reference.md)              | Complete command-line interface documentation         |
 | [YAML Specification](docs/yaml-specification.md)    | Full guide to defining objects, fields, and permissions |
+| [MongoDB transactions](docs/mongo-transactions.md) | Atomic typed updates across generated model clients |
 | [Generated Code](docs/generated-code.md)            | Structure and usage of generated Go, TypeScript, and Kotlin code |
 | [Advanced Features](docs/advanced-features.md)      | Object references, parent-child relationships, custom ABAC |
 | [Examples](docs/examples.md)                        | Complete real-world examples                          |

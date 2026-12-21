@@ -1,0 +1,43 @@
+# Internal compatibility fixture. Keep retention and uniqueness rules off
+# application data in the example.
+objects:
+  - name: IndexFixture
+    collection:
+      - type: mongo
+        name: index_fixtures
+    permissions:
+      read:
+        - rbac: Super
+      write:
+        - rbac: Super
+    fields:
+      - name: assigneeId
+        type: string
+      - name: comments
+        type: List<TaskComment>
+      - name: status
+        type: TaskStatus
+      - name: dueDate
+        type: timestamp
+    indexes:
+      # Database-only constraints. None is a globally unique lookup key.
+      - name: active_assignee
+        unique: true
+        fields:
+          - name: assigneeId
+        where:
+          assigneeId: {exists: true}
+          status: in_progress
+      - name: reserved_author
+        unique: true
+        multikey: true
+        fields:
+          - name: comments.authorId
+        where:
+          comments.authorId: {exists: true}
+          status: in_progress
+      - name: expire_cancelled
+        fields:
+          - name: dueDate
+        where: {status: cancelled}
+        expireAfterSeconds: 0

@@ -166,14 +166,19 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 		}
 	}
 
-	typedSource, typedErr := mutationSources.ReadFile("mutation/typed.go.tmpl")
-	if typedErr == nil {
-		typedSource, typedErr = format.Source([]byte(strings.ReplaceAll(string(typedSource), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
-	}
-	if typedErr != nil {
-		err = errors.Join(err, fmt.Errorf("typed mutation API: %w", typedErr))
-	} else {
-		outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + "mutation/typed.go", Data: typedSource})
+	for _, file := range []struct{ name, path string }{
+		{"typed", "mutation/typed.go"},
+		{"transaction", "internal/mongobatch/transaction.go"},
+	} {
+		source, sourceErr := mutationSources.ReadFile("mutation/" + file.name + ".go.tmpl")
+		if sourceErr == nil {
+			source, sourceErr = format.Source([]byte(strings.ReplaceAll(string(source), "FORGE_PKG_ROOT/", strings.TrimSuffix(params.Registry.GetGoPkgRoot(), "/") + "/")))
+		}
+		if sourceErr != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", file.path, sourceErr))
+		} else {
+			outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + file.path, Data: source})
+		}
 	}
 	return outFiles, err
 }

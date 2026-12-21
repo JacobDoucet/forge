@@ -129,6 +129,12 @@ tasks:
       - task: example:build
       - bash scripts/test-mongo.sh
 
+  test:mongo:replica:
+    desc: Test generated mutation transactions on an isolated MongoDB replica set
+    cmds:
+      - task: example:build
+      - bash scripts/test-mongo-replica.sh
+
   test:postgres:
     desc: Run the PostgreSQL infrastructure smoke test (not adapter conformance)
     cmds:
@@ -139,6 +145,7 @@ tasks:
     cmds:
       - task: test
       - task: test:mongo
+      - task: test:mongo:replica
       - task: test:postgres
 
   # Development workflow

@@ -13,6 +13,9 @@ type Index struct {
 	Expiration  bool         `yaml:"expiration"`
 	Fields      []IndexField `yaml:"fields"`
 	IncludeNull bool         `yaml:"includeNull"`
+	Where map[string]any `yaml:"where"`
+	Multikey bool `yaml:"multikey"`
+	ExpireAfterSeconds *int64 `yaml:"expireAfterSeconds"`
 }
 
 type IndexField struct {
@@ -69,16 +72,21 @@ func (i *Index) Validate(registry Registry, obj *Object) error {
 	if len(i.Fields) == 0 {
 		return fmt.Errorf("index fields are required")
 	}
+	if err := i.validateMongoOptions(registry, *obj); err != nil {
+		return fmt.Errorf("index %s: %w", i.Name, err)
+	}
 	seen := map[string]bool{}
 	for iField, field := range i.Fields {
-		if i.Unique && i.HasNestedFields() {
+		if !i.StorageOnly() && i.Unique && i.HasNestedFields() {
 			if _, err := ResolveIndexField(registry, *obj, field.Name); err != nil {
 				return fmt.Errorf("nested unique index %s: %w", i.Name, err)
 			}
 			if seen[field.FormatSortParam()] { return fmt.Errorf("duplicate or colliding nested index key: %s", field.Name) }
 			seen[field.FormatSortParam()] = true
-		} else if err := validateIndexField(strings.Split(field.Name, "."), registry, *obj); err != nil {
-			return fmt.Errorf("index field %s is invalid: %w", field.Name, err)
+		} else if !i.StorageOnly() {
+			if err := validateIndexField(strings.Split(field.Name, "."), registry, *obj); err != nil {
+				return fmt.Errorf("index field %s is invalid: %w", field.Name, err)
+			}
 		}
 		if field.Order < 0 {
 			field.Order = -1
