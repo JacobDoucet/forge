@@ -22,7 +22,7 @@ func create{{ UCC .Name }}Index(ctx context.Context, db *mongo.Database) error {
           {Key: "{{ GetIndexFieldMongoKey $idx . }}", Value: {{ .Order }} },
           {{- end }}
         },
-        Options: options.Index().SetName("{{ .Name }}"){{ GetIndexOptions $object . }},
+        Options: options.Index().SetName({{ if .MongoName }}{{ printf "%q" .MongoName }}{{ else }}{{ printf "%q" .Name }}{{ end }}){{ GetIndexOptions $object . }},
     })
     return err
 }

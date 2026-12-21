@@ -133,7 +133,7 @@ func Commit(parent context.Context, steps []Step) (Result, error) {
 		}
 		writes[i] = w
 	}
-	result, err := run(ctx, client, writes)
+	result, err := run(ctx, client, func(sc mongo.SessionContext) ([]core.Result, error) { return apply(sc, writes) })
 	if err != nil {
 		return result, err
 	}
@@ -148,7 +148,23 @@ func Commit(parent context.Context, steps []Step) (Result, error) {
 	return result, err
 }
 
-func run(ctx context.Context, client *mongo.Client, writes []write) (Result, error) {
+// Records is for trusted service transactions that also perform reads, inserts
+// or deletes. Unlike Commit, the caller is explicitly responsible for a
+// retry-safe callback. The public typed mutation guard remains unchanged.
+func Records(parent context.Context, db *mongo.Database, fn func(mongo.SessionContext) error) error {
+	if parent == nil || db == nil || fn == nil {
+		return core.ErrInvalid
+	}
+	if InPreflight(parent) || mongo.SessionFromContext(parent) != nil {
+		return core.ErrUnsupported
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	_, err := run(ctx, db.Client(), func(sc mongo.SessionContext) ([]core.Result, error) { return nil, fn(sc) })
+	return err
+}
+
+func run(ctx context.Context, client *mongo.Client, execute func(mongo.SessionContext) ([]core.Result, error)) (Result, error) {
 	session, err := client.StartSession()
 	if err != nil {
 		return Result{Outcome: Rejected}, err
@@ -164,7 +180,7 @@ func run(ctx context.Context, client *mongo.Client, writes []write) (Result, err
 		if err := session.StartTransaction(opts); err != nil {
 			return aborted, err
 		}
-		results, err := apply(mongo.NewSessionContext(ctx, session), writes)
+		results, err := execute(mongo.NewSessionContext(ctx, session))
 		if err == nil {
 			err = ctx.Err()
 		}

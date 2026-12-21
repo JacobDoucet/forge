@@ -23,6 +23,9 @@ func TestMongoIndexOptions(t *testing.T) {
 		spec string
 	}{
 		{true, "unique: true, fields: [{name: deviceId}], where: {revoked: false}"},
+		{true, "unique: true, includeNull: true, enforceUnique: true, mongoName: existing, fields: [{name: deviceId}]"},
+		{false, "includeNull: true, enforceUnique: true, fields: [{name: deviceId}]"},
+		{false, "unique: true, enforceUnique: true, fields: [{name: deviceId}]"},
 		{true, "unique: true, fields: [{name: hardware.imeis}], multikey: true, where: {hardware.imeis: {exists: true}}"},
 		{true, "fields: [{name: expires}], expireAfterSeconds: 0"},
 		{true, "fields: [{name: expires}], <<: {expireAfterSeconds: 5}, expireAfterSeconds: 0"},

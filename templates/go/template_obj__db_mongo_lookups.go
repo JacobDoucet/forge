@@ -211,11 +211,11 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 							path := f.MongoPath()
 							terms = append(terms, "{Key: \""+path+"\", Value: bson.D{{Key: \"$exists\", Value: true}}}")
 						}
-						opts = append(opts, "SetPartialFilterExpression(bson.D{"+strings.Join(terms,",")+"})")
+						opts = append(opts, "SetPartialFilterExpression(bson.D{"+strings.Join(terms, ",")+"})")
 					}
-				} else if idx.Unique && !idx.IncludeNull {
+				} else if idx.Unique && (!idx.IncludeNull || idx.EnforceUnique) {
 					opts = append(opts, "SetUnique(true)")
-					if len(idx.Fields) == 1 {
+					if !idx.IncludeNull && len(idx.Fields) == 1 {
 						if field, ok := obj.GetField(idx.Fields[0].Name); ok {
 							opts = append(opts, "SetPartialFilterExpression(bson.D{{Key: \""+field.Name+"\", Value: bson.D{{Key: \"$exists\", Value: true}}}})")
 						}

@@ -1,0 +1,38 @@
+objects:
+  - name: RecordFixture
+    collection:
+      - type: mongo
+        name: record_fixtures
+    permissions:
+      read:
+        - rbac: Super
+      write:
+        - rbac: Super
+    mongoRecords:
+      fields: [id, externalKey, version, comments.createdAt]
+      patch: [version, comments.createdAt]
+      replace: true
+      delete: true
+      insertMissingBy: externalKey
+    fields:
+      - name: externalKey
+        type: string
+        immutable: true
+        required: true
+      - name: version
+        type: int64
+      - name: priorKey
+        type: string
+      - name: comments
+        type: List<TaskComment>
+    indexes:
+      - name: externalKey
+        unique: true
+        includeNull: true
+        enforceUnique: true
+        mongoName: existingUniqueKey
+        fields: [{name: externalKey}]
+      - name: priorKey
+        unique: true
+        includeNull: true
+        fields: [{name: priorKey}]
