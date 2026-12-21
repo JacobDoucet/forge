@@ -73,6 +73,14 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 			}
 		}
 		if o.HasCollectionType(types.CollectionTypeMongo) {
+			if o.MongoRecords != nil {
+				records, recordErr := genRecordStore(o, params.Registry)
+				if recordErr != nil {
+					err = errors.Join(err, fmt.Errorf("mongoRecords for %s: %w", o.Name, recordErr))
+				} else {
+					outFiles = append(outFiles, templates.OutFile{Path: params.OutDir + templates.GetGoPackageDirname(o) + "_mongo/records.go", Data: records})
+				}
+			}
 			fields, fieldErr := genMutationFields(o, params.Registry)
 			if fieldErr != nil {
 				err = errors.Join(err, fmt.Errorf("mutation fields for %s: %w", o.Name, fieldErr))
@@ -169,6 +177,8 @@ func Gen(params GenParams) ([]templates.OutFile, error) {
 	for _, file := range []struct{ name, path string }{
 		{"typed", "mutation/typed.go"},
 		{"transaction", "internal/mongobatch/transaction.go"},
+		{"records", "internal/recordbase/records.go"},
+		{"service", "mongorecord/transaction.go"},
 	} {
 		source, sourceErr := mutationSources.ReadFile("mutation/" + file.name + ".go.tmpl")
 		if sourceErr == nil {

@@ -13,9 +13,12 @@ type Index struct {
 	Expiration  bool         `yaml:"expiration"`
 	Fields      []IndexField `yaml:"fields"`
 	IncludeNull bool         `yaml:"includeNull"`
-	Where map[string]any `yaml:"where"`
-	Multikey bool `yaml:"multikey"`
-	ExpireAfterSeconds *int64 `yaml:"expireAfterSeconds"`
+	// MongoName preserves an existing physical name without renaming generated lookups.
+	MongoName          string         `yaml:"mongoName"`
+	EnforceUnique      bool           `yaml:"enforceUnique"`
+	Where              map[string]any `yaml:"where"`
+	Multikey           bool           `yaml:"multikey"`
+	ExpireAfterSeconds *int64         `yaml:"expireAfterSeconds"`
 }
 
 type IndexField struct {
@@ -66,6 +69,12 @@ func (f *IndexField) FormatSortParam() string {
 }
 
 func (i *Index) Validate(registry Registry, obj *Object) error {
+	if i.MongoName != "" && (!obj.HasCollectionType(CollectionTypeMongo) || strings.ContainsRune(i.MongoName, 0)) {
+		return fmt.Errorf("invalid mongoName on %s", i.Name)
+	}
+	if i.EnforceUnique && (!i.Unique || !i.IncludeNull || i.HasNestedFields() || i.StorageOnly() || !obj.HasCollectionType(CollectionTypeMongo)) {
+		return fmt.Errorf("enforceUnique is only for flat unique lookups with includeNull")
+	}
 	if i.Name == "" {
 		return fmt.Errorf("index name is required")
 	}

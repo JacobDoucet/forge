@@ -1,0 +1,332 @@
+// Package recordbase implements generated, service-only MongoDB repositories.
+// Descriptors are created inside the generated tree. No query accepts a raw
+// predicate, update document, operator or user-supplied path.
+package recordbase
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"FORGE_PKG_ROOT/internal/mongobatch"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+var invalid = errors.New("invalid or unsupported Mongo record operation")
+
+type Filter[R any] struct{ doc bson.D }
+type Order[R any] struct {
+	key string
+	dir int
+}
+type Change[R any] struct {
+	op, key string
+	value   any
+}
+type Field[R, V any] struct {
+	key          string
+	writable     bool
+	array, child string
+}
+
+func Column[R, V any](key string, writable bool, array, child string) Field[R, V] {
+	return Field[R, V]{key, writable, array, child}
+}
+func (f Field[R, V]) test(op string, value any) Filter[R] {
+	if f.key == "" {
+		return Filter[R]{}
+	}
+	return Filter[R]{bson.D{{Key: f.key, Value: bson.D{{Key: op, Value: value}}}}}
+}
+func (f Field[R, V]) Eq(v V) Filter[R] { return f.test("$eq", v) }
+func (f Field[R, V]) Ne(v V) Filter[R] { return f.test("$ne", v) }
+func (f Field[R, V]) In(v ...V) Filter[R] {
+	if len(v) == 0 {
+		return Filter[R]{}
+	}
+	return f.test("$in", v)
+}
+func (f Field[R, V]) Gt(v V) Filter[R]   { return f.test("$gt", v) }
+func (f Field[R, V]) Lte(v V) Filter[R]  { return f.test("$lte", v) }
+func (f Field[R, V]) Exists() Filter[R]  { return f.test("$exists", true) }
+func (f Field[R, V]) Null() Filter[R]    { return f.test("$eq", nil) }
+func (f Field[R, V]) NotNull() Filter[R] { return f.test("$ne", nil) }
+func (f Field[R, V]) Asc() Order[R]      { return Order[R]{f.key, 1} }
+func (f Field[R, V]) Desc() Order[R]     { return Order[R]{f.key, -1} }
+func (f Field[R, V]) change(op string, v any) Change[R] {
+	if !f.writable || f.array != "" || f.key == "" {
+		return Change[R]{}
+	}
+	return Change[R]{op, f.key, v}
+}
+func (f Field[R, V]) Set(v V) Change[R] { return f.change("$set", v) }
+func (f Field[R, V]) Unset() Change[R]  { return f.change("$unset", "") }
+func (f Field[R, V]) Increment(v V) Change[R] {
+	switch any(v).(type) {
+	case int, int32, int64:
+		return f.change("$inc", v)
+	}
+	return Change[R]{}
+}
+
+// PullThrough removes whole array elements at or before a nested timestamp.
+func (f Field[R, V]) PullThrough(v V) Change[R] {
+	if _, ok := any(v).(time.Time); !ok || !f.writable || f.array == "" || f.child == "" {
+		return Change[R]{}
+	}
+	return Change[R]{"$pull", f.array, bson.M{f.child: bson.M{"$lte": v}}}
+}
+func combine[R any](op string, parts []Filter[R]) Filter[R] {
+	if len(parts) == 0 {
+		return Filter[R]{}
+	}
+	and := make(bson.A, 0, len(parts))
+	for _, p := range parts {
+		if len(p.doc) == 0 {
+			return Filter[R]{}
+		}
+		and = append(and, p.doc)
+	}
+	return Filter[R]{bson.D{{Key: op, Value: and}}}
+}
+func (p Filter[R]) And(parts ...Filter[R]) Filter[R] {
+	return combine("$and", append([]Filter[R]{p}, parts...))
+}
+func (p Filter[R]) Or(parts ...Filter[R]) Filter[R] {
+	return combine("$or", append([]Filter[R]{p}, parts...))
+}
+
+type projection interface{ ToBson() bson.M }
+type Store[R any, P projection] struct {
+	db                  *mongo.Database
+	name                string
+	remove              bool
+	immutable, required []string
+	insertKey           string
+}
+
+func New[R any, P projection](db *mongo.Database, name string, remove bool, immutable, required []string, insertKey string) Store[R, P] {
+	return Store[R, P]{db, name, remove, immutable, required, insertKey}
+}
+
+type Query[R any, P projection] struct {
+	table  Store[R, P]
+	where  bson.D
+	fields bson.M
+	order  bson.D
+}
+
+func (s Store[R, P]) Where(filters ...Filter[R]) Query[R, P] {
+	return Query[R, P]{table: s, where: combine("$and", filters).doc}
+}
+func (q Query[R, P]) Project(p P) Query[R, P] {
+	q.fields = p.ToBson()
+	if len(q.fields) == 0 {
+		q.where = nil
+	}
+	return q
+}
+func (q Query[R, P]) Sort(parts ...Order[R]) Query[R, P] {
+	q.order = nil
+	for _, o := range parts {
+		if o.key == "" {
+			q.where = nil
+			break
+		}
+		q.order = append(q.order, bson.E{Key: o.key, Value: o.dir})
+	}
+	return q
+}
+func (s Store[R, P]) collection(ctx context.Context) (*mongo.Collection, error) {
+	if ctx == nil || s.db == nil || s.name == "" || mongobatch.InPreflight(ctx) {
+		return nil, invalid
+	}
+	return s.db.Collection(s.name), nil
+}
+func (q Query[R, P]) collection(ctx context.Context, write bool) (*mongo.Collection, error) {
+	if len(q.where) == 0 || write && (q.fields != nil || q.order != nil) {
+		return nil, invalid
+	}
+	return q.table.collection(ctx)
+}
+func (q Query[R, P]) One(ctx context.Context, out any) error {
+	coll, err := q.collection(ctx, false)
+	if err != nil {
+		return err
+	}
+	opt := options.FindOne()
+	if q.fields != nil {
+		opt.SetProjection(q.fields)
+	}
+	if q.order != nil {
+		opt.SetSort(q.order)
+	}
+	return coll.FindOne(ctx, q.where, opt).Decode(out)
+}
+func (q Query[R, P]) Cursor(ctx context.Context) (*mongo.Cursor, error) {
+	coll, err := q.collection(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	opt := options.Find().SetBatchSize(100)
+	if q.fields != nil {
+		opt.SetProjection(q.fields)
+	}
+	if q.order != nil {
+		opt.SetSort(q.order)
+	}
+	return coll.Find(ctx, q.where, opt)
+}
+func (q Query[R, P]) Delete(ctx context.Context) (*mongo.DeleteResult, error) {
+	if !q.table.remove {
+		return nil, invalid
+	}
+	coll, err := q.collection(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	return coll.DeleteOne(ctx, q.where)
+}
+func (q Query[R, P]) DeleteAll(ctx context.Context) (*mongo.DeleteResult, error) {
+	if !q.table.remove {
+		return nil, invalid
+	}
+	coll, err := q.collection(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	return coll.DeleteMany(ctx, q.where)
+}
+func (q Query[R, P]) Update(ctx context.Context, changes ...Change[R]) (*mongo.UpdateResult, error) {
+	return q.update(ctx, false, changes)
+}
+func (q Query[R, P]) UpdateAll(ctx context.Context, changes ...Change[R]) (*mongo.UpdateResult, error) {
+	return q.update(ctx, true, changes)
+}
+func (q Query[R, P]) update(ctx context.Context, many bool, changes []Change[R]) (*mongo.UpdateResult, error) {
+	coll, err := q.collection(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(changes) == 0 {
+		return nil, invalid
+	}
+	update := bson.M{}
+	paths := map[string]bool{}
+	for _, c := range changes {
+		if c.key == "" || c.op == "" {
+			return nil, invalid
+		}
+		if c.op == "$unset" {
+			for _, key := range q.table.required {
+				if c.key == key {
+					return nil, invalid
+				}
+			}
+		}
+		for other := range paths {
+			if c.key == other || strings.HasPrefix(c.key, other+".") || strings.HasPrefix(other, c.key+".") {
+				return nil, invalid
+			}
+		}
+		paths[c.key] = true
+		if update[c.op] == nil {
+			update[c.op] = bson.M{}
+		}
+		update[c.op].(bson.M)[c.key] = c.value
+	}
+	if many {
+		return coll.UpdateMany(ctx, q.where, update)
+	}
+	return coll.UpdateOne(ctx, q.where, update)
+}
+
+func (s Store[R, P]) document(row R) (bson.M, error) {
+	raw, err := bson.Marshal(row)
+	if err != nil {
+		return nil, err
+	}
+	var doc bson.M
+	if err = bson.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if _, explicit := doc["_id"]; explicit {
+		return nil, invalid
+	}
+	for _, k := range s.required {
+		if doc[k] == nil {
+			return nil, invalid
+		}
+	}
+	return doc, nil
+}
+
+// Replace never changes a stored primary key. Match every immutable column,
+// including omitted optional keys. An upsert still obeys the unique indexes.
+func (q Query[R, P]) Replace(ctx context.Context, row R, upsert bool) (*mongo.UpdateResult, error) {
+	if q.table.immutable == nil {
+		return nil, invalid
+	}
+	coll, err := q.collection(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := q.table.document(row)
+	if err != nil {
+		return nil, err
+	}
+	terms := bson.A{q.where}
+	for _, key := range q.table.immutable {
+		value, ok := doc[key]
+		if !ok {
+			terms = append(terms, bson.M{key: bson.M{"$exists": false}})
+		} else {
+			terms = append(terms, bson.M{key: bson.M{"$eq": value}})
+		}
+	}
+	return coll.ReplaceOne(ctx, bson.M{"$and": terms}, row, options.Replace().SetUpsert(upsert))
+}
+
+// InsertMissing issues insert-only upserts keyed by one declared unique string.
+// Validate the entire batch before the first write. Returned IDs are indexed
+// by original input position. Only the surrounding transaction makes it atomic.
+func (s Store[R, P]) InsertMissing(ctx context.Context, rows []R) (map[int]primitive.ObjectID, error) {
+	if s.insertKey == "" || len(rows) < 1 || len(rows) > 1000 {
+		return nil, invalid
+	}
+	coll, err := s.collection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	writes := make([]mongo.WriteModel, 0, len(rows))
+	for _, r := range rows {
+		doc, err := s.document(r)
+		if err != nil {
+			return nil, err
+		}
+		key, ok := doc[s.insertKey].(string)
+		if !ok || key == "" || seen[key] {
+			return nil, invalid
+		}
+		seen[key] = true
+		writes = append(writes, mongo.NewUpdateOneModel().SetFilter(bson.M{s.insertKey: key}).SetUpdate(bson.M{"$setOnInsert": r}).SetUpsert(true))
+	}
+	result, err := coll.BulkWrite(ctx, writes)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[int]primitive.ObjectID, len(result.UpsertedIDs))
+	for i, v := range result.UpsertedIDs {
+		id, ok := v.(primitive.ObjectID)
+		if !ok {
+			return nil, invalid
+		}
+		ids[int(i)] = id
+	}
+	return ids, nil
+}

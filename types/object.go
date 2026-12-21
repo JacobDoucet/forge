@@ -14,6 +14,7 @@ type Object struct {
 	HTTP            ObjectHTTPDef        `yaml:"http"`
 	MCP             ObjectMCPDef         `yaml:"mcp"`
 	Indexes         []Index              `yaml:"indexes"`
+	MongoRecords    *MongoRecords        `yaml:"mongoRecords"`
 	Fields          []Field              `yaml:"fields"`
 	Permissions     ObjectPermissions    `yaml:"permissions"`
 	Abac            []AbacImpl           `yaml:"abac"`
@@ -217,10 +218,22 @@ func (o *Object) validateIndexes(registry Registry) error {
 		o.Indexes = append(getDefaultIndexes(), o.Indexes...)
 	}
 	var err error
+	names := map[string]bool{}
 	for _, i := range o.Indexes {
+		name := i.Name
+		if i.MongoName != "" {
+			name = i.MongoName
+		}
+		if names[name] {
+			err = errors.Join(err, fmt.Errorf("duplicate physical index name %s", name))
+		}
+		names[name] = true
 		if indexErr := i.Validate(registry, o); indexErr != nil {
 			err = errors.Join(err, indexErr)
 		}
+	}
+	if o.MongoRecords != nil && !o.HasCollectionType(CollectionTypeMongo) {
+		err = errors.Join(err, fmt.Errorf("mongoRecords requires a MongoDB collection"))
 	}
 	return err
 }

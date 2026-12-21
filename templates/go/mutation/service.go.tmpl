@@ -1,0 +1,17 @@
+// Package mongorecord coordinates trusted service operations on generated
+// MongoDB records. Use the authorized API clients for actor-facing requests.
+package mongorecord
+
+import (
+	"FORGE_PKG_ROOT/internal/mongobatch"
+	"context"
+	"go.mongodb.org/mongo-driver/mongo"
+)
+
+// Transaction provides a primary snapshot and journaled majority commit.
+// The callback may be retried. Use the supplied context for every operation,
+// keep external effects outside the callback and reset per-attempt outputs.
+// Return any failed guard as an error to abort. Never end the session manually.
+func Transaction(ctx context.Context, db *mongo.Database, fn func(mongo.SessionContext) error) error {
+	return mongobatch.Records(ctx, db, fn)
+}

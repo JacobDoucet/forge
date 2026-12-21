@@ -937,3 +937,21 @@ events:
 - Event logging utilities
 - Event permission checking
 - Event storage models
+
+### Service records and existing MongoDB indexes
+
+Use [service records](mongo-records.md) to opt a MongoDB collection into
+typed service queries, patches, conditional replacements, deletion and
+insert-only batches. This does not grant a transport any new permissions.
+
+`mongoName` is the physical name of a MongoDB index. It defaults to the
+logical `name` used by generated methods. Set it when adopting an existing
+index with matching keys and options. Forge never drops or rebuilds a
+conflicting index.
+
+For historical compatibility, flat MongoDB lookups declared with both
+`unique: true` and `includeNull: true` generate a single-record lookup but
+do not enforce uniqueness in MongoDB by default. Explicitly add
+`enforceUnique: true` to enforce a unique index including null and missing
+values. For a single key, these share one slot. Check for duplicates and
+plan index changes before opting in. All other index modes are unchanged.
