@@ -1,0 +1,243 @@
+// Package mongobatch is internal to generated clients. Applications supply
+// typed requests, never sessions, database filters, retry callbacks or hooks
+// to the transaction runner.
+package mongobatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"time"
+
+	core "FORGE_PKG_ROOT/mutation/core"
+	"FORGE_PKG_ROOT/mutation/mongocompiler"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/mongo/readpref"
+	"go.mongodb.org/mongo-driver/mongo/writeconcern"
+)
+
+type Outcome string
+
+const (
+	Rejected          Outcome = "rejected"
+	Aborted           Outcome = "aborted"
+	Unknown           Outcome = "unknown"
+	Committed         Outcome = "committed"
+	maxAttempts               = 8
+	maxCommitAttempts         = 5
+)
+
+var ErrNotMatched = errors.New("transaction precondition not met")
+
+type Result struct {
+	Outcome Outcome
+	// Results is populated in request order only after a confirmed commit.
+	Results []core.Result
+}
+type Prepared struct {
+	Collection    *mongo.Collection
+	Plan          mongocompiler.Plan
+	Authorization bson.D
+	After         func(context.Context, core.Result, error) error
+}
+type Step struct {
+	client  *mongo.Client
+	prepare func(context.Context) (Prepared, error)
+}
+
+func NewStep(db *mongo.Database, prepare func(context.Context) (Prepared, error)) Step {
+	return Step{db.Client(), prepare}
+}
+
+// Freeze the authorized filter and update before any retry. Never rerun
+// application hooks, regenerate timestamps or re-read caller-owned slices.
+type write struct {
+	collection    *mongo.Collection
+	filter, stage bson.Raw
+	after         func(context.Context, core.Result, error) error
+}
+
+func (s Step) freeze(ctx context.Context) (write, error) {
+	p, err := s.prepare(ctx)
+	if err != nil {
+		return write{}, err
+	}
+	if p.Collection == nil || p.Collection.Database().Client() != s.client || len(p.Authorization) == 0 ||
+		len(p.Plan.Filter) == 0 || len(p.Plan.Pipeline) != 1 || len(p.Plan.Pipeline[0]) != 1 || p.Plan.Pipeline[0][0].Key != "$set" {
+		return write{}, core.ErrInvalid
+	}
+	filter, err := bson.Marshal(bson.D{{Key: "$and", Value: bson.A{p.Plan.Filter, p.Authorization}}})
+	if err != nil {
+		return write{}, fmt.Errorf("%w: filter: %v", core.ErrInvalid, err)
+	}
+	stage, err := bson.Marshal(p.Plan.Pipeline[0])
+	if err != nil {
+		return write{}, fmt.Errorf("%w: update: %v", core.ErrInvalid, err)
+	}
+	return write{p.Collection, filter, stage, p.After}, nil
+}
+
+func Commit(parent context.Context, steps []Step) (Result, error) {
+	rejected := Result{Outcome: Rejected}
+	if parent == nil || len(steps) == 0 || len(steps) > 100 {
+		return rejected, core.ErrInvalid
+	}
+	if mongo.SessionFromContext(parent) != nil {
+		return rejected, core.ErrUnsupported
+	}
+	if err := parent.Err(); err != nil {
+		return rejected, err
+	}
+	client := steps[0].client
+	for _, s := range steps {
+		if s.client == nil || s.prepare == nil {
+			return rejected, core.ErrInvalid
+		}
+		if s.client != client {
+			return rejected, core.ErrUnsupported
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	var hello struct {
+		SetName  string `bson:"setName"`
+		Msg      string `bson:"msg"`
+		Sessions *int32 `bson:"logicalSessionTimeoutMinutes"`
+		Wire     int32  `bson:"maxWireVersion"`
+	}
+	if err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&hello); err != nil {
+		return rejected, err
+	}
+	if (hello.SetName == "" && hello.Msg != "isdbgrid") || hello.Sessions == nil || hello.Wire < 8 {
+		return rejected, core.ErrUnsupported
+	}
+	writes := make([]write, len(steps))
+	for i, s := range steps {
+		w, err := s.freeze(ctx)
+		if err != nil {
+			return rejected, fmt.Errorf("step %d: %w", i, err)
+		}
+		writes[i] = w
+	}
+	result, err := run(ctx, client, writes)
+	if err != nil {
+		return result, err
+	}
+	// The session has ended. Hook failures cannot change the durable result.
+	for i, w := range writes {
+		if w.after != nil {
+			if e := w.after(parent, result.Results[i], nil); e != nil {
+				err = errors.Join(err, &core.PostCommitError{Err: e})
+			}
+		}
+	}
+	return result, err
+}
+
+func run(ctx context.Context, client *mongo.Client, writes []write) (Result, error) {
+	session, err := client.StartSession()
+	if err != nil {
+		return Result{Outcome: Rejected}, err
+	}
+	defer session.EndSession(ctx)
+	opts := options.Transaction().SetReadPreference(readpref.Primary()).SetReadConcern(readconcern.Snapshot()).
+		SetWriteConcern(writeconcern.New(writeconcern.WMajority(), writeconcern.J(true)))
+	aborted := Result{Outcome: Aborted}
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return aborted, err
+		}
+		if err := session.StartTransaction(opts); err != nil {
+			return aborted, err
+		}
+		results, err := apply(mongo.NewSessionContext(ctx, session), writes)
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			// No commit was sent. Even a lost write reply cannot commit.
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = session.AbortTransaction(cleanup)
+			cancel()
+		} else {
+			var unknown bool
+			unknown, err = commit(ctx, session)
+			if err == nil {
+				return Result{Outcome: Committed, Results: results}, nil
+			}
+			if unknown {
+				return Result{Outcome: Unknown}, errors.Join(core.ErrUnknownOutcome, err)
+			}
+		}
+		if !labelled(err, "TransientTransactionError") || attempt+1 >= maxAttempts {
+			return aborted, err
+		}
+		if err := backoff(ctx, attempt); err != nil {
+			return aborted, err
+		}
+	}
+}
+
+func apply(ctx mongo.SessionContext, writes []write) ([]core.Result, error) {
+	results := make([]core.Result, len(writes))
+	for i, w := range writes {
+		r, err := w.collection.UpdateOne(ctx, w.filter, []bson.Raw{w.stage},
+			options.Update().SetUpsert(false).SetCollation(&options.Collation{Locale: "simple"}))
+		if err != nil {
+			return nil, fmt.Errorf("step %d: %w", i, err)
+		}
+		if r == nil || r.UpsertedCount != 0 || r.UpsertedID != nil {
+			return nil, core.ErrInvalid
+		}
+		if r.MatchedCount == 0 {
+			return nil, fmt.Errorf("step %d: %w", i, ErrNotMatched)
+		}
+		results[i], err = core.Acknowledged(r.MatchedCount, r.ModifiedCount)
+		if err != nil {
+			return nil, core.ErrInvalid
+		}
+	}
+	return results, nil
+}
+
+// Only an unambiguous transient abort can restart the entire batch. Once a
+// commit reply is uncertain, only retry commit on that very same transaction.
+func commit(ctx context.Context, s mongo.Session) (bool, error) {
+	for attempt := 0; ; attempt++ {
+		err := s.CommitTransaction(ctx)
+		if err == nil {
+			return false, nil
+		}
+		if !labelled(err, "UnknownTransactionCommitResult") {
+			return attempt > 0 || !labelled(err, "TransientTransactionError") || mongo.IsTimeout(err) || ctx.Err() != nil, err
+		}
+		if attempt+1 >= maxCommitAttempts {
+			return true, err
+		}
+		if err := backoff(ctx, attempt); err != nil {
+			return true, err
+		}
+	}
+}
+
+func labelled(err error, label string) bool {
+	var e mongo.ServerError
+	return errors.As(err, &e) && e.HasErrorLabel(label)
+}
+
+func backoff(ctx context.Context, n int) error {
+	// Stagger contenders instead of waking the entire group in lockstep.
+	base := (5 * time.Millisecond) << n
+	timer := time.NewTimer(base + time.Duration(rand.Int63n(int64(2*base))))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
