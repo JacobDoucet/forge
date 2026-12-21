@@ -109,6 +109,7 @@ func (c *mongoMutationClient) prepare(ctx context.Context,actor permissions.Acto
 }
 
 func (c *mongoMutationClient) Mutate(ctx context.Context,actor permissions.Actor,r MutationRequest)(mutation.Result,error){
+	if mongobatch.InPreflight(ctx){return mutation.Result{Outcome:mutation.OutcomeRejected},mutation.ErrUnsupported}
 	p,err:=c.prepare(ctx,actor,r)
 	if err!=nil{return mutation.Result{Outcome:mutation.OutcomeRejected},err}
 	result,err:=mongocompiler.Execute(ctx,p.Collection,p.Plan,p.Authorization)

@@ -15,9 +15,11 @@ import (
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/mutation"
 	pf "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/project"
 	tf "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/task"
+	tenantfields "github.com/JacobDoucet/forge/example/apps/backend/generated/mutation/fields/tenant_record"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/permissions"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/project_api"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/task_api"
+	"github.com/JacobDoucet/forge/example/apps/backend/generated/tenant_record_api"
 	"github.com/JacobDoucet/forge/example/apps/backend/generated/user"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -214,6 +216,63 @@ func TestTransactionReplicaReject(t *testing.T) {
 	check(ctx, mutation.ErrUnauthorized, task_api.TransactionStep(hooked, f.actor, f.task))
 	if f.updates.Load() != 0 || f.counter(t) != 0 {
 		t.Fatal("rejected transaction reached write path")
+	}
+}
+
+func TestTransactionReplicaTenantGuard(t *testing.T) {
+	f := replica(t)
+	ctx := context.Background()
+	id := primitive.NewObjectID()
+	if _, err := f.db.Collection("tenant_records").InsertOne(ctx, bson.M{"_id": id, "tenantId": "a", "name": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	client, err := tenant_record_api.NewMongoMutationClient(f.db, tenant_record_api.MutationHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := tenant_record_api.MutationRequest{ID: id.Hex(), Operations: mutation.New(tenantfields.Field_Name().Set("new"))}
+	member := &user.Model{Id: primitive.NewObjectID().Hex(), ActorRoles: []actor_role.Model{{Role: enum_role.TenantMember, TenantId: "b"}}}
+	commit := func() (mutation.TransactionResult, error) {
+		return mutation.Commit(ctx, f.steps()[0], tenant_record_api.TransactionStep(client, member, req))
+	}
+	result, err := commit()
+	if result.Outcome != mutation.TransactionAborted || !errors.Is(err, mutation.ErrNotMatched) || result.Results != nil || f.counter(t) != 0 || f.read(t, "tenant_records").Lookup("name").StringValue() != "old" {
+		t.Fatalf("scope mismatch must roll back both writes: %+v %v", result, err)
+	}
+	member.ActorRoles[0].TenantId = "a"
+	result, err = commit()
+	if err != nil || result.Outcome != mutation.TransactionCommitted || f.counter(t) != 1 || f.read(t, "tenant_records").Lookup("updated", "actorId").StringValue() != member.Id {
+		t.Fatalf("matching tenant: %+v %v", result, err)
+	}
+}
+
+func TestTransactionReplicaNestedWriteFromBefore(t *testing.T) {
+	f := replica(t)
+	for _, batch := range []bool{true, false} {
+		t.Run(fmt.Sprintf("batch=%t", batch), func(t *testing.T) {
+			hooked, err := task_api.NewMongoMutationClient(f.db, task_api.MutationHooks{
+				Before: func(ctx context.Context, _ permissions.Actor, r task_api.MutationRequest) (task_api.MutationRequest, error) {
+					// Use a derived context, as a helper inside a hook might.
+					inner, cancel := context.WithTimeout(ctx, 3*time.Second)
+					defer cancel()
+					if batch {
+						_, err := mutation.Commit(inner, f.steps()[0])
+						return r, err
+					}
+					_, err := f.tasks.Mutate(inner, f.actor, f.task)
+					return r, err
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale := f.project
+			stale.Where = mutation.Where(pf.Field_Name().Eq("not-current"))
+			r, err := mutation.Commit(context.Background(), task_api.TransactionStep(hooked, f.actor, f.task), project_api.TransactionStep(f.projects, f.actor, stale))
+			if !errors.Is(err, mutation.ErrUnsupported) || r.Outcome != mutation.TransactionRejected || f.counter(t) != 0 || f.updates.Load() != 0 {
+				t.Fatalf("nested operation escaped preflight: %+v %v, counter=%d", r, err, f.counter(t))
+			}
+		})
 	}
 }
 

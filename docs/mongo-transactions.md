@@ -54,7 +54,10 @@ case mutation.TransactionUnknown:
   infer which authorization or data condition produced a miss.
 - Before hooks are preflight transforms, called at most once per step outside
   the session. They must honor cancellation, tolerate later rejection and
-  avoid external effects. Existing legacy-hook opt-in and post-transform
+  avoid external effects. Nested `Commit` and generated `Mutate` calls
+  using the before-hook context or a derived context return `ErrUnsupported`.
+  Forge cannot roll back external I/O, legacy CRUD calls or work started
+  with an unrelated context. Existing legacy-hook opt-in and post-transform
   reauthorization still apply. Encode state-dependent invariants in the
   atomic conditions. Freeze the filter, update and audit timestamp before
   retrying. After hooks run in order outside the session only on confirmed

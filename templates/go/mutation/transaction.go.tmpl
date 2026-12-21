@@ -49,6 +49,15 @@ type Step struct {
 	prepare func(context.Context) (Prepared, error)
 }
 
+// Before hooks run before the transaction has a Mongo session. Mark their
+// context so a generated helper cannot commit an independent write that
+// would survive a subsequent failure of the enclosing batch.
+type preflightKey struct{}
+
+func InPreflight(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(preflightKey{}) != nil
+}
+
 func NewStep(db *mongo.Database, prepare func(context.Context) (Prepared, error)) Step {
 	return Step{db.Client(), prepare}
 }
@@ -86,7 +95,7 @@ func Commit(parent context.Context, steps []Step) (Result, error) {
 	if parent == nil || len(steps) == 0 || len(steps) > 100 {
 		return rejected, core.ErrInvalid
 	}
-	if mongo.SessionFromContext(parent) != nil {
+	if InPreflight(parent) || mongo.SessionFromContext(parent) != nil {
 		return rejected, core.ErrUnsupported
 	}
 	if err := parent.Err(); err != nil {
@@ -116,8 +125,9 @@ func Commit(parent context.Context, steps []Step) (Result, error) {
 		return rejected, core.ErrUnsupported
 	}
 	writes := make([]write, len(steps))
+	preflight := context.WithValue(ctx, preflightKey{}, true)
 	for i, s := range steps {
-		w, err := s.freeze(ctx)
+		w, err := s.freeze(preflight)
 		if err != nil {
 			return rejected, fmt.Errorf("step %d: %w", i, err)
 		}
