@@ -199,6 +199,9 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 				return "\"NO MONGO COLLECTION FOUND FOR REF\""
 			},
 			"GetIndexOptions": func(obj types.Object, idx types.Index) string {
+				if idx.StorageOnly() {
+					return mongoIndexOptions(idx)
+				}
 				var opts []string
 				if idx.Unique && idx.HasNestedFields() {
 					opts = append(opts, "SetUnique(true)")
@@ -232,7 +235,7 @@ func getObjMongoGoTemplate(registry types.Registry, imports func(obj types.Objec
 				return field.FormatSortParam()
 			},
 			"GetIndexFieldMongoKey": func(idx types.Index, field types.IndexField) string {
-				if idx.Unique && idx.HasNestedFields() { return field.MongoPath() }; return field.Name
+				if idx.StorageOnly() || idx.Unique && idx.HasNestedFields() { return field.MongoPath() }; return field.Name
 			},
 			"GetIndexFieldSortMongoKey": func(field types.IndexField) string {
 				if strings.Contains(field.Name, ".") { return field.MongoPath() }; return field.Name

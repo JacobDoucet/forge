@@ -337,6 +337,46 @@ indexes:
 - Automatic index creation on application startup
 - Index management utilities
 
+### MongoDB partial, multikey and TTL indexes
+
+These optional settings declare database constraints. Forge omits these
+indexes from generated lookup methods, public routes and sort fields. A
+partial unique index can have many matches outside its predicate. Existing
+indexes without these settings retain their current behavior.
+
+```yaml
+indexes:
+  - name: active_device
+    unique: true
+    fields: [{name: deviceId}]
+    where: {revoked: false}
+  - name: assigned_numbers
+    unique: true
+    multikey: true
+    fields: [{name: hardware.numbers}]
+    where:
+      hardware.numbers: {exists: true}
+  - name: expires
+    fields: [{name: expiresAt}]
+    expireAfterSeconds: 0
+```
+
+- `where` is the complete predicate. Fields are ANDed. Values are typed
+  booleans, strings, string enum members, integers, or `{exists: true}`.
+  Use an explicit existence check to exclude missing optional keys. No
+  arbitrary MongoDB operators, reference traversal or null comparisons.
+- `multikey: true` requires one array path, either an array of scalars or
+  a scalar within an array of embedded objects. Compound indexes may
+  include scalar siblings. MongoDB checks uniqueness between documents,
+  so validate duplicates within a document separately.
+- `expireAfterSeconds` takes an integer from 0 through 2147483647 for
+  one non-unique timestamp. Zero expires at the stored date. MongoDB
+  removes expired documents asynchronously. Check expiry on reads too.
+- Do not combine these settings with legacy `includeNull` or `expiration`.
+  Legacy `expiration: true` retains its one-second delay. Index creation
+  never drops or rewrites an existing index. Plan changes to deployed
+  index names, keys and options separately.
+
 ## HTTP Endpoints
 
 Define which HTTP methods are available for your object.
